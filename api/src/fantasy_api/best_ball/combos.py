@@ -1,0 +1,203 @@
+"""Super Bowl combo coverage for playoff best-ball rosters.
+
+A combo is an ordered (main, secondary) pair of teams from opposite conferences. The main
+team is the team of a quarterback on the roster, so a roster with two quarterbacks can have
+two main teams. A pair counts when the roster's players from just those two teams can fill
+the platform's whole starting lineup, i.e. the roster still fields a full team if those two
+teams meet in the Super Bowl. A combo is ideal when the roster also has the secondary
+team's quarterback.
+"""
+
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+
+from fantasy_api import normalize
+from fantasy_api.best_ball.models import DraftedTeam, Platform
+from fantasy_api.sources.google_sheet import PlayerInfo
+
+AFC = frozenset(
+    {
+        "BAL",
+        "BUF",
+        "CIN",
+        "CLE",
+        "DEN",
+        "HOU",
+        "IND",
+        "JAX",
+        "KC",
+        "LAC",
+        "LV",
+        "MIA",
+        "NE",
+        "NYJ",
+        "PIT",
+        "TEN",
+    }
+)
+NFC = frozenset(
+    {
+        "ARI",
+        "ATL",
+        "CAR",
+        "CHI",
+        "DAL",
+        "DET",
+        "GB",
+        "LAR",
+        "MIN",
+        "NO",
+        "NYG",
+        "PHI",
+        "SEA",
+        "SF",
+        "TB",
+        "WAS",
+    }
+)
+
+_FLEX = frozenset({"RB", "WR", "TE"})
+
+# Starting lineup slots, each the set of positions that can fill it.
+LINEUPS: Mapping[Platform, tuple[frozenset[str], ...]] = {
+    Platform.DRAFTKINGS: (
+        frozenset({"QB"}),
+        frozenset({"RB"}),
+        frozenset({"WR"}),
+        frozenset({"WR"}),
+        frozenset({"TE"}),
+        _FLEX,
+    ),
+    Platform.UNDERDOG: (
+        frozenset({"QB"}),
+        frozenset({"RB"}),
+        frozenset({"WR", "TE"}),
+        frozenset({"WR", "TE"}),
+        _FLEX,
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Combo:
+    main: str
+    secondary: str
+    ideal: bool
+
+
+@dataclass(frozen=True)
+class RosterCombos:
+    league_id: str
+    combos: list[Combo]
+
+
+@dataclass(frozen=True)
+class ComboCount:
+    main: str
+    secondary: str
+    rosters: int  # rosters with this combo
+    ideal: int  # of those, rosters that also have the secondary team's quarterback
+
+
+@dataclass(frozen=True)
+class ComboCoverage:
+    rosters: list[RosterCombos]
+    counts: list[ComboCount]  # sorted by (main, secondary); pairs no roster has are left out
+
+
+def roster_combos(
+    team: DraftedTeam,
+    players: Mapping[str, PlayerInfo],
+    excluded: Collection[str] = frozenset(),
+) -> list[Combo]:
+    """Every combo the roster covers, sorted by (main, secondary)."""
+    _check_teams(excluded)
+    lineup = _lineup(team.platform)
+    positions = _positions_by_team(team, players)
+    quarterbacks = {nfl_team for nfl_team, held in positions.items() if held["QB"]}
+
+    combos = []
+    for main in sorted(quarterbacks - set(excluded)):
+        for secondary in sorted(_opponents(main) - set(excluded)):
+            if _fills(lineup, positions[main] + positions[secondary]):
+                combos.append(
+                    Combo(main=main, secondary=secondary, ideal=secondary in quarterbacks)
+                )
+    return combos
+
+
+def combo_coverage(
+    teams: Iterable[DraftedTeam],
+    players: Mapping[str, PlayerInfo],
+    excluded: Collection[str] = frozenset(),
+) -> ComboCoverage:
+    rosters = [
+        RosterCombos(league_id=team.league_id, combos=roster_combos(team, players, excluded))
+        for team in teams
+    ]
+    held: Counter[tuple[str, str]] = Counter()
+    ideal: Counter[tuple[str, str]] = Counter()
+    for roster in rosters:
+        for combo in roster.combos:
+            pair = (combo.main, combo.secondary)
+            held[pair] += 1
+            ideal[pair] += combo.ideal
+    counts = [
+        ComboCount(
+            main=main,
+            secondary=secondary,
+            rosters=held[main, secondary],
+            ideal=ideal[main, secondary],
+        )
+        for main, secondary in sorted(held)
+    ]
+    return ComboCoverage(rosters=rosters, counts=counts)
+
+
+def _check_teams(teams: Collection[str]) -> None:
+    unknown = set(teams) - AFC - NFC
+    if unknown:
+        raise ValueError(f"unknown teams: {', '.join(sorted(unknown))}")
+
+
+def _lineup(platform: Platform) -> tuple[frozenset[str], ...]:
+    try:
+        return LINEUPS[platform]
+    except KeyError:
+        raise ValueError(f"no playoff lineup for {platform}") from None
+
+
+def _opponents(team: str) -> frozenset[str]:
+    return NFC if team in AFC else AFC
+
+
+def _positions_by_team(
+    team: DraftedTeam, players: Mapping[str, PlayerInfo]
+) -> dict[str, Counter[str]]:
+    """{NFL team: Counter of positions} for rostered players with a known team."""
+    positions: dict[str, Counter[str]] = {nfl_team: Counter() for nfl_team in AFC | NFC}
+    for pick in team.picks:
+        info = players.get(normalize.player_name(pick.name))
+        if info is not None and info.nfl_team in positions:
+            positions[info.nfl_team][info.position] += 1
+    return positions
+
+
+def _fills(slots: Sequence[frozenset[str]], available: Counter[str]) -> bool:
+    """Whether the available positions can fill every slot, each player used once.
+
+    Backtracks over the choice of position for slots that accept more than one, so a flex
+    slot never uses up a player a later slot needed.
+    """
+    if not slots:
+        return True
+    first, *rest = slots
+    for position in first:
+        if available[position] > 0:
+            available[position] -= 1
+            filled = _fills(rest, available)
+            available[position] += 1
+            if filled:
+                return True
+    return False
