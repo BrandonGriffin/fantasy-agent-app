@@ -76,6 +76,7 @@ _PLAYOFF_META_LABELS = tuple(
 _TEMPLATE_COLUMNS = {name: position for position, name in enumerate(_REQUIRED_COLUMNS)}
 
 # Each ADP column with the header names it can have: our UD tab's first, then DraftKings' CSV's.
+_ALIAS_COLUMNS = ("Alias", "Name")
 _ADP_COLUMNS = {"Player": ("Player", "Name"), "Pos": ("Pos", "Position"), "Team": ("Team",)}
 
 
@@ -266,6 +267,26 @@ def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
                 ),
             )
     return players
+
+
+def parse_aliases(rows: Sequence[Sequence[str]]) -> dict[str, str]:
+    """Map each nickname on the aliases tab to the name it stands for, both normalized.
+
+    Rows missing either name are skipped. When a nickname is listed twice, the first row wins.
+    """
+    header, *body = rows
+    positions = {name: position for position, name in enumerate(header) if name}
+    missing = [name for name in _ALIAS_COLUMNS if name not in positions]
+    if missing:
+        raise SheetLayoutError(f"aliases header is missing columns: {missing}")
+    alias, name = (positions[column] for column in _ALIAS_COLUMNS)
+
+    aliases: dict[str, str] = {}
+    for row in body:
+        nickname, full_name = row[alias].strip(), row[name].strip()
+        if nickname and full_name:
+            aliases.setdefault(normalize.player_name(nickname), normalize.player_name(full_name))
+    return aliases
 
 
 def _parse_adp(row: Sequence[str], column: int | None) -> float | None:

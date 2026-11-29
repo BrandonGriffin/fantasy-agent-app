@@ -1,10 +1,11 @@
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from fantasy_api import normalize
 from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.best_ball.suggestions import Suggestion
@@ -17,12 +18,19 @@ from fantasy_api.sources.sheets_api import SheetsAuth, fetch_tabs
 ROSTERS_TAB = "Rosters"
 UD_ADP_TAB = "UD ADP"
 DK_ADP_TAB = "DK ADP"
+ALIASES_TAB = "Name Aliases"
 
 
 @dataclass(frozen=True)
 class PlayoffSheet:
     rosters: ParsedTeams
-    players: dict[Platform, dict[str, PlayerInfo]]  # inner dicts keyed by normalize.player_name
+    players: dict[Platform, dict[str, PlayerInfo]]  # inner dicts keyed by player_key
+    aliases: dict[str, str] = field(default_factory=dict)  # normalized nickname -> name
+
+    def player_key(self, name: str) -> str:
+        """The normalized name, with a nickname swapped for the name it stands for."""
+        key = normalize.player_name(name)
+        return self.aliases.get(key, key)
 
 
 class PlayoffCombosResponse(BaseModel):
@@ -64,18 +72,33 @@ class SuggestionsResponse(BaseModel):
 async def load_playoff_sheet(
     client: httpx.AsyncClient, auth: SheetsAuth, spreadsheet_id: str
 ) -> PlayoffSheet:
-    rosters, ud_adp, dk_adp = await fetch_tabs(
-        client, await auth.token(), spreadsheet_id, [ROSTERS_TAB, UD_ADP_TAB, DK_ADP_TAB]
+    rosters, ud_adp, dk_adp, alias_rows = await fetch_tabs(
+        client,
+        await auth.token(),
+        spreadsheet_id,
+        [ROSTERS_TAB, UD_ADP_TAB, DK_ADP_TAB, ALIASES_TAB],
     )
-    underdog = google_sheet.parse_players(ud_adp)
-    draftkings = google_sheet.parse_players(dk_adp)
+    aliases = google_sheet.parse_aliases(alias_rows)
+    underdog = with_aliases(google_sheet.parse_players(ud_adp), aliases)
+    draftkings = with_aliases(google_sheet.parse_players(dk_adp), aliases)
     return PlayoffSheet(
         rosters=google_sheet.parse_teams(rosters, google_sheet.PLAYOFF_ROSTERS),
         players={
             Platform.UNDERDOG: with_fallback(underdog, draftkings),
             Platform.DRAFTKINGS: with_fallback(draftkings, underdog),
         },
+        aliases=aliases,
     )
+
+
+def with_aliases(
+    players: Mapping[str, PlayerInfo], aliases: Mapping[str, str]
+) -> dict[str, PlayerInfo]:
+    """Players re-keyed so a row listed under a nickname sits under the full name."""
+    keyed: dict[str, PlayerInfo] = {}
+    for key, info in players.items():
+        keyed.setdefault(aliases.get(key, key), info)
+    return keyed
 
 
 def with_fallback(

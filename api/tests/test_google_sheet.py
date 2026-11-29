@@ -537,3 +537,34 @@ def test_parse_players_raises_when_header_is_missing_a_column() -> None:
 
     with pytest.raises(SheetLayoutError, match="Pos"):
         google_sheet.parse_players(rows)
+
+
+ALIAS_HEADER = ["Alias", "Name", "Alias key", "Name key"]
+
+
+def test_parse_aliases_maps_normalized_nicknames_to_normalized_names() -> None:
+    rows = [
+        ALIAS_HEADER,
+        ["Kenny Gainwell", "Kenneth Gainwell", "kennygainwell", "kennethgainwell"],
+        ["Hollywood Brown", "Marquise Brown Jr.", "", ""],
+    ]
+
+    assert google_sheet.parse_aliases(rows) == {
+        "kennygainwell": "kennethgainwell",
+        "hollywoodbrown": "marquisebrown",
+    }
+
+
+def test_parse_aliases_skips_rows_missing_either_name() -> None:
+    rows = [ALIAS_HEADER, ["Kenny Gainwell", " ", "", ""], ["", "Kenneth Gainwell", "", ""]]
+
+    assert google_sheet.parse_aliases(rows) == {}
+
+
+def test_parse_aliases_reads_an_empty_tab() -> None:
+    assert google_sheet.parse_aliases([ALIAS_HEADER]) == {}
+
+
+def test_parse_aliases_raises_when_header_is_missing_a_column() -> None:
+    with pytest.raises(SheetLayoutError, match="Name"):
+        google_sheet.parse_aliases([["Alias", "Full Name"]])

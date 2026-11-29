@@ -4,7 +4,6 @@ from typing import Annotated
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
-from fantasy_api import normalize
 from fantasy_api.best_ball import combos
 from fantasy_api.best_ball.models import LeaderboardsResponse
 from fantasy_api.best_ball.playoff import (
@@ -146,19 +145,19 @@ async def playoff_suggestions(
     coverage = _coverage(sheet, excluded)
     picks = _named(body.picks)
     taken = _named(body.taken)
-    gone = {normalize.player_name(name) for name in [*picks, *taken]}
+    gone = {sheet.player_key(name) for name in [*picks, *taken]}
     players = sheet.players.get(body.platform, {})
 
     ranked = suggest_picks(
         body.platform,
-        [players[key] for key in map(normalize.player_name, picks) if key in players],
+        [players[key] for key in map(sheet.player_key, picks) if key in players],
         [info for key, info in players.items() if key not in gone],
         coverage.counts,
         excluded,
     )
     return SuggestionsResponse(
         fetched_at=cached.fetched_at,
-        unknown=[name for name in [*picks, *taken] if normalize.player_name(name) not in players],
+        unknown=[name for name in [*picks, *taken] if sheet.player_key(name) not in players],
         suggestions=ranked[: body.limit],
     )
 
@@ -174,7 +173,7 @@ def _excluded_teams(raw: Iterable[str]) -> list[str]:
 
 def _coverage(sheet: PlayoffSheet, excluded: Collection[str]) -> combos.ComboCoverage:
     try:
-        return combos.combo_coverage(sheet.rosters.teams, sheet.players, excluded)
+        return combos.combo_coverage(sheet.rosters.teams, sheet.players, excluded, sheet.player_key)
     except ValueError as err:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"playoff sheet: {err}") from err
 

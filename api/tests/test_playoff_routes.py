@@ -73,6 +73,7 @@ class FakeSheet:
         self.loads = 0
         self.error: Exception | None = None
         self.underdog: dict[str, PlayerInfo] = {}
+        self.aliases: dict[str, str] = {}
 
     async def __call__(self) -> PlayoffSheet:
         self.loads += 1
@@ -81,6 +82,7 @@ class FakeSheet:
         return PlayoffSheet(
             rosters=ParsedTeams(teams=self.teams, skipped=[SKIPPED]),
             players={Platform.DRAFTKINGS: PLAYERS, Platform.UNDERDOG: self.underdog},
+            aliases=self.aliases,
         )
 
 
@@ -399,3 +401,19 @@ def test_combos_read_each_roster_with_its_sites_players() -> None:
         body = client.get("/best-ball/playoff/combos").json()
 
     assert [(r["league_id"], len(r["combos"])) for r in body["rosters"]] == [("dk", 1), ("ud", 0)]
+
+
+def test_nicknames_count_as_the_player_they_stand_for() -> None:
+    sheet = FakeSheet([roster([*KC_PHI[:-1], "Smitty"], "1")])
+    sheet.aliases = {"smitty": "devontasmith"}
+
+    with client_with_sheet(sheet) as client:
+        combos = client.get("/best-ball/playoff/combos").json()
+        suggestions = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": ONE_AWAY, "taken": ["Smitty"]},
+        ).json()
+
+    assert len(combos["rosters"][0]["combos"]) == 1
+    assert [s["name"] for s in suggestions["suggestions"]] == ["Jalen Hurts"]
+    assert suggestions["unknown"] == []
