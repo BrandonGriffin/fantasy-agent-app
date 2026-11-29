@@ -2,6 +2,7 @@ from fastapi import FastAPI
 
 from fantasy_api.best_ball.ownership import OwnershipStore
 from fantasy_api.best_ball.playoff import playoff_sheet_cache
+from fantasy_api.best_ball.roster_fill import roster_filler
 from fantasy_api.best_ball.routes import router as best_ball_router
 from fantasy_api.config import Settings
 
@@ -13,6 +14,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.playoff_sheet = playoff_sheet_cache(settings)
     app.state.draft_ownership = OwnershipStore()
+    app.state.roster_filler = roster_filler(settings)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

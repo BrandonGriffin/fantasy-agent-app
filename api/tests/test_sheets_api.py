@@ -6,7 +6,7 @@ import pytest
 from google.auth.exceptions import RefreshError
 
 from fantasy_api.sources.google_sheet import SheetResponseError
-from fantasy_api.sources.sheets_api import SheetAuthError, SheetsAuth, fetch_tabs
+from fantasy_api.sources.sheets_api import SheetAuthError, SheetsAuth, fetch_tabs, update_cells
 
 SPREADSHEET_ID = "test-spreadsheet"
 TOKEN = "test-token"
@@ -127,6 +127,43 @@ async def test_fetch_tabs_wraps_transport_errors() -> None:
     async with sheets_client(handler) as client:
         with pytest.raises(SheetResponseError, match="ConnectError"):
             await fetch_tabs(client, TOKEN, SPREADSHEET_ID, ["Rosters"])
+
+
+@pytest.mark.anyio
+async def test_update_cells_writes_each_cell_as_if_typed() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={})
+
+    cells = {"B2": "DraftKings", "E2": "Josh Allen"}
+    async with sheets_client(handler) as client:
+        await update_cells(client, TOKEN, SPREADSHEET_ID, "Rosters", cells)
+
+    [request] = requests
+    assert request.method == "POST"
+    assert request.url.path == f"/v4/spreadsheets/{SPREADSHEET_ID}/values:batchUpdate"
+    assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+    assert json.loads(request.content) == {
+        "valueInputOption": "USER_ENTERED",
+        "data": [
+            {"range": "'Rosters'!B2", "values": [["DraftKings"]]},
+            {"range": "'Rosters'!E2", "values": [["Josh Allen"]]},
+        ],
+    }
+
+
+@pytest.mark.anyio
+async def test_update_cells_asks_for_editor_access_when_refused() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403, json={"error": {"message": "The caller does not have permission"}}
+        )
+
+    async with sheets_client(handler) as client:
+        with pytest.raises(SheetAuthError, match="Editor"):
+            await update_cells(client, TOKEN, SPREADSHEET_ID, "Rosters", {"B2": "DraftKings"})
 
 
 class FakeCredentials:

@@ -406,6 +406,16 @@ def playoff_block(
     return rows
 
 
+def test_parse_teams_leaves_a_blank_entry_fee_unknown() -> None:
+    # Drafts the API fills in from DraftKings have no entry fee until you type one.
+    result = google_sheet.parse_teams(
+        playoff_block({"Entry Fee": ""}), google_sheet.PLAYOFF_ROSTERS
+    )
+
+    assert result.skipped == []
+    assert result.teams[0].entry_fee_cents is None
+
+
 def test_parse_teams_reads_playoff_blocks() -> None:
     result = google_sheet.parse_teams(playoff_block(), google_sheet.PLAYOFF_ROSTERS)
 

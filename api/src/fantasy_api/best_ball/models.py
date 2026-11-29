@@ -27,7 +27,7 @@ class DraftedTeam(BaseModel):
     league_id: str
     league_type: str
     league_name: str
-    entry_fee_cents: int
+    entry_fee_cents: int | None  # None while the sheet's Entry Fee cell is blank
     draft_speed: str
     draft_date: date
     draft_pick: int
@@ -79,12 +79,23 @@ class LiveDraft(BaseModel):
     my_upcoming_picks: list[int]  # overall numbers of your picks still to come, in order
 
 
+class SheetFill(BaseModel):
+    """What loading a live draft wrote to the playoff sheet's Rosters tab."""
+
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    sheet_row: int | None  # the block's first sheet row; None when the write failed
+    written: int  # cells filled in; cells that already had a value are never changed
+    error: str | None
+
+
 class LiveDraftResponse(BaseModel):
     model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
 
     contest_key: str
     entry_key: str
     draft: LiveDraft
+    sheet: SheetFill | None = None  # None for saved drafts, or when the sheet isn't configured
 
 
 class EnteredContest(BaseModel):
