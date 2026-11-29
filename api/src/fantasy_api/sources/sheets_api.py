@@ -1,7 +1,8 @@
-"""Read Google Sheet tabs through the Sheets API, as a service account the sheet is shared with."""
+"""Read and write Google Sheet tabs through the Sheets API, as a service account the sheet is
+shared with: Viewer access is enough to read, writing needs Editor."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol, Self
 
@@ -13,7 +14,10 @@ from google.oauth2 import service_account
 from fantasy_api.sources.google_sheet import SheetError, SheetResponseError
 
 _BATCH_GET_URL = "https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}/values:batchGet"
-_READ_ONLY_SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
+_BATCH_UPDATE_URL = (
+    "https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}/values:batchUpdate"
+)
+_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 _TIMEOUT_SECONDS = 60
 
 
@@ -38,7 +42,7 @@ class SheetsAuth:
     def from_key_file(cls, path: Path) -> Self:
         try:
             credentials = service_account.Credentials.from_service_account_file(
-                str(path), scopes=_READ_ONLY_SCOPES
+                str(path), scopes=_SCOPES
             )
         except ValueError as err:
             raise SheetAuthError(f"not a service account key file: {err}") from err
@@ -72,18 +76,50 @@ async def fetch_tabs(
     except httpx.HTTPError as err:
         raise SheetResponseError(f"could not reach the Sheets API: {type(err).__name__}") from err
 
+    _check(response, "check the sheet is shared with the service account")
+    value_ranges = response.json()["valueRanges"]
+    return [_pad(value_range.get("values", [])) for value_range in value_ranges]
+
+
+async def update_cells(
+    client: httpx.AsyncClient,
+    token: str,
+    spreadsheet_id: str,
+    tab: str,
+    cells: Mapping[str, str],
+) -> None:
+    """Write single cells ({"B2": "DraftKings"}) in one request, parsed as if typed in.
+
+    Typed-in parsing turns "198377296" into a number and "11/29/2026" into a date, like the
+    cells filled in by hand.
+    """
+    url = _BATCH_UPDATE_URL.format(spreadsheet_id=spreadsheet_id)
+    body = {
+        "valueInputOption": "USER_ENTERED",
+        "data": [
+            {"range": f"{_quote_tab(tab)}!{cell}", "values": [[value]]}
+            for cell, value in cells.items()
+        ],
+    }
+    headers = {"Authorization": f"Bearer {token}"}
+
+    try:
+        response = await client.post(url, json=body, headers=headers, timeout=_TIMEOUT_SECONDS)
+    except httpx.HTTPError as err:
+        raise SheetResponseError(f"could not reach the Sheets API: {type(err).__name__}") from err
+
+    _check(response, "share the sheet with the service account as an Editor")
+
+
+def _check(response: httpx.Response, refused_hint: str) -> None:
     if response.status_code in (401, 403):
         raise SheetAuthError(
-            f"Sheets API refused access (HTTP {response.status_code}); "
-            "check the sheet is shared with the service account"
+            f"Sheets API refused access (HTTP {response.status_code}); {refused_hint}"
         )
     if not response.is_success:
         message = _error_message(response)
         detail = f": {message}" if message else ""
         raise SheetResponseError(f"Sheets API returned HTTP {response.status_code}{detail}")
-
-    value_ranges = response.json()["valueRanges"]
-    return [_pad(value_range.get("values", [])) for value_range in value_ranges]
 
 
 def _quote_tab(tab: str) -> str:

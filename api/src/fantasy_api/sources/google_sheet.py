@@ -360,7 +360,7 @@ def _parse_team(block: Sequence[Sequence[str]], columns: Mapping[str, int]) -> D
         league_id=meta["League ID (Required)"],
         league_type=meta["League Type"],
         league_name=meta["League Name"],
-        entry_fee_cents=_convert(meta, "Entry Fee", parse_cents),
+        entry_fee_cents=_convert(meta, "Entry Fee", _blank_or(parse_cents)),
         draft_speed=meta["Draft Speed"],
         draft_date=_convert(meta, "Draft Start Date", parse_sheet_date),
         draft_pick=_convert(meta, "Draft Pick", int),
@@ -398,6 +398,10 @@ def _parse_pick(row: Sequence[str], columns: Mapping[str, int]) -> DraftPick:
 
 def _has_pick(row: Sequence[str], columns: Mapping[str, int]) -> bool:
     return row[columns["Player Name"]] != ""
+
+
+def _blank_or[T](parse: Callable[[str], T]) -> Callable[[str], T | None]:
+    return lambda value: None if value == "" else parse(value)
 
 
 def _blank_to_none(value: str) -> str | None:

@@ -95,8 +95,15 @@ export interface LiveDraft {
   my_upcoming_picks: number[]
 }
 
+export interface SheetFill {
+  sheet_row: number | null
+  written: number
+  error: string | null
+}
+
 export interface LiveDraftResponse {
   contest_key: string
   entry_key: string
   draft: LiveDraft
+  sheet: SheetFill | null
 }

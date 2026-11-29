@@ -1,67 +1,91 @@
-import { useEffect, useRef, useState } from 'react'
-import { ApiError, fetchLiveDraft, fetchMyDrafts } from './api'
-import type { EnteredDraft, LiveDraftResponse } from './types'
+import { useEffect, useRef, useState } from "react";
+import { ApiError, fetchLiveDraft, fetchMyDrafts } from "./api";
+import type { EnteredDraft, LiveDraftResponse, SheetFill } from "./types";
 
-const SELECTED_KEY = 'playoff-dk-draft'
-export const REFRESH_COOLDOWN_MS = 3000
+const SELECTED_KEY = "playoff-dk-draft";
+export const REFRESH_COOLDOWN_MS = 3000;
 
 interface Selected {
-  contest_key: string
-  entry_key: string
+  contest_key: string;
+  entry_key: string;
+  name?: string;
 }
 
 type DraftsList =
-  | { status: 'idle' }
-  | { status: 'loading' }
-  | { status: 'loaded'; drafts: EnteredDraft[] }
-  | { status: 'error'; message: string }
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "loaded"; drafts: EnteredDraft[] }
+  | { status: "error"; message: string };
 
 function loadSelected(): Selected | null {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(SELECTED_KEY) ?? 'null')
-    if (typeof saved !== 'object' || saved === null) return null
-    const { contest_key, entry_key } = saved as Partial<Record<keyof Selected, unknown>>
-    if (typeof contest_key !== 'string' || typeof entry_key !== 'string') return null
-    return { contest_key, entry_key }
+    const saved: unknown = JSON.parse(
+      localStorage.getItem(SELECTED_KEY) ?? "null",
+    );
+    if (typeof saved !== "object" || saved === null) return null;
+    const { contest_key, entry_key, name } = saved as Partial<
+      Record<keyof Selected, unknown>
+    >;
+    if (typeof contest_key !== "string" || typeof entry_key !== "string")
+      return null;
+    return {
+      contest_key,
+      entry_key,
+      ...(typeof name === "string" ? { name } : {}),
+    };
   } catch {
-    return null
+    return null;
   }
 }
 
 function saveSelected(selected: Selected) {
   try {
-    localStorage.setItem(SELECTED_KEY, JSON.stringify(selected))
+    localStorage.setItem(SELECTED_KEY, JSON.stringify(selected));
   } catch {
     // Storage can be unavailable (private windows); the draft just won't be remembered.
   }
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof ApiError ? error.message : 'Something went wrong'
+  return error instanceof ApiError ? error.message : "Something went wrong";
 }
 
 function formatTime(iso: string): string {
   return new Date(iso).toLocaleTimeString([], {
-    hour: 'numeric',
-    minute: '2-digit',
-    second: '2-digit',
-  })
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function sheetStatus(sheet: SheetFill | null): string | null {
+  if (sheet === null || sheet.error !== null || sheet.sheet_row === null)
+    return null;
+  const cells = sheet.written === 1 ? "cell" : "cells";
+  return sheet.written > 0
+    ? `Sheet: filled ${sheet.written} ${cells} at row ${sheet.sheet_row}`
+    : `Sheet: up to date at row ${sheet.sheet_row}`;
 }
 
 function draftLabel(draft: EnteredDraft): string {
   return draft.tournament_name
     ? `${draft.tournament_name} · ${draft.contest_key}`
-    : draft.contest_key
+    : draft.contest_key;
 }
 
 interface DraftButtonsProps {
-  drafts: EnteredDraft[]
-  selected: Selected | null
-  disabled: boolean
-  onPick: (draft: EnteredDraft) => void
+  drafts: EnteredDraft[];
+  selected: Selected | null;
+  disabled: boolean;
+  onPick: (draft: EnteredDraft) => void;
 }
 
-function DraftButtons({ drafts, selected, disabled, onPick }: DraftButtonsProps) {
+function DraftButtons({
+  drafts,
+  selected,
+  disabled,
+  onPick,
+}: DraftButtonsProps) {
   return (
     <div className="live-draft-buttons">
       {drafts.map((draft) => (
@@ -76,84 +100,122 @@ function DraftButtons({ drafts, selected, disabled, onPick }: DraftButtonsProps)
         </button>
       ))}
     </div>
-  )
+  );
 }
 
 interface LiveDraftPickerProps {
-  onLoad: (draft: LiveDraftResponse) => void
+  onLoad: (draft: LiveDraftResponse) => void;
 }
 
 function LiveDraftPicker({ onLoad }: LiveDraftPickerProps) {
-  const [list, setList] = useState<DraftsList>({ status: 'idle' })
-  const [selected, setSelected] = useState<Selected | null>(loadSelected)
-  const [loaded, setLoaded] = useState<{ at: string; draft: LiveDraftResponse } | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [coolingDown, setCoolingDown] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const cooldown = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [list, setList] = useState<DraftsList>({ status: "idle" });
+  const [selected, setSelected] = useState<Selected | null>(loadSelected);
+  const [loaded, setLoaded] = useState<{
+    at: string;
+    draft: LiveDraftResponse;
+  } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [coolingDown, setCoolingDown] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const cooldown = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
     () => () => {
-      if (cooldown.current !== null) clearTimeout(cooldown.current)
+      if (cooldown.current !== null) clearTimeout(cooldown.current);
     },
     [],
-  )
+  );
 
   async function loadDrafts() {
-    setList({ status: 'loading' })
+    setList({ status: "loading" });
     try {
-      const { drafts } = await fetchMyDrafts()
-      setList({ status: 'loaded', drafts })
+      const { drafts } = await fetchMyDrafts();
+      setList({ status: "loaded", drafts });
     } catch (error) {
-      setList({ status: 'error', message: errorMessage(error) })
+      setList({ status: "error", message: errorMessage(error) });
     }
   }
 
   async function loadDraft(target: Selected) {
-    setSelected(target)
-    saveSelected(target)
-    setLoading(true)
-    setError(null)
+    setSelected(target);
+    saveSelected(target);
+    setLoading(true);
+    setError(null);
     try {
-      const draft = await fetchLiveDraft(target.contest_key, target.entry_key)
-      setLoaded({ at: new Date().toISOString(), draft })
-      onLoad(draft)
+      const draft = await fetchLiveDraft(
+        target.contest_key,
+        target.entry_key,
+        target.name,
+      );
+      setLoaded({ at: new Date().toISOString(), draft });
+      onLoad(draft);
     } catch (error) {
-      setError(errorMessage(error))
+      setError(errorMessage(error));
     } finally {
-      setLoading(false)
-      setCoolingDown(true)
-      if (cooldown.current !== null) clearTimeout(cooldown.current)
-      cooldown.current = setTimeout(() => setCoolingDown(false), REFRESH_COOLDOWN_MS)
+      setLoading(false);
+      setCoolingDown(true);
+      if (cooldown.current !== null) clearTimeout(cooldown.current);
+      cooldown.current = setTimeout(
+        () => setCoolingDown(false),
+        REFRESH_COOLDOWN_MS,
+      );
     }
   }
 
-  const busy = loading || coolingDown
-  const fresh = list.status === 'loaded' ? list.drafts.filter((draft) => !draft.in_sheet) : []
-  const inSheet = list.status === 'loaded' ? list.drafts.filter((draft) => draft.in_sheet) : []
-  const current = loaded?.draft.contest_key === selected?.contest_key ? loaded : null
+  function pickDraft(draft: EnteredDraft) {
+    return loadDraft({
+      contest_key: draft.contest_key,
+      entry_key: draft.entry_key,
+      ...(draft.tournament_name ? { name: draft.tournament_name } : {}),
+    });
+  }
+
+  const busy = loading || coolingDown;
+  const fresh =
+    list.status === "loaded"
+      ? list.drafts.filter((draft) => !draft.in_sheet)
+      : [];
+  const inSheet =
+    list.status === "loaded"
+      ? list.drafts.filter((draft) => draft.in_sheet)
+      : [];
+  const current =
+    loaded?.draft.contest_key === selected?.contest_key ? loaded : null;
 
   return (
     <section className="live-draft" aria-labelledby="live-draft-heading">
       <h4 id="live-draft-heading">DraftKings drafts</h4>
       <div className="live-draft-toolbar">
-        <button type="button" onClick={loadDrafts} disabled={list.status === 'loading'}>
+        <button
+          type="button"
+          onClick={loadDrafts}
+          disabled={list.status === "loading"}
+        >
           Load my drafts
         </button>
         {selected && (
-          <button type="button" onClick={() => loadDraft(selected)} disabled={busy}>
+          <button
+            type="button"
+            onClick={() => loadDraft(selected)}
+            disabled={busy}
+          >
             Refresh picks
           </button>
         )}
       </div>
 
-      {list.status === 'error' && <p role="alert">{list.message}</p>}
-      {list.status === 'loaded' && (
+      {list.status === "error" && <p role="alert">{list.message}</p>}
+      {list.status === "loaded" && (
         <>
           {fresh.length > 0 ? (
             <div role="group" aria-label="New drafts">
               <span className="live-draft-label">New</span>
-              <DraftButtons drafts={fresh} selected={selected} disabled={busy} onPick={loadDraft} />
+              <DraftButtons
+                drafts={fresh}
+                selected={selected}
+                disabled={busy}
+                onPick={pickDraft}
+              />
             </div>
           ) : (
             <p>No drafts missing from the sheet.</p>
@@ -166,7 +228,7 @@ function LiveDraftPicker({ onLoad }: LiveDraftPickerProps) {
                   drafts={inSheet}
                   selected={selected}
                   disabled={busy}
-                  onPick={loadDraft}
+                  onPick={pickDraft}
                 />
               </div>
             </details>
@@ -175,19 +237,29 @@ function LiveDraftPicker({ onLoad }: LiveDraftPickerProps) {
       )}
 
       {error && <p role="alert">{error}</p>}
+      {current?.draft.sheet?.error && (
+        <p role="alert">{`Sheet not updated: ${current.draft.sheet.error}`}</p>
+      )}
       {current && (
         <p className="live-draft-status">
           {[
             `${current.draft.draft.picks.length} picks`,
             `loaded at ${formatTime(current.at)}`,
             ...(current.draft.draft.next_pick_deadline
-              ? [`next pick due ${formatTime(current.draft.draft.next_pick_deadline)}`]
+              ? [
+                  `next pick due ${formatTime(current.draft.draft.next_pick_deadline)}`,
+                ]
               : []),
-          ].join(' · ')}
+          ].join(" · ")}
+          {sheetStatus(current.draft.sheet) && (
+            <span className="live-draft-sheet">
+              {sheetStatus(current.draft.sheet)}
+            </span>
+          )}
         </p>
       )}
     </section>
-  )
+  );
 }
 
-export default LiveDraftPicker
+export default LiveDraftPicker;
