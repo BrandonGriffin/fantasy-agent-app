@@ -1,0 +1,110 @@
+.playoff-drafts {
+  --gap-bg: light-dark(#fff1f0, #2b1716);
+  --gap-border: light-dark(#e5534b, #b8433d);
+  --low-bg: light-dark(#c8e6cb, #1f3a24);
+  --mid-bg: light-dark(#a8d5ab, #2f6a38);
+  --high-bg: light-dark(#4f9d57, #4fae5c);
+  --high-fg: light-dark(#ffffff, #0b1a0d);
+  --ideal: light-dark(#8a5a00, #f2c14e);
+  --rule: light-dark(#d0d7de, #3d444d);
+}
+
+.playoff-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.playoff-excluded {
+  margin: 1rem 0;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+
+.team-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0.25rem 0;
+}
+
+.team-toggles-label {
+  width: 2.5rem;
+  font-weight: 600;
+}
+
+.team-toggles button {
+  min-width: 3rem;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.team-toggles button[aria-pressed='true'] {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+.combo-grid-scroll {
+  overflow-x: auto;
+  margin-bottom: 1.5rem;
+}
+
+.combo-grid {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.combo-grid caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 0.25rem;
+}
+
+.combo-grid th {
+  padding: 0.2rem 0.35rem;
+  font-weight: 600;
+}
+
+.combo-grid thead th {
+  position: sticky;
+  top: 0;
+}
+
+.combo-cell {
+  min-width: 2.4rem;
+  height: 2rem;
+  text-align: center;
+  border: 1px solid var(--rule);
+}
+
+.combo-gap {
+  background: var(--gap-bg);
+  outline: 1px solid var(--gap-border);
+  outline-offset: -3px;
+}
+
+.combo-low {
+  background: var(--low-bg);
+}
+
+.combo-mid {
+  background: var(--mid-bg);
+}
+
+.combo-high {
+  background: var(--high-bg);
+  color: var(--high-fg);
+}
+
+.combo-ideal {
+  margin-left: 0.1rem;
+  color: var(--ideal);
+  font-size: 0.7rem;
+}
+
+.combo-high .combo-ideal {
+  color: inherit;
+}
