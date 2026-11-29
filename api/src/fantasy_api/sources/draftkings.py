@@ -11,7 +11,13 @@ from typing import Any
 import httpx
 from pydantic import SecretStr
 
-from fantasy_api.best_ball.models import Leaderboard, LeaderboardEntry, LiveDraft, LivePick
+from fantasy_api.best_ball.models import (
+    EnteredContest,
+    Leaderboard,
+    LeaderboardEntry,
+    LiveDraft,
+    LivePick,
+)
 
 _LEADERBOARD_URL = "https://api.draftkings.com/scores/v1/megacontests/{contest_id}/leaderboard"
 _MY_CONTESTS_URL = "https://www.draftkings.com/mycontests"
@@ -216,12 +222,20 @@ def parse_live_contests(html: str, draft_group_ids: Collection[int]) -> list[str
     return list(dict.fromkeys(league_ids))
 
 
-def parse_entered_contests(text: str) -> dict[str, str]:
-    """Map each entered contest's key to the user's entry key in it."""
+def parse_entered_contests(text: str) -> list[EnteredContest]:
+    """Every contest the user has entered, with their entry key in it, in DraftKings' order."""
 
     try:
         contests = json.loads(text)["userProfile"]["enteredContests"]
-        return {str(contest["contestKey"]): str(contest["entryKey"]) for contest in contests}
+        return [
+            EnteredContest(
+                contest_key=str(contest["contestKey"]),
+                entry_key=str(contest["entryKey"]),
+                tournament_name=contest.get("tournamentName"),
+                draft_group_id=contest["draftGroupId"],
+            )
+            for contest in contests
+        ]
     except (ValueError, TypeError, KeyError) as err:
         raise DraftKingsResponseError(
             f"response is not a list of entered contests ({type(err).__name__})"

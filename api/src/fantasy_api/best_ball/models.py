@@ -84,3 +84,22 @@ class LiveDraftResponse(BaseModel):
     contest_key: str
     entry_key: str
     draft: LiveDraft
+
+
+class EnteredContest(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    contest_key: str
+    entry_key: str
+    tournament_name: str | None
+    draft_group_id: int
+
+
+class EnteredDraft(EnteredContest):
+    in_sheet: bool  # the playoff sheet's Rosters tab already has this league
+
+
+class DraftsResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    drafts: list[EnteredDraft]  # drafts missing from the sheet first, then DraftKings' order

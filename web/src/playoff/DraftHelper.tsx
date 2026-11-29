@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ApiError, fetchSuggestions } from './api'
-import type { PairImpact, Platform, SuggestionsResponse } from './types'
+import LiveDraftPicker from './LiveDraftPicker'
+import type { LiveDraftResponse, PairImpact, Platform, SuggestionsResponse } from './types'
 
 const DRAFT_KEY = 'playoff-draft-in-progress'
 const REASONS_SHOWN = 3
@@ -9,9 +10,10 @@ interface Draft {
   platform: Platform
   picks: string
   taken: string
+  fromDraftKings: boolean
 }
 
-const EMPTY_DRAFT: Draft = { platform: 'DraftKings', picks: '', taken: '' }
+const EMPTY_DRAFT: Draft = { platform: 'DraftKings', picks: '', taken: '', fromDraftKings: false }
 
 type Result =
   | { status: 'idle' }
@@ -23,11 +25,14 @@ function loadDraft(): Draft {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null')
     if (typeof saved !== 'object' || saved === null) return EMPTY_DRAFT
-    const { platform, picks, taken } = saved as Partial<Record<keyof Draft, unknown>>
+    const { platform, picks, taken, fromDraftKings } = saved as Partial<
+      Record<keyof Draft, unknown>
+    >
     return {
       platform: platform === 'Underdog' ? 'Underdog' : 'DraftKings',
       picks: typeof picks === 'string' ? picks : '',
       taken: typeof taken === 'string' ? taken : '',
+      fromDraftKings: fromDraftKings === true,
     }
   } catch {
     return EMPTY_DRAFT
@@ -72,14 +77,13 @@ function DraftHelper({ excluded }: DraftHelperProps) {
     saveDraft(next)
   }
 
-  async function suggest(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function runSuggestions(current: Draft) {
     setResult({ status: 'loading' })
     try {
       const data = await fetchSuggestions({
-        platform: draft.platform,
-        picks: lines(draft.picks),
-        taken: lines(draft.taken),
+        platform: current.platform,
+        picks: lines(current.picks),
+        taken: lines(current.taken),
         exclude: [...excluded],
       })
       setResult({ status: 'loaded', data })
@@ -89,13 +93,45 @@ function DraftHelper({ excluded }: DraftHelperProps) {
     }
   }
 
+  function suggest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void runSuggestions(draft)
+  }
+
+  function loadFromDraftKings({ draft: live }: LiveDraftResponse) {
+    const names = (mine: boolean) =>
+      live.picks
+        .filter((pick) => pick.mine === mine)
+        .map((pick) => pick.name)
+        .join('\n')
+    const next: Draft = {
+      platform: 'DraftKings',
+      picks: names(true),
+      taken: names(false),
+      fromDraftKings: true,
+    }
+    setDraft(next)
+    saveDraft(next)
+    void runSuggestions(next)
+  }
+
   return (
     <section className="draft-helper" aria-labelledby="draft-helper-heading">
       <h3 id="draft-helper-heading">Draft helper</h3>
+      <LiveDraftPicker onLoad={loadFromDraftKings} />
+      {draft.fromDraftKings && (
+        <p className="draft-helper-source">
+          Picks filled from DraftKings.{' '}
+          <button type="button" onClick={() => update({ fromDraftKings: false })}>
+            Edit by hand
+          </button>
+        </p>
+      )}
       <form className="draft-helper-form" onSubmit={suggest}>
         <label>
           Site
           <select
+            disabled={draft.fromDraftKings}
             value={draft.platform}
             onChange={(event) => update({ platform: event.target.value as Platform })}
           >
@@ -107,6 +143,7 @@ function DraftHelper({ excluded }: DraftHelperProps) {
           My picks (one per line)
           <textarea
             rows={6}
+            readOnly={draft.fromDraftKings}
             value={draft.picks}
             onChange={(event) => update({ picks: event.target.value })}
           />
@@ -115,6 +152,7 @@ function DraftHelper({ excluded }: DraftHelperProps) {
           Taken by others (optional)
           <textarea
             rows={6}
+            readOnly={draft.fromDraftKings}
             value={draft.taken}
             onChange={(event) => update({ taken: event.target.value })}
           />
@@ -150,7 +188,7 @@ function DraftHelper({ excluded }: DraftHelperProps) {
                     <th scope="row">{suggestion.name}</th>
                     <td>{suggestion.position}</td>
                     <td>{suggestion.nfl_team}</td>
-                    <td>{suggestion.adp ?? '–'}</td>
+                    <td>{suggestion.adp?.toFixed(1) ?? '–'}</td>
                     <td>{suggestion.score.toFixed(2)}</td>
                     <td>
                       {suggestion.impacts.slice(0, REASONS_SHOWN).map(reason).join('; ')}

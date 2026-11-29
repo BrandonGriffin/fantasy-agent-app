@@ -59,3 +59,36 @@ export interface SuggestionsResponse {
   unknown: string[]
   suggestions: Suggestion[]
 }
+
+export interface EnteredDraft {
+  contest_key: string
+  entry_key: string
+  tournament_name: string | null
+  draft_group_id: number
+  in_sheet: boolean
+}
+
+export interface DraftsResponse {
+  drafts: EnteredDraft[]
+}
+
+export interface LivePick {
+  overall: number
+  round: number
+  name: string
+  nfl_team: string
+  drafter: string
+  mine: boolean
+}
+
+export interface LiveDraft {
+  state: string
+  next_pick_deadline: string | null
+  picks: LivePick[]
+}
+
+export interface LiveDraftResponse {
+  contest_key: string
+  entry_key: string
+  draft: LiveDraft
+}
