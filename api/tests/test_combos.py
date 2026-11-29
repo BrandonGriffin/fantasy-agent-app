@@ -100,6 +100,55 @@ def test_underdog_receiver_slots_take_a_tight_end(
     assert roster_combos(roster(names, platform), PLAYERS) == expected
 
 
+# Underdog's ADP tab lists every wide receiver and tight end as "W/T".
+RECEIVERS = {
+    normalize.player_name(name): PlayerInfo(name=name, position=position, nfl_team=team)
+    for name, position, team in [
+        ("Patrick Mahomes", "QB", "KC"),
+        ("Travis Kelce", "W/T", "KC"),
+        ("Xavier Worthy", "W/T", "KC"),
+        ("Saquon Barkley", "RB", "PHI"),
+        ("A.J. Brown", "W/T", "PHI"),
+        ("DeVonta Smith", "W/T", "PHI"),
+    ]
+}
+
+
+@pytest.mark.parametrize(
+    ("platform", "names"),
+    [
+        (Platform.UNDERDOG, ["Patrick Mahomes", "Travis Kelce", "Saquon Barkley", "A.J. Brown"]),
+        (
+            Platform.DRAFTKINGS,
+            ["Patrick Mahomes", "Travis Kelce", "Xavier Worthy", "Saquon Barkley", "A.J. Brown"],
+        ),
+    ],
+)
+def test_wide_receiver_or_tight_end_fills_any_receiver_slot(
+    platform: Platform, names: list[str]
+) -> None:
+    roster_names = [*names, "DeVonta Smith"]
+
+    assert roster_combos(roster(roster_names, platform), RECEIVERS) == [
+        Combo(main="KC", secondary="PHI", ideal=False)
+    ]
+
+
+def test_coverage_reads_each_roster_with_its_platforms_players() -> None:
+    names = ["Patrick Mahomes", "Isiah Pacheco", "Travis Kelce", "Dallas Goedert", "A.J. Brown"]
+    teams = [
+        roster(names, Platform.UNDERDOG, league_id="ud"),
+        roster(names, Platform.DRAFTKINGS, league_id="dk"),
+    ]
+
+    coverage = combo_coverage(teams, {Platform.UNDERDOG: PLAYERS, Platform.DRAFTKINGS: {}})
+
+    assert coverage.rosters == [
+        RosterCombos(league_id="ud", combos=[Combo(main="KC", secondary="PHI", ideal=False)]),
+        RosterCombos(league_id="dk", combos=[]),
+    ]
+
+
 def test_secondary_quarterback_makes_a_combo_ideal() -> None:
     names = [*KC_PHI, "Jalen Hurts"]
 
@@ -161,7 +210,7 @@ def test_coverage_lists_each_roster_and_counts_each_pair() -> None:
         roster(KC_PHI[1:], league_id="3"),
     ]
 
-    coverage = combo_coverage(teams, PLAYERS)
+    coverage = combo_coverage(teams, {Platform.DRAFTKINGS: PLAYERS})
 
     assert coverage.rosters == [
         RosterCombos(league_id="1", combos=[Combo(main="KC", secondary="PHI", ideal=False)]),
@@ -189,7 +238,7 @@ def test_check_teams_names_the_unknown_ones() -> None:
 def test_gaps_are_the_playable_pairs_no_roster_covers() -> None:
     excluded = (AFC | NFC) - {"KC", "BUF", "PHI", "DET"}
 
-    coverage = combo_coverage([roster(KC_PHI)], PLAYERS, excluded)
+    coverage = combo_coverage([roster(KC_PHI)], {Platform.DRAFTKINGS: PLAYERS}, excluded)
 
     assert coverage.gaps == [
         Pair(main="BUF", secondary="DET"),

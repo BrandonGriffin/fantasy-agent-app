@@ -251,7 +251,7 @@ def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
                 PlayerInfo(
                     name=player,
                     position=row[position],
-                    nfl_team=row[team],
+                    nfl_team=normalize.nfl_team(row[team]),
                     adp=_parse_adp(row, adp),
                 ),
             )

@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from fantasy_api.best_ball.models import Platform
-from fantasy_api.best_ball.playoff import load_playoff_sheet
+from fantasy_api.best_ball.playoff import PlayoffSheet, load_playoff_sheet
 from fantasy_api.sources.google_sheet import PlayerInfo
 from fantasy_api.sources.sheets_api import SheetsAuth
 
@@ -32,27 +32,73 @@ def api_values(rows: list[list[str]]) -> list[list[str]]:
     return trimmed
 
 
-@pytest.mark.anyio
-async def test_load_playoff_sheet_reads_rosters_and_players() -> None:
+def read_rosters() -> list[list[str]]:
     with (FIXTURES / "google_sheet_playoff_rosters.csv").open(newline="", encoding="utf-8") as f:
-        rosters = list(csv.reader(f))
-    adp = [["Player", "Pos", "Team"], ["Drake Maye", "QB", "NE"]]
+        return list(csv.reader(f))
+
+
+async def load(ud_adp: list[list[str]], dk_adp: list[list[str]]) -> tuple[list[str], PlayoffSheet]:
     ranges: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         ranges.extend(request.url.params.get_list("ranges"))
-        value_ranges = [{"values": api_values(rosters)}, {"values": adp}]
+        value_ranges = [
+            {"values": api_values(read_rosters())},
+            {"values": ud_adp},
+            {"values": dk_adp},
+        ]
         return httpx.Response(200, json={"valueRanges": value_ranges})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         sheet = await load_playoff_sheet(client, SheetsAuth(ValidCredentials()), "sheet-id")
+    return ranges, sheet
 
-    assert ranges == ["'Rosters'", "'UD ADP'"]
+
+HEADER = ["Player", "Pos", "Team", "ADP"]
+
+
+@pytest.mark.anyio
+async def test_load_playoff_sheet_reads_rosters_and_both_adp_tabs() -> None:
+    ranges, sheet = await load(
+        [HEADER, ["Drake Maye", "QB", "NE", "40.5"]],
+        [HEADER, ["Drake Maye", "QB", "NE", "38.0"]],
+    )
+
+    assert ranges == ["'Rosters'", "'UD ADP'", "'DK ADP'"]
     assert [team.platform for team in sheet.rosters.teams] == [
         Platform.DRAFTKINGS,
         Platform.UNDERDOG,
     ]
     assert sheet.rosters.skipped == []
     assert sheet.players == {
-        "drakemaye": PlayerInfo(name="Drake Maye", position="QB", nfl_team="NE")
+        Platform.UNDERDOG: {"drakemaye": PlayerInfo("Drake Maye", "QB", "NE", 40.5)},
+        Platform.DRAFTKINGS: {"drakemaye": PlayerInfo("Drake Maye", "QB", "NE", 38.0)},
+    }
+
+
+@pytest.mark.anyio
+async def test_players_missing_from_a_sites_tab_come_from_the_other_tab_without_adp() -> None:
+    _ranges, sheet = await load(
+        [HEADER, ["Drake Maye", "QB", "NE", "40.5"], ["Travis Kelce", "W/T", "KC", "60.1"]],
+        [HEADER, ["Travis Kelce", "TE", "KC", "55.2"], ["Puka Nacua", "WR", "LAR", "3.0"]],
+    )
+
+    assert sheet.players[Platform.DRAFTKINGS] == {
+        "traviskelce": PlayerInfo("Travis Kelce", "TE", "KC", 55.2),
+        "pukanacua": PlayerInfo("Puka Nacua", "WR", "LAR", 3.0),
+        "drakemaye": PlayerInfo("Drake Maye", "QB", "NE", None),
+    }
+    assert sheet.players[Platform.UNDERDOG] == {
+        "drakemaye": PlayerInfo("Drake Maye", "QB", "NE", 40.5),
+        "traviskelce": PlayerInfo("Travis Kelce", "W/T", "KC", 60.1),
+        "pukanacua": PlayerInfo("Puka Nacua", "WR", "LAR", None),
+    }
+
+
+@pytest.mark.anyio
+async def test_an_empty_dk_tab_falls_back_to_underdog_for_every_player() -> None:
+    _ranges, sheet = await load([HEADER, ["Drake Maye", "QB", "NE", "40.5"]], [HEADER])
+
+    assert sheet.players[Platform.DRAFTKINGS] == {
+        "drakemaye": PlayerInfo("Drake Maye", "QB", "NE", None)
     }
