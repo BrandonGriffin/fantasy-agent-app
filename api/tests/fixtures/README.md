@@ -64,3 +64,17 @@ Sanitized before committing:
 Kept as-is: ranks, fantasy points, contest names, entry fees and dates.
 
 Never commit an unsanitized response: they include other users' usernames and account keys.
+
+## draftkings_draft_status.json, draftkings_user_contests.json
+
+Synthetic, not captured: built by hand in the shape of the old app's TypeScript types
+(`DraftkingsDraft`, `DraftkingsUserProfileResponse`) until a real draft-room capture replaces
+them. Field names DraftKings may send that the old types left out are missing here.
+
+| File | Response | Covers |
+|---|---|---|
+| `draftkings_draft_status.json` | `drafts/v1/{contest}/entries/{entry}/draftStatus` | 3 drafters, 5 of 9 picks made, `fixture-me` on the clock; a Raiders player (team ID 341) and a player with no team |
+| `draftkings_user_contests.json` | `contests/v1/users/{username}` | 2 entered contests, contest `100000101` has entry `200000101` |
+
+Uses the same `fixture-me` / `userNN` names and fake `1000001NN` / `2000001NN` / `3000000NN`
+IDs as the other DraftKings fixtures.

@@ -1,0 +1,35 @@
+{
+  "draftId": "100000101",
+  "draftLifeCycleState": "InProgress",
+  "draftStartTime": "2026-12-01T20:00:00.0000000Z",
+  "nextPickDeadline": "2026-12-01T20:04:30.0000000Z",
+  "nextPickDraftableId": 0,
+  "nextPickPlayerId": 0,
+  "users": [
+    {"userKey": "300000001", "displayName": "fixture-me", "isAutoDraftEnabled": false},
+    {"userKey": "300000002", "displayName": "user01", "isAutoDraftEnabled": false},
+    {"userKey": "300000003", "displayName": "user02", "isAutoDraftEnabled": true}
+  ],
+  "draftBoard": [
+    {"userKey": "300000001", "draftableId": 400000001, "playerId": 500000001, "teamPositionId": 1, "roundNumber": 1, "selectionNumber": 1, "overallSelectionNumber": 1},
+    {"userKey": "300000002", "draftableId": 400000002, "playerId": 500000002, "teamPositionId": 3, "roundNumber": 1, "selectionNumber": 2, "overallSelectionNumber": 2},
+    {"userKey": "300000003", "draftableId": 400000003, "playerId": 500000003, "teamPositionId": 0, "roundNumber": 1, "selectionNumber": 3, "overallSelectionNumber": 3},
+    {"userKey": "300000003", "draftableId": 400000004, "playerId": 500000004, "teamPositionId": 4, "roundNumber": 2, "selectionNumber": 1, "overallSelectionNumber": 4},
+    {"userKey": "300000002", "draftableId": 400000005, "playerId": 500000005, "teamPositionId": 1, "roundNumber": 2, "selectionNumber": 2, "overallSelectionNumber": 5},
+    {"userKey": "300000001", "roundNumber": 2, "selectionNumber": 3, "overallSelectionNumber": 6},
+    {"userKey": "300000001", "roundNumber": 3, "selectionNumber": 1, "overallSelectionNumber": 7},
+    {"userKey": "300000002", "roundNumber": 3, "selectionNumber": 2, "overallSelectionNumber": 8},
+    {"userKey": "300000003", "roundNumber": 3, "selectionNumber": 3, "overallSelectionNumber": 9}
+  ],
+  "playerPool": {
+    "draftablePlayers": [
+      {"playerId": 500000001, "firstName": "Christian", "lastName": "McCaffrey", "displayName": "Christian McCaffrey", "shortName": "C. McCaffrey", "averageDraftPosition": 2.21, "draftPercentage": 100, "rank": 1, "isAvailable": false, "teamId": 359},
+      {"playerId": 500000002, "firstName": "Ja'Marr", "lastName": "Chase", "displayName": "Ja'Marr Chase", "shortName": "J. Chase", "averageDraftPosition": 2.85, "draftPercentage": 100, "rank": 2, "isAvailable": false, "teamId": 327},
+      {"playerId": 500000003, "firstName": "Josh", "lastName": "Allen", "displayName": "Josh Allen", "shortName": "J. Allen", "averageDraftPosition": 5.35, "draftPercentage": 100, "rank": 3, "isAvailable": false, "teamId": 324},
+      {"playerId": 500000004, "firstName": "Brock", "lastName": "Bowers", "displayName": "Brock Bowers", "shortName": "B. Bowers", "averageDraftPosition": 60.1, "draftPercentage": 90, "rank": 60, "isAvailable": false, "teamId": 341},
+      {"playerId": 500000005, "firstName": "Travis", "lastName": "Etienne Jr.", "displayName": "Travis Etienne Jr.", "shortName": "T. Etienne", "averageDraftPosition": 17.0, "draftPercentage": 100, "rank": 16, "isAvailable": false, "teamId": 365},
+      {"playerId": 500000006, "firstName": "Puka", "lastName": "Nacua", "displayName": "Puka Nacua", "shortName": "P. Nacua", "averageDraftPosition": 3.4, "draftPercentage": 100, "rank": 4, "isAvailable": true, "teamId": 343},
+      {"playerId": 500000007, "firstName": "Free", "lastName": "Agent", "displayName": "Free Agent", "shortName": "F. Agent", "draftPercentage": 0, "rank": 999, "isAvailable": true, "teamId": 0}
+    ]
+  }
+}

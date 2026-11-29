@@ -1,13 +1,15 @@
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 from pydantic import SecretStr
 
-from fantasy_api.best_ball.models import LeaderboardEntry
+from fantasy_api.best_ball.models import LeaderboardEntry, LivePick
 from fantasy_api.sources import draftkings
 from fantasy_api.sources.draftkings import DraftKingsAuthError, DraftKingsResponseError
 
@@ -66,6 +68,14 @@ FETCHES = [
         lambda client: draftkings.fetch_leaderboard(client, "100000001"), id="leaderboard"
     ),
     pytest.param(lambda client: draftkings.fetch_live_contests(client), id="live contests"),
+    pytest.param(
+        lambda client: draftkings.fetch_draft_status(client, "100000101", "200000101"),
+        id="draft status",
+    ),
+    pytest.param(
+        lambda client: draftkings.fetch_entered_contests(client, "fixture-me"),
+        id="entered contests",
+    ),
 ]
 
 
@@ -269,3 +279,123 @@ async def test_fetch_leaderboards_limits_requests_in_flight() -> None:
 
     assert most_in_flight == 3
     assert len(fetched.leaderboards) == 10
+
+
+@pytest.mark.anyio
+async def test_fetch_draft_status_returns_body_text() -> None:
+    body = load_fixture("draftkings_draft_status.json")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url == (
+            "https://api.draftkings.com/drafts/v1/100000101/entries/200000101/draftStatus"
+            "?format=json"
+        )
+        return httpx.Response(200, text=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await draftkings.fetch_draft_status(client, "100000101", "200000101") == body
+
+
+@pytest.mark.anyio
+async def test_fetch_entered_contests_returns_body_text() -> None:
+    body = load_fixture("draftkings_user_contests.json")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url == "https://api.draftkings.com/contests/v1/users/fixture-me?format=json"
+        return httpx.Response(200, text=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await draftkings.fetch_entered_contests(client, "fixture-me") == body
+
+
+def test_parse_entered_contests_maps_contest_keys_to_entry_keys() -> None:
+    entries = draftkings.parse_entered_contests(load_fixture("draftkings_user_contests.json"))
+
+    assert entries == {"100000101": "200000101", "100000102": "200000102"}
+
+
+@pytest.mark.parametrize("text", ["<html></html>", "{}", '{"userProfile": {}}'])
+def test_parse_entered_contests_rejects_unexpected_response(text: str) -> None:
+    with pytest.raises(DraftKingsResponseError, match="entered contests"):
+        draftkings.parse_entered_contests(text)
+
+
+def test_parse_draft_status_reads_the_picks_made_so_far() -> None:
+    draft = draftkings.parse_draft_status(
+        load_fixture("draftkings_draft_status.json"), "fixture-me"
+    )
+
+    assert draft.state == "InProgress"
+    assert draft.next_pick_deadline == datetime(2026, 12, 1, 20, 4, 30, tzinfo=UTC)
+    assert draft.picks == [
+        LivePick(
+            overall=1,
+            round=1,
+            name="Christian McCaffrey",
+            nfl_team="SF",
+            drafter="fixture-me",
+            mine=True,
+        ),
+        LivePick(
+            overall=2, round=1, name="Ja'Marr Chase", nfl_team="CIN", drafter="user01", mine=False
+        ),
+        LivePick(
+            overall=3, round=1, name="Josh Allen", nfl_team="BUF", drafter="user02", mine=False
+        ),
+        LivePick(
+            overall=4, round=2, name="Brock Bowers", nfl_team="LV", drafter="user02", mine=False
+        ),
+        LivePick(
+            overall=5,
+            round=2,
+            name="Travis Etienne Jr.",
+            nfl_team="JAX",
+            drafter="user01",
+            mine=False,
+        ),
+    ]
+
+
+def test_parse_draft_status_matches_the_username_ignoring_case() -> None:
+    draft = draftkings.parse_draft_status(
+        load_fixture("draftkings_draft_status.json"), "Fixture-Me"
+    )
+
+    assert [pick.overall for pick in draft.picks if pick.mine] == [1]
+
+
+def test_parse_draft_status_marks_nothing_mine_without_a_username() -> None:
+    draft = draftkings.parse_draft_status(load_fixture("draftkings_draft_status.json"), None)
+
+    assert not any(pick.mine for pick in draft.picks)
+
+
+def test_parse_draft_status_leaves_unknown_teams_and_deadlines_blank() -> None:
+    status = json.loads(load_fixture("draftkings_draft_status.json"))
+    status["nextPickDeadline"] = None
+    status["draftBoard"][0]["playerId"] = 500000007
+
+    draft = draftkings.parse_draft_status(json.dumps(status), "fixture-me")
+
+    assert draft.next_pick_deadline is None
+    assert (draft.picks[0].name, draft.picks[0].nfl_team) == ("Free Agent", "")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda status: status.pop("draftBoard"), id="no board"),
+        pytest.param(
+            lambda status: status["draftBoard"][0].update(playerId=1), id="unknown player"
+        ),
+        pytest.param(lambda status: status["users"].clear(), id="unknown drafter"),
+    ],
+)
+def test_parse_draft_status_rejects_unexpected_response(
+    change: Callable[[dict[str, Any]], object],
+) -> None:
+    status = json.loads(load_fixture("draftkings_draft_status.json"))
+    change(status)
+
+    with pytest.raises(DraftKingsResponseError, match="draft status"):
+        draftkings.parse_draft_status(json.dumps(status), "fixture-me")

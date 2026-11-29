@@ -1,21 +1,62 @@
-"""Fetch and parse best-ball standings from the DraftKings API."""
+"""Fetch and parse best-ball standings and live drafts from the DraftKings API."""
 
 import asyncio
 import json
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import httpx
 from pydantic import SecretStr
 
-from fantasy_api.best_ball.models import Leaderboard, LeaderboardEntry
+from fantasy_api.best_ball.models import Leaderboard, LeaderboardEntry, LiveDraft, LivePick
 
 _LEADERBOARD_URL = "https://api.draftkings.com/scores/v1/megacontests/{contest_id}/leaderboard"
 _MY_CONTESTS_URL = "https://www.draftkings.com/mycontests"
+_DRAFT_STATUS_URL = (
+    "https://api.draftkings.com/drafts/v1/{contest_key}/entries/{entry_key}/draftStatus"
+)
+_USER_CONTESTS_URL = "https://api.draftkings.com/contests/v1/users/{username}"
 _LIVE_CONTESTS_KEY = re.compile(r"\blive:\s*")
 _TIMEOUT_SECONDS = 20
+
+# DraftKings' NFL team IDs, as the old app recorded them, in the API's abbreviations.
+_TEAM_IDS = {
+    323: "ATL",
+    324: "BUF",
+    325: "HOU",
+    326: "CHI",
+    327: "CIN",
+    329: "CLE",
+    331: "DAL",
+    332: "DEN",
+    334: "DET",
+    335: "GB",
+    336: "TEN",
+    338: "IND",
+    339: "KC",
+    341: "LV",
+    343: "LAR",
+    345: "MIA",
+    347: "MIN",
+    348: "NE",
+    350: "NO",
+    351: "NYG",
+    352: "NYJ",
+    354: "PHI",
+    355: "ARI",
+    356: "PIT",
+    357: "LAC",
+    359: "SF",
+    361: "SEA",
+    362: "TB",
+    363: "WAS",
+    364: "CAR",
+    365: "JAX",
+    366: "BAL",
+}
 
 
 class DraftKingsError(Exception):
@@ -50,6 +91,20 @@ async def fetch_leaderboard(client: httpx.AsyncClient, contest_id: str) -> str:
 
     url = _LEADERBOARD_URL.format(contest_id=contest_id)
     return await _get(client, url, params={"format": "json", "embed": "leaderboard"})
+
+
+async def fetch_draft_status(client: httpx.AsyncClient, contest_key: str, entry_key: str) -> str:
+    """Download a snake draft's board, users and player pool as JSON text."""
+
+    url = _DRAFT_STATUS_URL.format(contest_key=contest_key, entry_key=entry_key)
+    return await _get(client, url, params={"format": "json"})
+
+
+async def fetch_entered_contests(client: httpx.AsyncClient, username: str) -> str:
+    """Download the contests a user has entered, which hold the entry key each draft needs."""
+
+    url = _USER_CONTESTS_URL.format(username=username)
+    return await _get(client, url, params={"format": "json"})
 
 
 @dataclass(frozen=True)
@@ -159,6 +214,69 @@ def parse_live_contests(html: str, draft_group_ids: Collection[int]) -> list[str
         ) from err
 
     return list(dict.fromkeys(league_ids))
+
+
+def parse_entered_contests(text: str) -> dict[str, str]:
+    """Map each entered contest's key to the user's entry key in it."""
+
+    try:
+        contests = json.loads(text)["userProfile"]["enteredContests"]
+        return {str(contest["contestKey"]): str(contest["entryKey"]) for contest in contests}
+    except (ValueError, TypeError, KeyError) as err:
+        raise DraftKingsResponseError(
+            f"response is not a list of entered contests ({type(err).__name__})"
+        ) from err
+
+
+def parse_draft_status(text: str, username: str | None) -> LiveDraft:
+    """Read the picks made so far in a snake draft, marking the ones `username` made."""
+
+    try:
+        status = json.loads(text)
+        players = {
+            player["playerId"]: player for player in status["playerPool"]["draftablePlayers"]
+        }
+        drafters = {user["userKey"]: user["displayName"] for user in status["users"]}
+        made = [
+            selection for selection in status["draftBoard"] if selection.get("playerId") is not None
+        ]
+        picks = [_parse_pick(selection, players, drafters, username) for selection in made]
+        return LiveDraft(
+            state=status["draftLifeCycleState"],
+            next_pick_deadline=_parse_deadline(status.get("nextPickDeadline")),
+            picks=sorted(picks, key=lambda pick: pick.overall),
+        )
+    except (ValueError, TypeError, KeyError) as err:
+        raise DraftKingsResponseError(
+            f"response is not a draft status ({type(err).__name__})"
+        ) from err
+
+
+def _parse_pick(
+    selection: Mapping[str, Any],
+    players: Mapping[int, Mapping[str, Any]],
+    drafters: Mapping[str, str],
+    username: str | None,
+) -> LivePick:
+    player = players[selection["playerId"]]
+    drafter = drafters[selection["userKey"]]
+    return LivePick(
+        overall=selection["overallSelectionNumber"],
+        round=selection["roundNumber"],
+        name=player["displayName"],
+        nfl_team=_TEAM_IDS.get(player.get("teamId", 0), ""),
+        drafter=drafter,
+        mine=username is not None and drafter.casefold() == username.casefold(),
+    )
+
+
+def _parse_deadline(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 def _parse_entry(row: Mapping[str, Any]) -> LeaderboardEntry:
