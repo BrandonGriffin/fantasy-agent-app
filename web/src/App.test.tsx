@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from 'vitest'
 import App from './App'
 
 function stubFetch(respond: () => Promise<Response>) {
-  const fetch = vi.fn(respond)
+  const fetch = vi.fn((input: string) =>
+    input === '/healthz' ? respond() : new Promise<Response>(() => {}),
+  )
   vi.stubGlobal('fetch', fetch)
   return fetch
 }
@@ -15,6 +17,14 @@ describe('App', () => {
     render(<App />)
 
     expect(screen.getByRole('heading', { name: 'Fantasy Agent' })).toBeInTheDocument()
+  })
+
+  it('shows the playoff drafts page', () => {
+    stubFetch(() => new Promise(() => {}))
+
+    render(<App />)
+
+    expect(screen.getByRole('heading', { name: 'Playoff drafts' })).toBeInTheDocument()
   })
 
   it('reports a healthy API', async () => {

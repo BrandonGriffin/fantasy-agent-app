@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import PlayoffDrafts from './playoff/PlayoffDrafts'
 
 type ApiStatus = 'checking' | 'connected' | 'unreachable'
 
@@ -34,6 +35,7 @@ function App() {
     <main>
       <h1>Fantasy Agent</h1>
       <p>{STATUS_TEXT[status]}</p>
+      <PlayoffDrafts />
     </main>
   )
 }
