@@ -6,6 +6,7 @@ import type { SuggestionsResponse } from './types'
 const RESPONSE: SuggestionsResponse = {
   fetched_at: '2026-12-01T18:00:00Z',
   unknown: [],
+  ownership_fetched_at: null,
   suggestions: [
     {
       name: 'DeVonta Smith',
@@ -14,6 +15,8 @@ const RESPONSE: SuggestionsResponse = {
       adp: 40.5,
       value: 0.4,
       can_wait: false,
+      ownership: 3.25,
+      exposure: 0.25,
       score: 1.5,
       impacts: [
         { main: 'KC', secondary: 'PHI', rosters: 0, need_before: 1, need_after: 0, ideal: false, value: 1.5 },
@@ -26,6 +29,8 @@ const RESPONSE: SuggestionsResponse = {
       adp: null,
       value: 0,
       can_wait: true,
+      ownership: null,
+      exposure: 0,
       score: 0.92,
       impacts: [
         { main: 'KC', secondary: 'PHI', rosters: 2, need_before: 0, need_after: 0, ideal: true, value: 0.5 },
@@ -65,6 +70,9 @@ describe('DraftHelper', () => {
     const [, first, second] = within(table).getAllByRole('row')
     expect(first).toHaveTextContent('DeVonta Smith')
     expect(first).toHaveTextContent('40.5')
+    expect(first).toHaveTextContent('3.3%')
+    expect(first).toHaveTextContent('25%')
+    expect(screen.getByText('Load a DraftKings draft to see DK own %.')).toBeInTheDocument()
     expect(first).toHaveTextContent('Completes KC → PHI (gap)')
     expect(second).toHaveTextContent('Jalen Hurts')
     expect(second).toHaveTextContent('Both QBs for KC → PHI')

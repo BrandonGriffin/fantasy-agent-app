@@ -1,4 +1,7 @@
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Annotated
 
 import httpx
@@ -11,7 +14,9 @@ from fantasy_api.best_ball.models import (
     EnteredDraft,
     LeaderboardsResponse,
     LiveDraftResponse,
+    Platform,
 )
+from fantasy_api.best_ball.ownership import OwnershipSnapshot, OwnershipStore
 from fantasy_api.best_ball.playoff import (
     PlayoffCombosResponse,
     PlayoffSheet,
@@ -19,7 +24,7 @@ from fantasy_api.best_ball.playoff import (
     SuggestionsRequest,
     SuggestionsResponse,
 )
-from fantasy_api.best_ball.suggestions import suggest_picks
+from fantasy_api.best_ball.suggestions import Suggestion, suggest_picks
 from fantasy_api.cache import Cached, RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.sources import draftkings
@@ -83,6 +88,11 @@ async def leaderboards(
     return LeaderboardsResponse(leaderboards=fetched.leaderboards, failed=fetched.failed)
 
 
+def draft_ownership(request: Request) -> OwnershipStore:
+    store: OwnershipStore = request.app.state.draft_ownership
+    return store
+
+
 def optional_playoff_sheet(request: Request) -> RefreshableCache[PlayoffSheet] | None:
     cache: RefreshableCache[PlayoffSheet] | None = request.app.state.playoff_sheet
     return cache
@@ -117,6 +127,7 @@ async def my_drafts(
 async def live_draft(
     settings: Annotated[Settings, Depends(get_settings)],
     client: Annotated[httpx.AsyncClient, Depends(draftkings_http)],
+    ownership: Annotated[OwnershipStore, Depends(draft_ownership)],
     contest_key: Annotated[
         str, Path(pattern=r"^\d+$", description="The number in the draft room's URL.")
     ],
@@ -134,9 +145,13 @@ async def live_draft(
         entry_key = entry or await _entry_key(client, settings, contest_key)
         text = await draftkings.fetch_draft_status(client, contest_key, entry_key)
         draft = draftkings.parse_draft_status(text, settings.draftkings_username)
+        by_name = draftkings.parse_draft_ownership(text)
     except draftkings.DraftKingsError as err:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(err)) from err
 
+    ownership.record(
+        OwnershipSnapshot(contest_key=contest_key, fetched_at=datetime.now(UTC), by_name=by_name)
+    )
     return LiveDraftResponse(contest_key=contest_key, entry_key=entry_key, draft=draft)
 
 
@@ -216,6 +231,7 @@ async def refresh_playoff_sheet(
 async def playoff_suggestions(
     body: SuggestionsRequest,
     cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
+    ownership: Annotated[OwnershipStore, Depends(draft_ownership)],
 ) -> SuggestionsResponse:
     """Rank available players by the combo coverage they'd add to the roster being drafted."""
 
@@ -245,8 +261,35 @@ async def playoff_suggestions(
     return SuggestionsResponse(
         fetched_at=cached.fetched_at,
         unknown=[name for name in [*picks, *taken] if sheet.player_key(name) not in players],
-        suggestions=ranked[: body.limit],
+        suggestions=_with_ownership(ranked[: body.limit], sheet, body.platform, ownership.latest),
+        ownership_fetched_at=ownership.latest.fetched_at if ownership.latest else None,
     )
+
+
+def _with_ownership(
+    suggestions: list[Suggestion],
+    sheet: PlayoffSheet,
+    platform: Platform,
+    snapshot: OwnershipSnapshot | None,
+) -> list[Suggestion]:
+    """Suggestions with DK own % (0 for players DK has no number for) and your exposure."""
+    rosters = [team for team in sheet.rosters.teams if team.platform == platform]
+    held = Counter(
+        key for team in rosters for key in {sheet.player_key(p.name) for p in team.picks}
+    )
+    owned = (
+        {sheet.player_key(name): pct for name, pct in snapshot.by_name.items()}
+        if snapshot is not None
+        else None
+    )
+    return [
+        replace(
+            suggestion,
+            ownership=None if owned is None else owned.get(sheet.player_key(suggestion.name), 0.0),
+            exposure=held[sheet.player_key(suggestion.name)] / len(rosters) if rosters else 0.0,
+        )
+        for suggestion in suggestions
+    ]
 
 
 def _excluded_teams(raw: Iterable[str]) -> list[str]:

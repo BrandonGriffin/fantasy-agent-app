@@ -39,7 +39,12 @@ const LIVE: LiveDraftResponse = {
   },
 }
 
-const SUGGESTIONS: SuggestionsResponse = { fetched_at: '2026-12-01T18:00:00Z', unknown: [], suggestions: [] }
+const SUGGESTIONS: SuggestionsResponse = {
+  fetched_at: '2026-12-01T18:00:00Z',
+  unknown: [],
+  suggestions: [],
+  ownership_fetched_at: '2026-12-01T20:01:00Z',
+}
 
 function stubApi() {
   const fetch = vi.fn(async (input: string, _init?: RequestInit) => {

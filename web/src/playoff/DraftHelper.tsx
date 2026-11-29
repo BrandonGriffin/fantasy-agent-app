@@ -79,6 +79,14 @@ function reason(impact: PairImpact): string {
   return `${pair}: ${impact.need_before} → ${impact.need_after} away`
 }
 
+function percent(share: number): string {
+  return `${Math.round(share * 100)}%`
+}
+
+function ownershipTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
 function pickNumber(text: string): number | undefined {
   const number = Number.parseInt(text, 10)
   return Number.isInteger(number) && number > 0 ? number : undefined
@@ -217,6 +225,11 @@ function DraftHelper({ excluded }: DraftHelperProps) {
               {`Not on the ADP tab: ${result.data.unknown.join(', ')}`}
             </p>
           )}
+          <p className="draft-helper-ownership">
+            {result.data.ownership_fetched_at
+              ? `DK own % from the draft loaded at ${ownershipTime(result.data.ownership_fetched_at)}.`
+              : 'Load a DraftKings draft to see DK own %.'}
+          </p>
           <div className="combo-grid-scroll">
             <table className="suggestions" aria-label="Suggested picks">
               <thead>
@@ -225,6 +238,8 @@ function DraftHelper({ excluded }: DraftHelperProps) {
                   <th scope="col">Pos</th>
                   <th scope="col">Team</th>
                   <th scope="col">ADP</th>
+                  <th scope="col">DK own %</th>
+                  <th scope="col">My exp %</th>
                   <th scope="col">Score</th>
                   <th scope="col">Why</th>
                 </tr>
@@ -243,6 +258,8 @@ function DraftHelper({ excluded }: DraftHelperProps) {
                     <td>{suggestion.position}</td>
                     <td>{suggestion.nfl_team}</td>
                     <td>{suggestion.adp?.toFixed(1) ?? '–'}</td>
+                    <td>{suggestion.ownership === null ? '–' : `${suggestion.ownership.toFixed(1)}%`}</td>
+                    <td>{percent(suggestion.exposure)}</td>
                     <td>{suggestion.score.toFixed(2)}</td>
                     <td>
                       {suggestion.impacts.slice(0, REASONS_SHOWN).map(reason).join('; ')}

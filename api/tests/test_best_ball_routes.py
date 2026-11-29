@@ -316,3 +316,19 @@ def test_my_drafts_reports_draftkings_errors() -> None:
         response = client.get("/best-ball/drafts")
 
     assert response.status_code == 502
+
+
+def test_loading_a_live_draft_records_its_ownership() -> None:
+    app = create_app(live_draft_settings())
+
+    async def mock_draftkings_http() -> AsyncIterator[httpx.AsyncClient]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake_draft_room)) as client:
+            yield client
+
+    app.dependency_overrides[draftkings_http] = mock_draftkings_http
+    with TestClient(app) as client:
+        client.get("/best-ball/drafts/100000101", params={"entry": "200000101"})
+
+    snapshot = app.state.draft_ownership.latest
+    assert snapshot.contest_key == "100000101"
+    assert snapshot.by_name["Brock Bowers"] == 90

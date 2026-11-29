@@ -63,6 +63,8 @@ class Suggestion:
     can_wait: bool  # likely still available at the later pick
     score: float
     impacts: list[PairImpact]  # highest value first
+    ownership: float | None = None  # DK own % from the last draft loaded; None before one is
+    exposure: float = 0.0  # share of your rosters on this platform that have the player
 
 
 def suggest_picks(

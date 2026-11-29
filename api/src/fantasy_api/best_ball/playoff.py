@@ -78,6 +78,7 @@ class SuggestionsResponse(BaseModel):
     fetched_at: datetime
     unknown: list[str]  # names from picks or taken that aren't on the ADP tab
     suggestions: list[Suggestion]
+    ownership_fetched_at: datetime | None  # when the DK own % numbers were read
 
 
 async def load_playoff_sheet(

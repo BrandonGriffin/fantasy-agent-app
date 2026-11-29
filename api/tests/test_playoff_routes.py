@@ -6,8 +6,9 @@ from fastapi.testclient import TestClient
 
 from fantasy_api import normalize
 from fantasy_api.best_ball.models import DraftedTeam, DraftPick, Platform
+from fantasy_api.best_ball.ownership import OwnershipSnapshot, OwnershipStore
 from fantasy_api.best_ball.playoff import PlayoffSheet
-from fantasy_api.best_ball.routes import playoff_sheet
+from fantasy_api.best_ball.routes import draft_ownership, playoff_sheet
 from fantasy_api.cache import RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.main import create_app
@@ -86,10 +87,12 @@ class FakeSheet:
         )
 
 
-def client_with_sheet(sheet: FakeSheet) -> TestClient:
+def client_with_sheet(sheet: FakeSheet, ownership: OwnershipStore | None = None) -> TestClient:
     app = create_app(Settings(_env_file=None))
     cache = RefreshableCache(sheet, clock=lambda: FETCHED_AT)
     app.dependency_overrides[playoff_sheet] = lambda: cache
+    if ownership is not None:
+        app.dependency_overrides[draft_ownership] = lambda: ownership
     return TestClient(app)
 
 
@@ -287,6 +290,8 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "adp": None,
         "value": 0.0,
         "can_wait": False,
+        "ownership": None,
+        "exposure": 0.0,
         "score": 1.5,
         "impacts": [
             {
@@ -440,3 +445,36 @@ def test_suggestions_reject_a_negative_value_weight() -> None:
         )
 
     assert response.status_code == 422
+
+
+def test_suggestions_show_dk_ownership_and_my_exposure() -> None:
+    sheet = FakeSheet([roster(KC_PHI, "1"), roster(ONE_AWAY, "2")])
+    store = OwnershipStore()
+    store.record(
+        OwnershipSnapshot(
+            contest_key="100000101", fetched_at=FETCHED_AT, by_name={"DeVonta Smith": 3.2}
+        )
+    )
+
+    with client_with_sheet(sheet, store) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": ONE_AWAY}
+        ).json()
+
+    assert body["ownership_fetched_at"] == "2026-12-01T18:00:00Z"
+    by_name = {s["name"]: s for s in body["suggestions"]}
+    assert by_name["DeVonta Smith"]["ownership"] == 3.2
+    assert by_name["DeVonta Smith"]["exposure"] == 0.5
+    assert by_name["Jalen Hurts"]["ownership"] == 0.0
+    assert by_name["Jalen Hurts"]["exposure"] == 0.0
+
+
+def test_suggestions_have_no_dk_ownership_before_a_draft_is_loaded() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": ONE_AWAY}
+        ).json()
+
+    assert body["ownership_fetched_at"] is None
+    assert body["suggestions"][0]["ownership"] is None
+    assert body["suggestions"][0]["exposure"] == 0.0

@@ -426,3 +426,21 @@ def test_parse_draft_status_has_no_upcoming_picks_without_a_username() -> None:
     draft = draftkings.parse_draft_status(load_fixture("draftkings_draft_status.json"), None)
 
     assert draft.my_upcoming_picks == []
+
+
+def test_parse_draft_ownership_maps_each_drafted_player_to_his_draft_percentage() -> None:
+    ownership = draftkings.parse_draft_ownership(load_fixture("draftkings_draft_status.json"))
+
+    assert ownership["Christian McCaffrey"] == 100
+    assert ownership["Brock Bowers"] == 90
+    assert ownership["Free Agent"] == 0
+    assert len(ownership) == 7
+
+
+def test_parse_draft_ownership_skips_players_without_a_percentage() -> None:
+    status = json.loads(load_fixture("draftkings_draft_status.json"))
+    del status["playerPool"]["draftablePlayers"][0]["draftPercentage"]
+
+    ownership = draftkings.parse_draft_ownership(json.dumps(status))
+
+    assert "Christian McCaffrey" not in ownership

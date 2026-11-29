@@ -273,6 +273,22 @@ def parse_draft_status(text: str, username: str | None) -> LiveDraft:
         ) from err
 
 
+def parse_draft_ownership(text: str) -> dict[str, float]:
+    """Each player's draftPercentage by display name; players without one are left out."""
+
+    try:
+        players = json.loads(text)["playerPool"]["draftablePlayers"]
+        return {
+            player["displayName"]: float(player["draftPercentage"])
+            for player in players
+            if player.get("draftPercentage") is not None
+        }
+    except (ValueError, TypeError, KeyError) as err:
+        raise DraftKingsResponseError(
+            f"response is not a draft status ({type(err).__name__})"
+        ) from err
+
+
 def _parse_pick(
     selection: Mapping[str, Any],
     players: Mapping[int, Mapping[str, Any]],

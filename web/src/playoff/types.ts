@@ -45,6 +45,8 @@ export interface Suggestion {
   adp: number | null
   value: number
   can_wait: boolean
+  ownership: number | null
+  exposure: number
   score: number
   impacts: PairImpact[]
 }
@@ -62,6 +64,7 @@ export interface SuggestionsResponse {
   fetched_at: string
   unknown: string[]
   suggestions: Suggestion[]
+  ownership_fetched_at: string | null
 }
 
 export interface EnteredDraft {
