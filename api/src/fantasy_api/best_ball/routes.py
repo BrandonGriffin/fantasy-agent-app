@@ -123,7 +123,7 @@ async def refresh_playoff_sheet(
     return PlayoffSheetStatus(
         fetched_at=cached.fetched_at,
         rosters=len(cached.value.rosters.teams),
-        players=len(cached.value.players),
+        players={platform: len(players) for platform, players in cached.value.players.items()},
         skipped=cached.value.rosters.skipped,
     )
 
@@ -147,19 +147,18 @@ async def playoff_suggestions(
     picks = _named(body.picks)
     taken = _named(body.taken)
     gone = {normalize.player_name(name) for name in [*picks, *taken]}
+    players = sheet.players.get(body.platform, {})
 
     ranked = suggest_picks(
         body.platform,
-        [sheet.players[key] for key in map(normalize.player_name, picks) if key in sheet.players],
-        [info for key, info in sheet.players.items() if key not in gone],
+        [players[key] for key in map(normalize.player_name, picks) if key in players],
+        [info for key, info in players.items() if key not in gone],
         coverage.counts,
         excluded,
     )
     return SuggestionsResponse(
         fetched_at=cached.fetched_at,
-        unknown=[
-            name for name in [*picks, *taken] if normalize.player_name(name) not in sheet.players
-        ],
+        unknown=[name for name in [*picks, *taken] if normalize.player_name(name) not in players],
         suggestions=ranked[: body.limit],
     )
 

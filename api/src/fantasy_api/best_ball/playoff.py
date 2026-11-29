@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 import httpx
@@ -14,13 +15,14 @@ from fantasy_api.sources.google_sheet import ParsedTeams, PlayerInfo, SkippedBlo
 from fantasy_api.sources.sheets_api import SheetsAuth, fetch_tabs
 
 ROSTERS_TAB = "Rosters"
-ADP_TAB = "UD ADP"
+UD_ADP_TAB = "UD ADP"
+DK_ADP_TAB = "DK ADP"
 
 
 @dataclass(frozen=True)
 class PlayoffSheet:
     rosters: ParsedTeams
-    players: dict[str, PlayerInfo]  # keyed by normalize.player_name
+    players: dict[Platform, dict[str, PlayerInfo]]  # inner dicts keyed by normalize.player_name
 
 
 class PlayoffCombosResponse(BaseModel):
@@ -39,7 +41,7 @@ class PlayoffSheetStatus(BaseModel):
 
     fetched_at: datetime
     rosters: int
-    players: int
+    players: dict[Platform, int]
     skipped: list[SkippedBlock]
 
 
@@ -62,13 +64,28 @@ class SuggestionsResponse(BaseModel):
 async def load_playoff_sheet(
     client: httpx.AsyncClient, auth: SheetsAuth, spreadsheet_id: str
 ) -> PlayoffSheet:
-    rosters, adp = await fetch_tabs(
-        client, await auth.token(), spreadsheet_id, [ROSTERS_TAB, ADP_TAB]
+    rosters, ud_adp, dk_adp = await fetch_tabs(
+        client, await auth.token(), spreadsheet_id, [ROSTERS_TAB, UD_ADP_TAB, DK_ADP_TAB]
     )
+    underdog = google_sheet.parse_players(ud_adp)
+    draftkings = google_sheet.parse_players(dk_adp)
     return PlayoffSheet(
         rosters=google_sheet.parse_teams(rosters, google_sheet.PLAYOFF_ROSTERS),
-        players=google_sheet.parse_players(adp),
+        players={
+            Platform.UNDERDOG: with_fallback(underdog, draftkings),
+            Platform.DRAFTKINGS: with_fallback(draftkings, underdog),
+        },
     )
+
+
+def with_fallback(
+    own: Mapping[str, PlayerInfo], other: Mapping[str, PlayerInfo]
+) -> dict[str, PlayerInfo]:
+    """A site's players, plus players only the other site's tab lists, with no ADP."""
+    players = dict(own)
+    for key, info in other.items():
+        players.setdefault(key, replace(info, adp=None))
+    return players
 
 
 def playoff_sheet_cache(settings: Settings) -> RefreshableCache[PlayoffSheet] | None:

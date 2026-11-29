@@ -481,6 +481,14 @@ def test_parse_players_maps_normalized_names_to_position_and_team() -> None:
     }
 
 
+def test_parse_players_uses_the_api_team_abbreviations() -> None:
+    rows = [ADP_HEADER, ["Travis Etienne", "RB", "JAC"], ["Terry McLaurin", "WR", "WSH"]]
+
+    players = google_sheet.parse_players(rows)
+
+    assert [info.nfl_team for info in players.values()] == ["JAX", "WAS"]
+
+
 def test_parse_players_leaves_adp_empty_when_it_is_not_a_number() -> None:
     rows = [ADP_HEADER, ["Puka Nacua", "WR", "LAR", "-"], ["Drake Maye", "QB", "NE"]]
 

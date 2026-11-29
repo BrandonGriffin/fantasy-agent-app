@@ -27,3 +27,19 @@ from fantasy_api import normalize
 )
 def test_player_name(raw: str, expected: str) -> None:
     assert normalize.player_name(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("KC", "KC"),
+        (" kc ", "KC"),
+        ("JAC", "JAX"),
+        ("WSH", "WAS"),
+        ("LA", "LAR"),
+        ("#N/A", "#N/A"),
+        ("", ""),
+    ],
+)
+def test_nfl_team(raw: str, expected: str) -> None:
+    assert normalize.nfl_team(raw) == expected

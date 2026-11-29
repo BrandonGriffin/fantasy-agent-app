@@ -57,23 +57,24 @@ NFC = frozenset(
     }
 )
 
-_FLEX = frozenset({"RB", "WR", "TE"})
+RECEIVER = "W/T"  # Underdog's label for a wide receiver or tight end
+_FLEX = frozenset({"RB", "WR", "TE", RECEIVER})
 
 # Starting lineup slots, each the set of positions that can fill it.
 LINEUPS: Mapping[Platform, tuple[frozenset[str], ...]] = {
     Platform.DRAFTKINGS: (
         frozenset({"QB"}),
         frozenset({"RB"}),
-        frozenset({"WR"}),
-        frozenset({"WR"}),
-        frozenset({"TE"}),
+        frozenset({"WR", RECEIVER}),
+        frozenset({"WR", RECEIVER}),
+        frozenset({"TE", RECEIVER}),
         _FLEX,
     ),
     Platform.UNDERDOG: (
         frozenset({"QB"}),
         frozenset({"RB"}),
-        frozenset({"WR", "TE"}),
-        frozenset({"WR", "TE"}),
+        frozenset({"WR", "TE", RECEIVER}),
+        frozenset({"WR", "TE", RECEIVER}),
         _FLEX,
     ),
 }
@@ -136,11 +137,15 @@ def roster_combos(
 
 def combo_coverage(
     teams: Iterable[DraftedTeam],
-    players: Mapping[str, PlayerInfo],
+    players: Mapping[Platform, Mapping[str, PlayerInfo]],
     excluded: Collection[str] = frozenset(),
 ) -> ComboCoverage:
+    """Coverage across rosters, reading each roster's picks with its own platform's players."""
     rosters = [
-        RosterCombos(league_id=team.league_id, combos=roster_combos(team, players, excluded))
+        RosterCombos(
+            league_id=team.league_id,
+            combos=roster_combos(team, players.get(team.platform, {}), excluded),
+        )
         for team in teams
     ]
     held: Counter[tuple[str, str]] = Counter()

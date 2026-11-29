@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from fantasy_api.best_ball.combos import (
     AFC,
     NFC,
+    RECEIVER,
     ComboCount,
     check_teams,
     lineup,
@@ -32,7 +33,7 @@ from fantasy_api.sources.google_sheet import PlayerInfo
 COMPLETE_BONUS = 1.0
 IDEAL_BONUS = 0.5
 
-_STARTERS = frozenset({"QB", "RB", "WR", "TE"})
+_STARTERS = frozenset({"QB", "RB", "WR", "TE", RECEIVER})
 
 
 @dataclass(frozen=True)

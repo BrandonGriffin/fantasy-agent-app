@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -71,13 +72,15 @@ class FakeSheet:
         self.teams = teams
         self.loads = 0
         self.error: Exception | None = None
+        self.underdog: dict[str, PlayerInfo] = {}
 
     async def __call__(self) -> PlayoffSheet:
         self.loads += 1
         if self.error is not None:
             raise self.error
         return PlayoffSheet(
-            rosters=ParsedTeams(teams=self.teams, skipped=[SKIPPED]), players=PLAYERS
+            rosters=ParsedTeams(teams=self.teams, skipped=[SKIPPED]),
+            players={Platform.DRAFTKINGS: PLAYERS, Platform.UNDERDOG: self.underdog},
         )
 
 
@@ -218,7 +221,7 @@ def test_refresh_reloads_the_sheet() -> None:
     assert refreshed.json() == {
         "fetched_at": "2026-12-01T18:00:00Z",
         "rosters": 2,
-        "players": len(PLAYERS),
+        "players": {"DraftKings": len(PLAYERS), "Underdog": 0},
         "skipped": [{"block": 3, "sheet_row": 44, "reason": "Entry Fee: not a dollar amount"}],
     }
     assert sheet.loads == 2
@@ -365,3 +368,34 @@ def test_suggestions_sheet_errors_are_bad_gateway() -> None:
         )
 
     assert response.status_code == 502
+
+
+def test_suggestions_use_the_drafting_sites_players_and_adp() -> None:
+    sheet = FakeSheet([])
+    sheet.underdog = {
+        key: replace(info, adp=float(rank)) for rank, (key, info) in enumerate(PLAYERS.items())
+    }
+    del sheet.underdog["jalenhurts"]
+
+    with client_with_sheet(sheet) as client:
+        underdog = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "Underdog", "picks": ONE_AWAY}
+        ).json()
+        draftkings = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": ONE_AWAY}
+        ).json()
+
+    assert [(s["name"], s["adp"]) for s in underdog["suggestions"]] == [("DeVonta Smith", 5.0)]
+    assert [(s["name"], s["adp"]) for s in draftkings["suggestions"]] == [
+        ("DeVonta Smith", None),
+        ("Jalen Hurts", None),
+    ]
+
+
+def test_combos_read_each_roster_with_its_sites_players() -> None:
+    sheet = FakeSheet([roster(KC_PHI, "dk"), roster(KC_PHI, "ud", Platform.UNDERDOG)])
+
+    with client_with_sheet(sheet) as client:
+        body = client.get("/best-ball/playoff/combos").json()
+
+    assert [(r["league_id"], len(r["combos"])) for r in body["rosters"]] == [("dk", 1), ("ud", 0)]
