@@ -14,13 +14,3 @@ class OwnershipSnapshot:
     contest_key: str
     fetched_at: datetime
     by_name: dict[str, float]  # DraftKings display name -> draftPercentage
-
-
-class OwnershipStore:
-    """Holds the most recent snapshot in memory; lost when the API restarts."""
-
-    def __init__(self) -> None:
-        self.latest: OwnershipSnapshot | None = None
-
-    def record(self, snapshot: OwnershipSnapshot) -> None:
-        self.latest = snapshot

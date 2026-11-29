@@ -1,0 +1,143 @@
+import sqlite3
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from fantasy_api.best_ball.draft_store import (
+    DraftLoad,
+    DraftStore,
+    MemoryDraftStore,
+    SqliteDraftStore,
+)
+from fantasy_api.best_ball.models import LiveDraft, LivePick
+from fantasy_api.best_ball.ownership import OwnershipSnapshot
+
+EARLY = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
+LATER = datetime(2026, 12, 1, 18, 5, tzinfo=UTC)
+
+
+def pick(overall: int, name: str, *, mine: bool = False) -> LivePick:
+    return LivePick(
+        overall=overall,
+        round=(overall - 1) // 6 + 1,
+        name=name,
+        nfl_team="KC",
+        drafter="fixture-me" if mine else "user01",
+        mine=mine,
+    )
+
+
+def load(
+    contest_key: str,
+    fetched_at: datetime,
+    picks: list[LivePick],
+    ownership: dict[str, float],
+) -> DraftLoad:
+    draft = LiveDraft(
+        state="InProgress", next_pick_deadline=None, picks=picks, my_upcoming_picks=[]
+    )
+    return DraftLoad(
+        contest_key=contest_key, fetched_at=fetched_at, draft=draft, ownership=ownership
+    )
+
+
+def sqlite_store(tmp_path: Path) -> DraftStore:
+    return SqliteDraftStore(tmp_path / "drafts.sqlite3")
+
+
+def memory_store(tmp_path: Path) -> DraftStore:
+    return MemoryDraftStore()
+
+
+STORES = [pytest.param(memory_store, id="memory"), pytest.param(sqlite_store, id="sqlite")]
+type StoreFactory = Callable[[Path], DraftStore]
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_a_new_store_has_no_ownership(new_store: StoreFactory, tmp_path: Path) -> None:
+    assert new_store(tmp_path).latest_ownership() is None
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_latest_ownership_is_from_the_most_recent_load(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    store.record_load(load("100000101", EARLY, [], {"Josh Allen": 12.5}))
+    store.record_load(load("100000102", LATER, [], {"Josh Allen": 14.0, "Puka Nacua": 3.25}))
+
+    assert store.latest_ownership() == OwnershipSnapshot(
+        contest_key="100000102",
+        fetched_at=LATER,
+        by_name={"Josh Allen": 14.0, "Puka Nacua": 3.25},
+    )
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_a_load_without_ownership_keeps_the_previous_snapshot(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    store.record_load(load("100000101", EARLY, [], {"Josh Allen": 12.5}))
+    store.record_load(load("100000102", LATER, [], {}))
+
+    snapshot = store.latest_ownership()
+    assert snapshot is not None
+    assert snapshot.contest_key == "100000101"
+
+
+def test_sqlite_ownership_survives_reopening(tmp_path: Path) -> None:
+    path = tmp_path / "drafts.sqlite3"
+    SqliteDraftStore(path).record_load(load("100000101", EARLY, [], {"Josh Allen": 12.5}))
+
+    assert SqliteDraftStore(path).latest_ownership() == OwnershipSnapshot(
+        contest_key="100000101", fetched_at=EARLY, by_name={"Josh Allen": 12.5}
+    )
+
+
+def test_sqlite_keeps_one_row_per_pick_across_refreshes(tmp_path: Path) -> None:
+    path = tmp_path / "drafts.sqlite3"
+    store = SqliteDraftStore(path)
+    store.record_load(load("100000101", EARLY, [pick(1, "Josh Allen", mine=True)], {}))
+    store.record_load(
+        load(
+            "100000101",
+            LATER,
+            [pick(1, "Josh Allen", mine=True), pick(2, "Puka Nacua")],
+            {},
+        )
+    )
+
+    with sqlite3.connect(path) as db:
+        rows = db.execute(
+            "SELECT contest_key, overall, round, player, nfl_team, drafter, mine "
+            "FROM picks ORDER BY overall"
+        ).fetchall()
+    assert rows == [
+        ("100000101", 1, 1, "Josh Allen", "KC", "fixture-me", 1),
+        ("100000101", 2, 1, "Puka Nacua", "KC", "user01", 0),
+    ]
+
+
+def test_sqlite_keeps_every_ownership_snapshot(tmp_path: Path) -> None:
+    path = tmp_path / "drafts.sqlite3"
+    store = SqliteDraftStore(path)
+    store.record_load(load("100000101", EARLY, [], {"Josh Allen": 12.5}))
+    store.record_load(load("100000101", LATER, [], {"Josh Allen": 13.0}))
+
+    with sqlite3.connect(path) as db:
+        rows = db.execute(
+            "SELECT l.fetched_at, o.draft_percentage FROM ownership o "
+            "JOIN draft_loads l ON l.id = o.load_id ORDER BY l.id"
+        ).fetchall()
+    assert rows == [(EARLY.isoformat(), 12.5), (LATER.isoformat(), 13.0)]
+
+
+def test_sqlite_creates_the_database_folder(tmp_path: Path) -> None:
+    path = tmp_path / "data" / "drafts.sqlite3"
+
+    SqliteDraftStore(path)
+
+    assert path.exists()
