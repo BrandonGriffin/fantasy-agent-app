@@ -75,7 +75,8 @@ _PLAYOFF_META_LABELS = tuple(
 # The block template's fixed column positions, A-G.
 _TEMPLATE_COLUMNS = {name: position for position, name in enumerate(_REQUIRED_COLUMNS)}
 
-_ADP_COLUMNS = ("Player", "Pos", "Team")
+# Each ADP column with the header names it can have: our UD tab's first, then DraftKings' CSV's.
+_ADP_COLUMNS = {"Player": ("Player", "Name"), "Pos": ("Pos", "Position"), "Team": ("Team",)}
 
 
 class SheetError(Exception):
@@ -229,17 +230,26 @@ def parse_teams(rows: Sequence[Sequence[str]], layout: TeamsLayout = TEAMS_TAB) 
 
 
 def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
-    """Map each player on the ADP tab, by normalize.player_name, to their position and team.
+    """Map each player on an ADP tab, by normalize.player_name, to their position and team.
+
+    Reads both our UD tab's headers (Player, Pos) and DraftKings' CSV export's (Name, Position).
 
     Rows with a blank name are skipped. When two players share a name, the first row wins.
     ADP is optional: it's None when the tab has no ADP column or the cell isn't a number.
     """
     header, *body = rows
     positions = {name: position for position, name in enumerate(header) if name}
-    missing = [name for name in _ADP_COLUMNS if name not in positions]
+    missing = [
+        column
+        for column, aliases in _ADP_COLUMNS.items()
+        if not any(alias in positions for alias in aliases)
+    ]
     if missing:
         raise SheetLayoutError(f"ADP header is missing columns: {missing}")
-    name, position, team = (positions[column] for column in _ADP_COLUMNS)
+    name, position, team = (
+        next(positions[alias] for alias in aliases if alias in positions)
+        for aliases in _ADP_COLUMNS.values()
+    )
     adp = positions.get("ADP")
 
     players: dict[str, PlayerInfo] = {}
