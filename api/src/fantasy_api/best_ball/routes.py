@@ -28,7 +28,7 @@ from fantasy_api.best_ball.playoff import (
     SuggestionsResponse,
 )
 from fantasy_api.best_ball.roster_fill import RosterFiller
-from fantasy_api.best_ball.suggestions import Suggestion, suggest_picks
+from fantasy_api.best_ball.suggestions import Suggestion, suggest_picks, wild_card_lineup
 from fantasy_api.cache import Cached, RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.sources import draftkings
@@ -275,6 +275,7 @@ async def playoff_suggestions(
     """Rank available players by the combo coverage they'd add to the roster being drafted."""
 
     excluded = _excluded_teams(body.exclude)
+    byes = _excluded_teams(body.byes)
     try:
         combos.lineup(body.platform)
     except ValueError as err:
@@ -287,21 +288,24 @@ async def playoff_suggestions(
     taken = _named(body.taken)
     gone = {sheet.player_key(name) for name in [*picks, *taken]}
     players = sheet.players.get(body.platform, {})
+    roster = [players[key] for key in map(sheet.player_key, picks) if key in players]
 
     ranked = suggest_picks(
         body.platform,
-        [players[key] for key in map(sheet.player_key, picks) if key in players],
+        roster,
         [info for key, info in players.items() if key not in gone],
         coverage.counts,
         excluded,
         value_weight=body.value_weight,
         later_pick=body.later_pick,
+        byes=byes,
     )
     return SuggestionsResponse(
         fetched_at=cached.fetched_at,
         unknown=[name for name in [*picks, *taken] if sheet.player_key(name) not in players],
         suggestions=_with_ownership(ranked[: body.limit], sheet, body.platform, ownership.latest),
         ownership_fetched_at=ownership.latest.fetched_at if ownership.latest else None,
+        wild_card=wild_card_lineup(body.platform, roster, byes, excluded),
     )
 
 

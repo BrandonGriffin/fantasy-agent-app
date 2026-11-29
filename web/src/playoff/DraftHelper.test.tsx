@@ -7,6 +7,7 @@ const RESPONSE: SuggestionsResponse = {
   fetched_at: '2026-12-01T18:00:00Z',
   unknown: [],
   ownership_fetched_at: null,
+  wild_card: { filled: 4, slots: 6, bye_players: 2, bye_cap: 3 },
   suggestions: [
     {
       name: 'DeVonta Smith',
@@ -17,9 +18,19 @@ const RESPONSE: SuggestionsResponse = {
       can_wait: false,
       ownership: 3.25,
       exposure: 0.25,
+      on_bye: false,
+      wild_card_gain: 1,
       score: 1.5,
       impacts: [
-        { main: 'KC', secondary: 'PHI', rosters: 0, need_before: 1, need_after: 0, ideal: false, value: 1.5 },
+        {
+          main: 'KC',
+          secondary: 'PHI',
+          rosters: 0,
+          need_before: 1,
+          need_after: 0,
+          ideal: false,
+          value: 1.5,
+        },
       ],
     },
     {
@@ -31,10 +42,28 @@ const RESPONSE: SuggestionsResponse = {
       can_wait: true,
       ownership: null,
       exposure: 0,
+      on_bye: true,
+      wild_card_gain: 0,
       score: 0.92,
       impacts: [
-        { main: 'KC', secondary: 'PHI', rosters: 2, need_before: 0, need_after: 0, ideal: true, value: 0.5 },
-        { main: 'PHI', secondary: 'KC', rosters: 0, need_before: 2, need_after: 1, ideal: false, value: 0.17 },
+        {
+          main: 'KC',
+          secondary: 'PHI',
+          rosters: 2,
+          need_before: 0,
+          need_after: 0,
+          ideal: true,
+          value: 0.5,
+        },
+        {
+          main: 'PHI',
+          secondary: 'KC',
+          rosters: 0,
+          need_before: 2,
+          need_after: 1,
+          ideal: false,
+          value: 0.17,
+        },
       ],
     },
   ],
@@ -47,7 +76,9 @@ function stubSuggestions(respond: () => Promise<Response>) {
 }
 
 function fillDraft(picks: string, taken = '') {
-  fireEvent.change(screen.getByLabelText('My picks (one per line)'), { target: { value: picks } })
+  fireEvent.change(screen.getByLabelText('My picks (one per line)'), {
+    target: { value: picks },
+  })
   fireEvent.change(screen.getByLabelText('Taken by others (optional)'), {
     target: { value: taken },
   })
@@ -62,7 +93,9 @@ describe('DraftHelper', () => {
     const fetch = stubSuggestions(async () => Response.json(RESPONSE))
 
     render(<DraftHelper excluded={['NYJ']} />)
-    fireEvent.change(screen.getByLabelText('Site'), { target: { value: 'Underdog' } })
+    fireEvent.change(screen.getByLabelText('Site'), {
+      target: { value: 'Underdog' },
+    })
     fillDraft('Patrick Mahomes\n\nTravis Kelce\n', 'A.J. Brown')
     fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
 
@@ -86,6 +119,7 @@ describe('DraftHelper', () => {
       picks: ['Patrick Mahomes', 'Travis Kelce'],
       taken: ['A.J. Brown'],
       exclude: ['NYJ'],
+      byes: [],
       value_weight: 1,
     })
   })
@@ -98,7 +132,9 @@ describe('DraftHelper', () => {
     fireEvent.change(screen.getByLabelText('My pick after this one (optional)'), {
       target: { value: '30' },
     })
-    fireEvent.change(screen.getByLabelText('Stack ↔ Value (1)'), { target: { value: '2.5' } })
+    fireEvent.change(screen.getByLabelText('Stack ↔ Value (1)'), {
+      target: { value: '2.5' },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
 
     const table = await screen.findByRole('table', { name: 'Suggested picks' })
@@ -138,7 +174,9 @@ describe('DraftHelper', () => {
     stubSuggestions(() => new Promise(() => {}))
 
     const { unmount } = render(<DraftHelper excluded={[]} />)
-    fireEvent.change(screen.getByLabelText('Site'), { target: { value: 'Underdog' } })
+    fireEvent.change(screen.getByLabelText('Site'), {
+      target: { value: 'Underdog' },
+    })
     fillDraft('Patrick Mahomes', 'A.J. Brown')
     unmount()
     render(<DraftHelper excluded={[]} />)
@@ -146,5 +184,52 @@ describe('DraftHelper', () => {
     expect(screen.getByLabelText('Site')).toHaveValue('Underdog')
     expect(screen.getByLabelText('My picks (one per line)')).toHaveValue('Patrick Mahomes')
     expect(screen.getByLabelText('Taken by others (optional)')).toHaveValue('A.J. Brown')
+  })
+
+  it('sends bye teams and shows the Wild Card lineup, bye tags and starters gained', async () => {
+    const fetch = stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} byes={['PHI']} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).byes).toEqual(['PHI'])
+    expect(
+      screen.getByText('Wild Card lineup: 4/6 filled · 2 players on bye teams'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    const [, first, second] = within(table).getAllByRole('row')
+    expect(first).toHaveTextContent('+1 Wild Card starter')
+    expect(second).toHaveTextContent('bye')
+  })
+
+  it('warns when the roster has more bye-team players than the cap', async () => {
+    stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        wild_card: { filled: 3, slots: 6, bye_players: 4, bye_cap: 3 },
+      }),
+    )
+
+    render(<DraftHelper excluded={[]} byes={['PHI']} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '4 players on bye teams (cap 3): make sure you can fill a Wild Card lineup',
+    )
+  })
+
+  it('leaves the Wild Card lineup out when no bye teams are set', async () => {
+    stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    expect(screen.queryByText(/Wild Card lineup/)).not.toBeInTheDocument()
+    expect(table).not.toHaveTextContent('Wild Card starter')
   })
 })

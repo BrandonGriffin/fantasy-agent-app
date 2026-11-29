@@ -47,6 +47,8 @@ export interface Suggestion {
   can_wait: boolean
   ownership: number | null
   exposure: number
+  on_bye: boolean
+  wild_card_gain: number
   score: number
   impacts: PairImpact[]
 }
@@ -56,6 +58,7 @@ export interface SuggestionsRequest {
   picks: string[]
   taken: string[]
   exclude: string[]
+  byes: string[]
   value_weight: number
   later_pick?: number
 }
@@ -65,6 +68,14 @@ export interface SuggestionsResponse {
   unknown: string[]
   suggestions: Suggestion[]
   ownership_fetched_at: string | null
+  wild_card: WildCardLineup
+}
+
+export interface WildCardLineup {
+  filled: number
+  slots: number
+  bye_players: number
+  bye_cap: number
 }
 
 export interface EnteredDraft {

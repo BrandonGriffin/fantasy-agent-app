@@ -84,7 +84,18 @@ function percent(share: number): string {
 }
 
 function ownershipTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  return new Date(iso).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+function players(count: number): string {
+  return `${count} ${count === 1 ? 'player' : 'players'}`
+}
+
+function wildCardReason(gain: number): string {
+  return `+${gain} Wild Card ${gain === 1 ? 'starter' : 'starters'}`
 }
 
 function pickNumber(text: string): number | undefined {
@@ -94,9 +105,10 @@ function pickNumber(text: string): number | undefined {
 
 interface DraftHelperProps {
   excluded: readonly string[]
+  byes?: readonly string[]
 }
 
-function DraftHelper({ excluded }: DraftHelperProps) {
+function DraftHelper({ excluded, byes = [] }: DraftHelperProps) {
   const [draft, setDraft] = useState<Draft>(loadDraft)
   const [result, setResult] = useState<Result>({ status: 'idle' })
 
@@ -114,6 +126,7 @@ function DraftHelper({ excluded }: DraftHelperProps) {
         picks: lines(current.picks),
         taken: lines(current.taken),
         exclude: [...excluded],
+        byes: [...byes],
         value_weight: current.valueWeight,
         later_pick: pickNumber(current.laterPick),
       })
@@ -225,6 +238,16 @@ function DraftHelper({ excluded }: DraftHelperProps) {
               {`Not on the ADP tab: ${result.data.unknown.join(', ')}`}
             </p>
           )}
+          {byes.length > 0 && (
+            <p className="draft-helper-wild-card">
+              {`Wild Card lineup: ${result.data.wild_card.filled}/${result.data.wild_card.slots} filled · ${players(result.data.wild_card.bye_players)} on bye teams`}
+            </p>
+          )}
+          {byes.length > 0 && result.data.wild_card.bye_players > result.data.wild_card.bye_cap && (
+            <p role="alert" className="draft-helper-warning">
+              {`${players(result.data.wild_card.bye_players)} on bye teams (cap ${result.data.wild_card.bye_cap}): make sure you can fill a Wild Card lineup`}
+            </p>
+          )}
           <p className="draft-helper-ownership">
             {result.data.ownership_fetched_at
               ? `DK own % from the draft loaded at ${ownershipTime(result.data.ownership_fetched_at)}.`
@@ -249,6 +272,9 @@ function DraftHelper({ excluded }: DraftHelperProps) {
                   <tr key={`${suggestion.name}-${suggestion.nfl_team}`}>
                     <th scope="row">
                       {suggestion.name}
+                      {byes.length > 0 && suggestion.on_bye && (
+                        <span className="suggestion-bye">bye</span>
+                      )}
                       {suggestion.can_wait && (
                         <span className="suggestion-wait">
                           {`likely there at pick ${draft.laterPick}`}
@@ -258,11 +284,18 @@ function DraftHelper({ excluded }: DraftHelperProps) {
                     <td>{suggestion.position}</td>
                     <td>{suggestion.nfl_team}</td>
                     <td>{suggestion.adp?.toFixed(1) ?? '–'}</td>
-                    <td>{suggestion.ownership === null ? '–' : `${suggestion.ownership.toFixed(1)}%`}</td>
+                    <td>
+                      {suggestion.ownership === null ? '–' : `${suggestion.ownership.toFixed(1)}%`}
+                    </td>
                     <td>{percent(suggestion.exposure)}</td>
                     <td>{suggestion.score.toFixed(2)}</td>
                     <td>
-                      {suggestion.impacts.slice(0, REASONS_SHOWN).map(reason).join('; ')}
+                      {[
+                        ...(byes.length > 0 && suggestion.wild_card_gain > 0
+                          ? [wildCardReason(suggestion.wild_card_gain)]
+                          : []),
+                        ...suggestion.impacts.slice(0, REASONS_SHOWN).map(reason),
+                      ].join('; ')}
                     </td>
                   </tr>
                 ))}

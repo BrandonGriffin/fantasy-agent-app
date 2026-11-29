@@ -208,3 +208,17 @@
 .live-draft-sheet {
   display: block;
 }
+
+.suggestion-bye {
+  margin-left: 0.4rem;
+  padding: 0 0.3rem;
+  border: 1px solid currentColor;
+  border-radius: 0.25rem;
+  font-size: 0.7rem;
+  font-weight: normal;
+  opacity: 0.8;
+}
+
+.draft-helper-warning {
+  font-weight: 600;
+}

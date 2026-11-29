@@ -1,287 +1,263 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import DraftHelper from "./DraftHelper";
-import { REFRESH_COOLDOWN_MS } from "./LiveDraftPicker";
-import type {
-  DraftsResponse,
-  LiveDraftResponse,
-  SuggestionsResponse,
-} from "./types";
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import DraftHelper from './DraftHelper'
+import { REFRESH_COOLDOWN_MS } from './LiveDraftPicker'
+import type { DraftsResponse, LiveDraftResponse, SuggestionsResponse } from './types'
 
 const DRAFTS: DraftsResponse = {
   drafts: [
     {
-      contest_key: "100000102",
-      entry_key: "200000102",
-      tournament_name: "PO $3 [20]",
+      contest_key: '100000102',
+      entry_key: '200000102',
+      tournament_name: 'PO $3 [20]',
       draft_group_id: 900003,
       in_sheet: false,
     },
     {
-      contest_key: "100000101",
-      entry_key: "200000101",
+      contest_key: '100000101',
+      entry_key: '200000101',
       tournament_name: null,
       draft_group_id: 900003,
       in_sheet: true,
     },
   ],
-};
+}
 
 const LIVE: LiveDraftResponse = {
-  contest_key: "100000102",
-  entry_key: "200000102",
+  contest_key: '100000102',
+  entry_key: '200000102',
   draft: {
-    state: "InProgress",
-    next_pick_deadline: "2026-12-01T20:04:30Z",
+    state: 'InProgress',
+    next_pick_deadline: '2026-12-01T20:04:30Z',
     picks: [
       {
         overall: 1,
         round: 1,
-        name: "Patrick Mahomes",
-        nfl_team: "KC",
-        drafter: "fixture-me",
+        name: 'Patrick Mahomes',
+        nfl_team: 'KC',
+        drafter: 'fixture-me',
         mine: true,
       },
       {
         overall: 2,
         round: 1,
-        name: "A.J. Brown",
-        nfl_team: "PHI",
-        drafter: "user01",
+        name: 'A.J. Brown',
+        nfl_team: 'PHI',
+        drafter: 'user01',
         mine: false,
       },
       {
         overall: 3,
         round: 1,
-        name: "Josh Allen",
-        nfl_team: "BUF",
-        drafter: "user02",
+        name: 'Josh Allen',
+        nfl_team: 'BUF',
+        drafter: 'user02',
         mine: false,
       },
       {
         overall: 4,
         round: 2,
-        name: "Travis Kelce",
-        nfl_team: "KC",
-        drafter: "fixture-me",
+        name: 'Travis Kelce',
+        nfl_team: 'KC',
+        drafter: 'fixture-me',
         mine: true,
       },
     ],
     my_upcoming_picks: [9, 12],
   },
   sheet: { sheet_row: 22, written: 3, error: null },
-};
+}
 
 const SUGGESTIONS: SuggestionsResponse = {
-  fetched_at: "2026-12-01T18:00:00Z",
+  fetched_at: '2026-12-01T18:00:00Z',
   unknown: [],
   suggestions: [],
-  ownership_fetched_at: "2026-12-01T20:01:00Z",
-};
+  ownership_fetched_at: '2026-12-01T20:01:00Z',
+  wild_card: { filled: 0, slots: 6, bye_players: 0, bye_cap: 3 },
+}
 
 function stubApi() {
   const fetch = vi.fn(async (input: string, _init?: RequestInit) => {
-    if (input === "/best-ball/drafts?live=true") return Response.json(DRAFTS);
-    if (input.startsWith("/best-ball/drafts/")) return Response.json(LIVE);
-    if (input === "/best-ball/playoff/suggestions")
-      return Response.json(SUGGESTIONS);
-    return Response.json({ detail: "not stubbed" }, { status: 404 });
-  });
-  vi.stubGlobal("fetch", fetch);
-  return fetch;
+    if (input === '/best-ball/drafts?live=true') return Response.json(DRAFTS)
+    if (input.startsWith('/best-ball/drafts/')) return Response.json(LIVE)
+    if (input === '/best-ball/playoff/suggestions') return Response.json(SUGGESTIONS)
+    return Response.json({ detail: 'not stubbed' }, { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetch)
+  return fetch
 }
 
 function calledUrls(fetch: ReturnType<typeof stubApi>): string[] {
-  return fetch.mock.calls.map(([url]) => url);
+  return fetch.mock.calls.map(([url]) => url)
 }
 
 async function loadDrafts() {
-  fireEvent.click(screen.getByRole("button", { name: "Load my drafts" }));
-  return screen.findByRole("group", { name: "New drafts" });
+  fireEvent.click(screen.getByRole('button', { name: 'Load my drafts' }))
+  return screen.findByRole('group', { name: 'New drafts' })
 }
 
-describe("LiveDraftPicker", () => {
+describe('LiveDraftPicker', () => {
   beforeEach(() => {
-    localStorage.clear();
-  });
+    localStorage.clear()
+  })
 
   afterEach(() => {
-    vi.useRealTimers();
-  });
+    vi.useRealTimers()
+  })
 
-  it("lists new drafts first and tucks drafts already in the sheet away", async () => {
-    stubApi();
-    render(<DraftHelper excluded={[]} />);
+  it('lists new drafts first and tucks drafts already in the sheet away', async () => {
+    stubApi()
+    render(<DraftHelper excluded={[]} />)
 
-    const fresh = await loadDrafts();
+    const fresh = await loadDrafts()
 
     expect(
-      within(fresh).getByRole("button", { name: "PO $3 [20] · 100000102" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Already in sheet (1)")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "100000101", hidden: true }),
-    ).toBeInTheDocument();
-  });
+      within(fresh).getByRole('button', { name: 'PO $3 [20] · 100000102' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Already in sheet (1)')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '100000101', hidden: true })).toBeInTheDocument()
+  })
 
-  it("loads a draft, fills the picks read-only and suggests", async () => {
-    const fetch = stubApi();
-    render(<DraftHelper excluded={["NYJ"]} />);
+  it('loads a draft, fills the picks read-only and suggests', async () => {
+    const fetch = stubApi()
+    render(<DraftHelper excluded={['NYJ']} />)
 
-    const fresh = await loadDrafts();
-    fireEvent.click(
-      within(fresh).getByRole("button", { name: "PO $3 [20] · 100000102" }),
-    );
+    const fresh = await loadDrafts()
+    fireEvent.click(within(fresh).getByRole('button', { name: 'PO $3 [20] · 100000102' }))
 
-    expect(await screen.findByText(/4 picks · loaded at/)).toBeInTheDocument();
-    const picks = screen.getByLabelText("My picks (one per line)");
-    expect(picks).toHaveValue("Patrick Mahomes\nTravis Kelce");
-    expect(picks).toHaveAttribute("readonly");
-    expect(screen.getByLabelText("Taken by others (optional)")).toHaveValue(
-      "A.J. Brown\nJosh Allen",
-    );
-    expect(screen.getByLabelText("Site")).toBeDisabled();
+    expect(await screen.findByText(/4 picks · loaded at/)).toBeInTheDocument()
+    const picks = screen.getByLabelText('My picks (one per line)')
+    expect(picks).toHaveValue('Patrick Mahomes\nTravis Kelce')
+    expect(picks).toHaveAttribute('readonly')
+    expect(screen.getByLabelText('Taken by others (optional)')).toHaveValue(
+      'A.J. Brown\nJosh Allen',
+    )
+    expect(screen.getByLabelText('Site')).toBeDisabled()
 
-    await screen.findByRole("table", { name: "Suggested picks" });
+    await screen.findByRole('table', { name: 'Suggested picks' })
     expect(calledUrls(fetch)).toEqual([
-      "/best-ball/drafts?live=true",
-      "/best-ball/drafts/100000102?entry=200000102&live=true&name=PO+%243+%5B20%5D",
-      "/best-ball/playoff/suggestions",
-    ]);
-    const suggestionsCall = fetch.mock.calls[2];
+      '/best-ball/drafts?live=true',
+      '/best-ball/drafts/100000102?entry=200000102&live=true&name=PO+%243+%5B20%5D',
+      '/best-ball/playoff/suggestions',
+    ])
+    const suggestionsCall = fetch.mock.calls[2]
     expect(JSON.parse(String(suggestionsCall[1]?.body))).toEqual({
-      platform: "DraftKings",
-      picks: ["Patrick Mahomes", "Travis Kelce"],
-      taken: ["A.J. Brown", "Josh Allen"],
-      exclude: ["NYJ"],
+      platform: 'DraftKings',
+      picks: ['Patrick Mahomes', 'Travis Kelce'],
+      taken: ['A.J. Brown', 'Josh Allen'],
+      exclude: ['NYJ'],
+      byes: [],
       value_weight: 1,
       later_pick: 12,
-    });
-  });
+    })
+  })
 
-  it("blocks refreshing again until the cooldown passes", async () => {
-    const fetch = stubApi();
-    render(<DraftHelper excluded={[]} />);
-    const fresh = await loadDrafts();
+  it('blocks refreshing again until the cooldown passes', async () => {
+    const fetch = stubApi()
+    render(<DraftHelper excluded={[]} />)
+    const fresh = await loadDrafts()
 
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    fireEvent.click(
-      within(fresh).getByRole("button", { name: "PO $3 [20] · 100000102" }),
-    );
-    await screen.findByText(/4 picks · loaded at/);
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fireEvent.click(within(fresh).getByRole('button', { name: 'PO $3 [20] · 100000102' }))
+    await screen.findByText(/4 picks · loaded at/)
 
-    const refresh = screen.getByRole("button", { name: "Refresh picks" });
-    expect(refresh).toBeDisabled();
-    fireEvent.click(refresh);
+    const refresh = screen.getByRole('button', { name: 'Refresh picks' })
+    expect(refresh).toBeDisabled()
+    fireEvent.click(refresh)
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(REFRESH_COOLDOWN_MS);
-    });
-    expect(refresh).toBeEnabled();
-    const draftCalls = calledUrls(fetch).filter((url) =>
-      url.startsWith("/best-ball/drafts/"),
-    );
-    expect(draftCalls).toHaveLength(1);
-  });
+      await vi.advanceTimersByTimeAsync(REFRESH_COOLDOWN_MS)
+    })
+    expect(refresh).toBeEnabled()
+    const draftCalls = calledUrls(fetch).filter((url) => url.startsWith('/best-ball/drafts/'))
+    expect(draftCalls).toHaveLength(1)
+  })
 
-  it("remembers the chosen draft so it can be refreshed after a reload", async () => {
-    const fetch = stubApi();
-    const { unmount } = render(<DraftHelper excluded={[]} />);
-    const fresh = await loadDrafts();
-    fireEvent.click(
-      within(fresh).getByRole("button", { name: "PO $3 [20] · 100000102" }),
-    );
-    await screen.findByText(/4 picks · loaded at/);
-    unmount();
-    fetch.mockClear();
+  it('remembers the chosen draft so it can be refreshed after a reload', async () => {
+    const fetch = stubApi()
+    const { unmount } = render(<DraftHelper excluded={[]} />)
+    const fresh = await loadDrafts()
+    fireEvent.click(within(fresh).getByRole('button', { name: 'PO $3 [20] · 100000102' }))
+    await screen.findByText(/4 picks · loaded at/)
+    unmount()
+    fetch.mockClear()
 
-    render(<DraftHelper excluded={[]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Refresh picks" }));
+    render(<DraftHelper excluded={[]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh picks' }))
 
-    await screen.findByText(/4 picks · loaded at/);
+    await screen.findByText(/4 picks · loaded at/)
     expect(calledUrls(fetch)[0]).toBe(
-      "/best-ball/drafts/100000102?entry=200000102&live=true&name=PO+%243+%5B20%5D",
-    );
-  });
+      '/best-ball/drafts/100000102?entry=200000102&live=true&name=PO+%243+%5B20%5D',
+    )
+  })
 
-  it("says what it filled into the sheet", async () => {
-    stubApi();
-    render(<DraftHelper excluded={[]} />);
-    const fresh = await loadDrafts();
+  it('says what it filled into the sheet', async () => {
+    stubApi()
+    render(<DraftHelper excluded={[]} />)
+    const fresh = await loadDrafts()
 
-    fireEvent.click(
-      within(fresh).getByRole("button", { name: "PO $3 [20] · 100000102" }),
-    );
+    fireEvent.click(within(fresh).getByRole('button', { name: 'PO $3 [20] · 100000102' }))
 
-    expect(
-      await screen.findByText("Sheet: filled 3 cells at row 22"),
-    ).toBeInTheDocument();
-  });
+    expect(await screen.findByText('Sheet: filled 3 cells at row 22')).toBeInTheDocument()
+  })
 
-  it("shows why the sheet could not be filled", async () => {
-    const fetch = stubApi();
+  it('shows why the sheet could not be filled', async () => {
+    const fetch = stubApi()
     fetch.mockImplementation(async (input: string) => {
-      if (input === "/best-ball/drafts?live=true") return Response.json(DRAFTS);
-      if (input.startsWith("/best-ball/drafts/")) {
+      if (input === '/best-ball/drafts?live=true') return Response.json(DRAFTS)
+      if (input.startsWith('/best-ball/drafts/')) {
         return Response.json({
           ...LIVE,
           sheet: {
             sheet_row: null,
             written: 0,
-            error: "share the sheet as an Editor",
+            error: 'share the sheet as an Editor',
           },
-        });
+        })
       }
-      return Response.json(SUGGESTIONS);
-    });
-    render(<DraftHelper excluded={[]} />);
-    const fresh = await loadDrafts();
+      return Response.json(SUGGESTIONS)
+    })
+    render(<DraftHelper excluded={[]} />)
+    const fresh = await loadDrafts()
 
-    fireEvent.click(
-      within(fresh).getByRole("button", { name: "PO $3 [20] · 100000102" }),
-    );
+    fireEvent.click(within(fresh).getByRole('button', { name: 'PO $3 [20] · 100000102' }))
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Sheet not updated: share the sheet as an Editor",
-    );
-  });
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Sheet not updated: share the sheet as an Editor',
+    )
+  })
 
-  it("lets you go back to typing picks by hand", async () => {
-    stubApi();
-    render(<DraftHelper excluded={[]} />);
-    const fresh = await loadDrafts();
-    fireEvent.click(
-      within(fresh).getByRole("button", { name: "PO $3 [20] · 100000102" }),
-    );
-    await screen.findByText(/4 picks · loaded at/);
+  it('lets you go back to typing picks by hand', async () => {
+    stubApi()
+    render(<DraftHelper excluded={[]} />)
+    const fresh = await loadDrafts()
+    fireEvent.click(within(fresh).getByRole('button', { name: 'PO $3 [20] · 100000102' }))
+    await screen.findByText(/4 picks · loaded at/)
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit by hand" }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit by hand' }))
 
-    expect(
-      screen.getByLabelText("My picks (one per line)"),
-    ).not.toHaveAttribute("readonly");
-    expect(screen.getByLabelText("Site")).toBeEnabled();
-  });
+    expect(screen.getByLabelText('My picks (one per line)')).not.toHaveAttribute('readonly')
+    expect(screen.getByLabelText('Site')).toBeEnabled()
+  })
 
-  it("shows API errors for the drafts list", async () => {
+  it('shows API errors for the drafts list', async () => {
     vi.stubGlobal(
-      "fetch",
+      'fetch',
       vi.fn(async () =>
         Response.json(
           {
-            detail:
-              "DraftKings username is not configured: set DRAFTKINGS_USERNAME",
+            detail: 'DraftKings username is not configured: set DRAFTKINGS_USERNAME',
           },
           { status: 503 },
         ),
       ),
-    );
-    render(<DraftHelper excluded={[]} />);
+    )
+    render(<DraftHelper excluded={[]} />)
 
-    fireEvent.click(screen.getByRole("button", { name: "Load my drafts" }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load my drafts' }))
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "DraftKings username is not configured",
-    );
-  });
-});
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'DraftKings username is not configured',
+    )
+  })
+})
