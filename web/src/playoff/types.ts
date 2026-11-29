@@ -43,6 +43,10 @@ export interface Suggestion {
   position: string
   nfl_team: string
   adp: number | null
+  value: number
+  can_wait: boolean
+  ownership: number | null
+  exposure: number
   score: number
   impacts: PairImpact[]
 }
@@ -52,10 +56,47 @@ export interface SuggestionsRequest {
   picks: string[]
   taken: string[]
   exclude: string[]
+  value_weight: number
+  later_pick?: number
 }
 
 export interface SuggestionsResponse {
   fetched_at: string
   unknown: string[]
   suggestions: Suggestion[]
+  ownership_fetched_at: string | null
+}
+
+export interface EnteredDraft {
+  contest_key: string
+  entry_key: string
+  tournament_name: string | null
+  draft_group_id: number
+  in_sheet: boolean
+}
+
+export interface DraftsResponse {
+  drafts: EnteredDraft[]
+}
+
+export interface LivePick {
+  overall: number
+  round: number
+  name: string
+  nfl_team: string
+  drafter: string
+  mine: boolean
+}
+
+export interface LiveDraft {
+  state: string
+  next_pick_deadline: string | null
+  picks: LivePick[]
+  my_upcoming_picks: number[]
+}
+
+export interface LiveDraftResponse {
+  contest_key: string
+  entry_key: string
+  draft: LiveDraft
 }

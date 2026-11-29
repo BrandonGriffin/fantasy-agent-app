@@ -11,7 +11,13 @@ from typing import Any
 import httpx
 from pydantic import SecretStr
 
-from fantasy_api.best_ball.models import Leaderboard, LeaderboardEntry, LiveDraft, LivePick
+from fantasy_api.best_ball.models import (
+    EnteredContest,
+    Leaderboard,
+    LeaderboardEntry,
+    LiveDraft,
+    LivePick,
+)
 
 _LEADERBOARD_URL = "https://api.draftkings.com/scores/v1/megacontests/{contest_id}/leaderboard"
 _MY_CONTESTS_URL = "https://www.draftkings.com/mycontests"
@@ -216,12 +222,20 @@ def parse_live_contests(html: str, draft_group_ids: Collection[int]) -> list[str
     return list(dict.fromkeys(league_ids))
 
 
-def parse_entered_contests(text: str) -> dict[str, str]:
-    """Map each entered contest's key to the user's entry key in it."""
+def parse_entered_contests(text: str) -> list[EnteredContest]:
+    """Every contest the user has entered, with their entry key in it, in DraftKings' order."""
 
     try:
         contests = json.loads(text)["userProfile"]["enteredContests"]
-        return {str(contest["contestKey"]): str(contest["entryKey"]) for contest in contests}
+        return [
+            EnteredContest(
+                contest_key=str(contest["contestKey"]),
+                entry_key=str(contest["entryKey"]),
+                tournament_name=contest.get("tournamentName"),
+                draft_group_id=contest["draftGroupId"],
+            )
+            for contest in contests
+        ]
     except (ValueError, TypeError, KeyError) as err:
         raise DraftKingsResponseError(
             f"response is not a list of entered contests ({type(err).__name__})"
@@ -241,11 +255,34 @@ def parse_draft_status(text: str, username: str | None) -> LiveDraft:
             selection for selection in status["draftBoard"] if selection.get("playerId") is not None
         ]
         picks = [_parse_pick(selection, players, drafters, username) for selection in made]
+        upcoming = sorted(
+            selection["overallSelectionNumber"]
+            for selection in status["draftBoard"]
+            if selection.get("playerId") is None
+            and _is_me(drafters[selection["userKey"]], username)
+        )
         return LiveDraft(
-            state=status["draftLifeCycleState"],
+            state=status["draftLifecycleState"],
             next_pick_deadline=_parse_deadline(status.get("nextPickDeadline")),
             picks=sorted(picks, key=lambda pick: pick.overall),
+            my_upcoming_picks=upcoming,
         )
+    except (ValueError, TypeError, KeyError) as err:
+        raise DraftKingsResponseError(
+            f"response is not a draft status ({type(err).__name__})"
+        ) from err
+
+
+def parse_draft_ownership(text: str) -> dict[str, float]:
+    """Each player's draftPercentage by display name; players without one are left out."""
+
+    try:
+        players = json.loads(text)["playerPool"]["draftablePlayers"]
+        return {
+            player["displayName"]: float(player["draftPercentage"])
+            for player in players
+            if player.get("draftPercentage") is not None
+        }
     except (ValueError, TypeError, KeyError) as err:
         raise DraftKingsResponseError(
             f"response is not a draft status ({type(err).__name__})"
@@ -266,8 +303,12 @@ def _parse_pick(
         name=player["displayName"],
         nfl_team=_TEAM_IDS.get(player.get("teamId", 0), ""),
         drafter=drafter,
-        mine=username is not None and drafter.casefold() == username.casefold(),
+        mine=_is_me(drafter, username),
     )
+
+
+def _is_me(drafter: str, username: str | None) -> bool:
+    return username is not None and drafter.casefold() == username.casefold()
 
 
 def _parse_deadline(value: str | None) -> datetime | None:

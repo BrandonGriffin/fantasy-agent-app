@@ -1,12 +1,17 @@
 from collections.abc import AsyncIterator, Callable
+from datetime import date
 from pathlib import Path
 
 import httpx
 from fastapi.testclient import TestClient
 
-from fantasy_api.best_ball.routes import draftkings_http
+from fantasy_api.best_ball.models import DraftedTeam, Platform
+from fantasy_api.best_ball.playoff import PlayoffSheet
+from fantasy_api.best_ball.routes import draftkings_http, optional_playoff_sheet
+from fantasy_api.cache import RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.main import create_app
+from fantasy_api.sources.google_sheet import ParsedTeams
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -146,8 +151,14 @@ def fake_draft_room(request: httpx.Request) -> httpx.Response:
     return httpx.Response(404)
 
 
-def client_with_draft_room(handler: Handler, settings: Settings) -> TestClient:
+def client_with_draft_room(
+    handler: Handler,
+    settings: Settings,
+    sheet: RefreshableCache[PlayoffSheet] | None = None,
+) -> TestClient:
     app = create_app(settings)
+    if sheet is not None:
+        app.dependency_overrides[optional_playoff_sheet] = lambda: sheet
 
     async def mock_draftkings_http() -> AsyncIterator[httpx.AsyncClient]:
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
@@ -206,7 +217,7 @@ def test_live_draft_needs_a_username_to_find_the_entry() -> None:
 
     assert response.status_code == 503
     assert response.json() == {
-        "detail": "DraftKings username is not configured: set DRAFTKINGS_USERNAME, or pass entry"
+        "detail": "DraftKings username is not configured: set DRAFTKINGS_USERNAME"
     }
 
 
@@ -229,3 +240,95 @@ def test_live_draft_reports_draftkings_errors() -> None:
 
     assert response.status_code == 502
     assert response.json() == {"detail": "DraftKings returned HTTP 500"}
+
+
+def sheet_with_league(league_id: str) -> RefreshableCache[PlayoffSheet]:
+    team = DraftedTeam(
+        platform=Platform.DRAFTKINGS,
+        league_id=league_id,
+        league_type="Playoff",
+        league_name="Example Pod",
+        entry_fee_cents=300,
+        draft_speed="Fast",
+        draft_date=date(2026, 12, 1),
+        draft_pick=1,
+        draft_url=f"https://www.draftkings.com/draft/snake/{league_id}",
+        picks=[],
+    )
+
+    async def load() -> PlayoffSheet:
+        return PlayoffSheet(rosters=ParsedTeams(teams=[team], skipped=[]), players={})
+
+    return RefreshableCache(load)
+
+
+def test_my_drafts_lists_drafts_missing_from_the_sheet_first() -> None:
+    client = client_with_draft_room(
+        fake_draft_room, live_draft_settings(), sheet_with_league("100000101")
+    )
+
+    with client:
+        response = client.get("/best-ball/drafts")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "drafts": [
+            {
+                "contest_key": "100000102",
+                "entry_key": "200000102",
+                "tournament_name": None,
+                "draft_group_id": 900003,
+                "in_sheet": False,
+            },
+            {
+                "contest_key": "100000101",
+                "entry_key": "200000101",
+                "tournament_name": "PO $3 [20]",
+                "draft_group_id": 900003,
+                "in_sheet": True,
+            },
+        ]
+    }
+
+
+def test_my_drafts_marks_nothing_in_the_sheet_when_it_is_not_configured() -> None:
+    with client_with_draft_room(fake_draft_room, live_draft_settings()) as client:
+        body = client.get("/best-ball/drafts").json()
+
+    assert [draft["in_sheet"] for draft in body["drafts"]] == [False, False]
+
+
+def test_my_drafts_needs_a_username() -> None:
+    with client_with_draft_room(fake_draft_room, live_draft_settings(None)) as client:
+        response = client.get("/best-ball/drafts")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "detail": "DraftKings username is not configured: set DRAFTKINGS_USERNAME"
+    }
+
+
+def test_my_drafts_reports_draftkings_errors() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500)
+
+    with client_with_draft_room(handler, live_draft_settings()) as client:
+        response = client.get("/best-ball/drafts")
+
+    assert response.status_code == 502
+
+
+def test_loading_a_live_draft_records_its_ownership() -> None:
+    app = create_app(live_draft_settings())
+
+    async def mock_draftkings_http() -> AsyncIterator[httpx.AsyncClient]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake_draft_room)) as client:
+            yield client
+
+    app.dependency_overrides[draftkings_http] = mock_draftkings_http
+    with TestClient(app) as client:
+        client.get("/best-ball/drafts/100000101", params={"entry": "200000101"})
+
+    snapshot = app.state.draft_ownership.latest
+    assert snapshot.contest_key == "100000101"
+    assert snapshot.by_name["Brock Bowers"] == 90

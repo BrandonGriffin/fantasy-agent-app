@@ -9,6 +9,11 @@ Only combos whose main QB is on the roster count, or whose main QB is the player
 scored. Each combo's value is divided by 1 + the number of existing rosters that already
 have it (for the ideal bonus, rosters that already have it with both QBs), so gaps in the
 portfolio count most.
+
+On top of combo coverage, a player's ADP value (relative to the best available player)
+counts value_weight times, so strong players at their price rank well without a combo. A
+player whose ADP is later than your later pick will probably still be there, so his score
+is multiplied by CAN_WAIT_DISCOUNT.
 """
 
 from collections import Counter
@@ -32,6 +37,7 @@ from fantasy_api.sources.google_sheet import PlayerInfo
 
 COMPLETE_BONUS = 1.0
 IDEAL_BONUS = 0.5
+CAN_WAIT_DISCOUNT = 0.5
 
 _STARTERS = frozenset({"QB", "RB", "WR", "TE", RECEIVER})
 
@@ -53,8 +59,12 @@ class Suggestion:
     position: str
     nfl_team: str
     adp: float | None
+    value: float  # ADP value relative to the best available player, 0 to 1
+    can_wait: bool  # likely still available at the later pick
     score: float
     impacts: list[PairImpact]  # highest value first
+    ownership: float | None = None  # DK own % from the last draft loaded; None before one is
+    exposure: float = 0.0  # share of your rosters on this platform that have the player
 
 
 def suggest_picks(
@@ -63,6 +73,8 @@ def suggest_picks(
     available: Iterable[PlayerInfo],
     coverage: Iterable[ComboCount] = (),
     excluded: Collection[str] = frozenset(),
+    value_weight: float = 0.0,
+    later_pick: int | None = None,
 ) -> list[Suggestion]:
     """Score each available player who can start for a non-excluded team, best first.
 
@@ -73,11 +85,15 @@ def suggest_picks(
     counts = {(combo.main, combo.secondary): combo for combo in coverage}
     playable = (AFC | NFC) - set(excluded)
     positions = positions_by_team(roster)
+    candidates = [
+        candidate
+        for candidate in available
+        if candidate.nfl_team in playable and candidate.position in _STARTERS
+    ]
+    best_value = max((candidate.value or 0.0 for candidate in candidates), default=0.0)
 
     suggestions = []
-    for candidate in available:
-        if candidate.nfl_team not in playable or candidate.position not in _STARTERS:
-            continue
+    for candidate in candidates:
         with_candidate = positions_by_team([*roster, candidate])
         impacts = []
         for main, secondary in _touched_pairs(candidate, positions, playable):
@@ -85,13 +101,18 @@ def suggest_picks(
             if impact.value > 0:
                 impacts.append(impact)
         impacts.sort(key=lambda impact: impact.value, reverse=True)
+        value = (candidate.value or 0.0) / best_value if best_value > 0 else 0.0
+        can_wait = later_pick is not None and (candidate.adp is None or candidate.adp > later_pick)
+        score = sum(impact.value for impact in impacts) + value_weight * value
         suggestions.append(
             Suggestion(
                 name=candidate.name,
                 position=candidate.position,
                 nfl_team=candidate.nfl_team,
                 adp=candidate.adp,
-                score=sum(impact.value for impact in impacts),
+                value=value,
+                can_wait=can_wait,
+                score=score * CAN_WAIT_DISCOUNT if can_wait else score,
                 impacts=impacts,
             )
         )

@@ -9,7 +9,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from fantasy_api.best_ball.models import LeaderboardEntry, LivePick
+from fantasy_api.best_ball.models import EnteredContest, LeaderboardEntry, LivePick
 from fantasy_api.sources import draftkings
 from fantasy_api.sources.draftkings import DraftKingsAuthError, DraftKingsResponseError
 
@@ -308,10 +308,23 @@ async def test_fetch_entered_contests_returns_body_text() -> None:
         assert await draftkings.fetch_entered_contests(client, "fixture-me") == body
 
 
-def test_parse_entered_contests_maps_contest_keys_to_entry_keys() -> None:
-    entries = draftkings.parse_entered_contests(load_fixture("draftkings_user_contests.json"))
+def test_parse_entered_contests_lists_each_contest_with_its_entry_key() -> None:
+    contests = draftkings.parse_entered_contests(load_fixture("draftkings_user_contests.json"))
 
-    assert entries == {"100000101": "200000101", "100000102": "200000102"}
+    assert contests == [
+        EnteredContest(
+            contest_key="100000101",
+            entry_key="200000101",
+            tournament_name="PO $3 [20]",
+            draft_group_id=900003,
+        ),
+        EnteredContest(
+            contest_key="100000102",
+            entry_key="200000102",
+            tournament_name=None,
+            draft_group_id=900003,
+        ),
+    ]
 
 
 @pytest.mark.parametrize("text", ["<html></html>", "{}", '{"userProfile": {}}'])
@@ -399,3 +412,35 @@ def test_parse_draft_status_rejects_unexpected_response(
 
     with pytest.raises(DraftKingsResponseError, match="draft status"):
         draftkings.parse_draft_status(json.dumps(status), "fixture-me")
+
+
+def test_parse_draft_status_lists_my_picks_still_to_come() -> None:
+    draft = draftkings.parse_draft_status(
+        load_fixture("draftkings_draft_status.json"), "fixture-me"
+    )
+
+    assert draft.my_upcoming_picks == [6, 7]
+
+
+def test_parse_draft_status_has_no_upcoming_picks_without_a_username() -> None:
+    draft = draftkings.parse_draft_status(load_fixture("draftkings_draft_status.json"), None)
+
+    assert draft.my_upcoming_picks == []
+
+
+def test_parse_draft_ownership_maps_each_drafted_player_to_his_draft_percentage() -> None:
+    ownership = draftkings.parse_draft_ownership(load_fixture("draftkings_draft_status.json"))
+
+    assert ownership["Christian McCaffrey"] == 100
+    assert ownership["Brock Bowers"] == 90
+    assert ownership["Free Agent"] == 0
+    assert len(ownership) == 7
+
+
+def test_parse_draft_ownership_skips_players_without_a_percentage() -> None:
+    status = json.loads(load_fixture("draftkings_draft_status.json"))
+    del status["playerPool"]["draftablePlayers"][0]["draftPercentage"]
+
+    ownership = draftkings.parse_draft_ownership(json.dumps(status))
+
+    assert "Christian McCaffrey" not in ownership

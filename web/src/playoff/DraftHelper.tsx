@@ -1,17 +1,30 @@
 import { useState, type FormEvent } from 'react'
 import { ApiError, fetchSuggestions } from './api'
-import type { PairImpact, Platform, SuggestionsResponse } from './types'
+import LiveDraftPicker from './LiveDraftPicker'
+import type { LiveDraftResponse, PairImpact, Platform, SuggestionsResponse } from './types'
 
 const DRAFT_KEY = 'playoff-draft-in-progress'
 const REASONS_SHOWN = 3
+const DEFAULT_VALUE_WEIGHT = 1
+const MAX_VALUE_WEIGHT = 3
 
 interface Draft {
   platform: Platform
   picks: string
   taken: string
+  fromDraftKings: boolean
+  valueWeight: number
+  laterPick: string
 }
 
-const EMPTY_DRAFT: Draft = { platform: 'DraftKings', picks: '', taken: '' }
+const EMPTY_DRAFT: Draft = {
+  platform: 'DraftKings',
+  picks: '',
+  taken: '',
+  fromDraftKings: false,
+  valueWeight: DEFAULT_VALUE_WEIGHT,
+  laterPick: '',
+}
 
 type Result =
   | { status: 'idle' }
@@ -23,11 +36,19 @@ function loadDraft(): Draft {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null')
     if (typeof saved !== 'object' || saved === null) return EMPTY_DRAFT
-    const { platform, picks, taken } = saved as Partial<Record<keyof Draft, unknown>>
+    const { platform, picks, taken, fromDraftKings, valueWeight, laterPick } = saved as Partial<
+      Record<keyof Draft, unknown>
+    >
     return {
       platform: platform === 'Underdog' ? 'Underdog' : 'DraftKings',
       picks: typeof picks === 'string' ? picks : '',
       taken: typeof taken === 'string' ? taken : '',
+      fromDraftKings: fromDraftKings === true,
+      valueWeight:
+        typeof valueWeight === 'number' && valueWeight >= 0 && valueWeight <= MAX_VALUE_WEIGHT
+          ? valueWeight
+          : DEFAULT_VALUE_WEIGHT,
+      laterPick: typeof laterPick === 'string' ? laterPick : '',
     }
   } catch {
     return EMPTY_DRAFT
@@ -55,7 +76,20 @@ function reason(impact: PairImpact): string {
   if (impact.need_after === 0) {
     return `Completes ${pair} (${impact.rosters === 0 ? 'gap' : `have ${impact.rosters}`})`
   }
-  return `${pair}: ${impact.need_after} away`
+  return `${pair}: ${impact.need_before} → ${impact.need_after} away`
+}
+
+function percent(share: number): string {
+  return `${Math.round(share * 100)}%`
+}
+
+function ownershipTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
+function pickNumber(text: string): number | undefined {
+  const number = Number.parseInt(text, 10)
+  return Number.isInteger(number) && number > 0 ? number : undefined
 }
 
 interface DraftHelperProps {
@@ -72,15 +106,16 @@ function DraftHelper({ excluded }: DraftHelperProps) {
     saveDraft(next)
   }
 
-  async function suggest(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function runSuggestions(current: Draft) {
     setResult({ status: 'loading' })
     try {
       const data = await fetchSuggestions({
-        platform: draft.platform,
-        picks: lines(draft.picks),
-        taken: lines(draft.taken),
+        platform: current.platform,
+        picks: lines(current.picks),
+        taken: lines(current.taken),
         exclude: [...excluded],
+        value_weight: current.valueWeight,
+        later_pick: pickNumber(current.laterPick),
       })
       setResult({ status: 'loaded', data })
     } catch (error) {
@@ -89,13 +124,48 @@ function DraftHelper({ excluded }: DraftHelperProps) {
     }
   }
 
+  function suggest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void runSuggestions(draft)
+  }
+
+  function loadFromDraftKings({ draft: live }: LiveDraftResponse) {
+    const names = (mine: boolean) =>
+      live.picks
+        .filter((pick) => pick.mine === mine)
+        .map((pick) => pick.name)
+        .join('\n')
+    const later = live.my_upcoming_picks[1]
+    const next: Draft = {
+      ...draft,
+      platform: 'DraftKings',
+      picks: names(true),
+      taken: names(false),
+      fromDraftKings: true,
+      laterPick: later === undefined ? '' : String(later),
+    }
+    setDraft(next)
+    saveDraft(next)
+    void runSuggestions(next)
+  }
+
   return (
     <section className="draft-helper" aria-labelledby="draft-helper-heading">
       <h3 id="draft-helper-heading">Draft helper</h3>
+      <LiveDraftPicker onLoad={loadFromDraftKings} />
+      {draft.fromDraftKings && (
+        <p className="draft-helper-source">
+          Picks filled from DraftKings.{' '}
+          <button type="button" onClick={() => update({ fromDraftKings: false })}>
+            Edit by hand
+          </button>
+        </p>
+      )}
       <form className="draft-helper-form" onSubmit={suggest}>
         <label>
           Site
           <select
+            disabled={draft.fromDraftKings}
             value={draft.platform}
             onChange={(event) => update({ platform: event.target.value as Platform })}
           >
@@ -107,6 +177,7 @@ function DraftHelper({ excluded }: DraftHelperProps) {
           My picks (one per line)
           <textarea
             rows={6}
+            readOnly={draft.fromDraftKings}
             value={draft.picks}
             onChange={(event) => update({ picks: event.target.value })}
           />
@@ -115,8 +186,30 @@ function DraftHelper({ excluded }: DraftHelperProps) {
           Taken by others (optional)
           <textarea
             rows={6}
+            readOnly={draft.fromDraftKings}
             value={draft.taken}
             onChange={(event) => update({ taken: event.target.value })}
+          />
+        </label>
+        <label>
+          {`Stack ↔ Value (${draft.valueWeight})`}
+          <input
+            type="range"
+            min={0}
+            max={MAX_VALUE_WEIGHT}
+            step={0.25}
+            value={draft.valueWeight}
+            onChange={(event) => update({ valueWeight: Number(event.target.value) })}
+          />
+        </label>
+        <label>
+          My pick after this one (optional)
+          <input
+            type="number"
+            min={1}
+            inputMode="numeric"
+            value={draft.laterPick}
+            onChange={(event) => update({ laterPick: event.target.value })}
           />
         </label>
         <button type="submit" disabled={result.status === 'loading'}>
@@ -132,6 +225,11 @@ function DraftHelper({ excluded }: DraftHelperProps) {
               {`Not on the ADP tab: ${result.data.unknown.join(', ')}`}
             </p>
           )}
+          <p className="draft-helper-ownership">
+            {result.data.ownership_fetched_at
+              ? `DK own % from the draft loaded at ${ownershipTime(result.data.ownership_fetched_at)}.`
+              : 'Load a DraftKings draft to see DK own %.'}
+          </p>
           <div className="combo-grid-scroll">
             <table className="suggestions" aria-label="Suggested picks">
               <thead>
@@ -140,6 +238,8 @@ function DraftHelper({ excluded }: DraftHelperProps) {
                   <th scope="col">Pos</th>
                   <th scope="col">Team</th>
                   <th scope="col">ADP</th>
+                  <th scope="col">DK own %</th>
+                  <th scope="col">My exp %</th>
                   <th scope="col">Score</th>
                   <th scope="col">Why</th>
                 </tr>
@@ -147,10 +247,19 @@ function DraftHelper({ excluded }: DraftHelperProps) {
               <tbody>
                 {result.data.suggestions.map((suggestion) => (
                   <tr key={`${suggestion.name}-${suggestion.nfl_team}`}>
-                    <th scope="row">{suggestion.name}</th>
+                    <th scope="row">
+                      {suggestion.name}
+                      {suggestion.can_wait && (
+                        <span className="suggestion-wait">
+                          {`likely there at pick ${draft.laterPick}`}
+                        </span>
+                      )}
+                    </th>
                     <td>{suggestion.position}</td>
                     <td>{suggestion.nfl_team}</td>
-                    <td>{suggestion.adp ?? '–'}</td>
+                    <td>{suggestion.adp?.toFixed(1) ?? '–'}</td>
+                    <td>{suggestion.ownership === null ? '–' : `${suggestion.ownership.toFixed(1)}%`}</td>
+                    <td>{percent(suggestion.exposure)}</td>
                     <td>{suggestion.score.toFixed(2)}</td>
                     <td>
                       {suggestion.impacts.slice(0, REASONS_SHOWN).map(reason).join('; ')}

@@ -123,6 +123,7 @@ class PlayerInfo:
     position: str
     nfl_team: str
     adp: float | None = None
+    value: float | None = None  # the ADP tab's Value column: higher is a more valuable pick
 
 
 @dataclass(frozen=True)
@@ -236,7 +237,7 @@ def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
     Reads both our UD tab's headers (Player, Pos) and DraftKings' CSV export's (Name, Position).
 
     Rows with a blank name are skipped. When two players share a name, the first row wins.
-    ADP is optional: it's None when the tab has no ADP column or the cell isn't a number.
+    ADP and Value are optional: None when the tab lacks the column or the cell isn't a number.
     """
     header, *body = rows
     positions = {name: position for position, name in enumerate(header) if name}
@@ -252,6 +253,7 @@ def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
         for aliases in _ADP_COLUMNS.values()
     )
     adp = positions.get("ADP")
+    value = positions.get("Value")
 
     players: dict[str, PlayerInfo] = {}
     for row in body:
@@ -263,7 +265,8 @@ def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
                     name=player,
                     position=row[position],
                     nfl_team=normalize.nfl_team(row[team]),
-                    adp=_parse_adp(row, adp),
+                    adp=_parse_number(row, adp),
+                    value=_parse_number(row, value),
                 ),
             )
     return players
@@ -289,7 +292,7 @@ def parse_aliases(rows: Sequence[Sequence[str]]) -> dict[str, str]:
     return aliases
 
 
-def _parse_adp(row: Sequence[str], column: int | None) -> float | None:
+def _parse_number(row: Sequence[str], column: int | None) -> float | None:
     if column is None or column >= len(row):
         return None
     try:

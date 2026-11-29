@@ -1,11 +1,22 @@
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 
 from fantasy_api.best_ball import combos
-from fantasy_api.best_ball.models import LeaderboardsResponse, LiveDraftResponse
+from fantasy_api.best_ball.models import (
+    DraftsResponse,
+    EnteredContest,
+    EnteredDraft,
+    LeaderboardsResponse,
+    LiveDraftResponse,
+    Platform,
+)
+from fantasy_api.best_ball.ownership import OwnershipSnapshot, OwnershipStore
 from fantasy_api.best_ball.playoff import (
     PlayoffCombosResponse,
     PlayoffSheet,
@@ -13,7 +24,7 @@ from fantasy_api.best_ball.playoff import (
     SuggestionsRequest,
     SuggestionsResponse,
 )
-from fantasy_api.best_ball.suggestions import suggest_picks
+from fantasy_api.best_ball.suggestions import Suggestion, suggest_picks
 from fantasy_api.cache import Cached, RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.sources import draftkings
@@ -77,10 +88,46 @@ async def leaderboards(
     return LeaderboardsResponse(leaderboards=fetched.leaderboards, failed=fetched.failed)
 
 
+def draft_ownership(request: Request) -> OwnershipStore:
+    store: OwnershipStore = request.app.state.draft_ownership
+    return store
+
+
+def optional_playoff_sheet(request: Request) -> RefreshableCache[PlayoffSheet] | None:
+    cache: RefreshableCache[PlayoffSheet] | None = request.app.state.playoff_sheet
+    return cache
+
+
+@router.get("/drafts")
+async def my_drafts(
+    settings: Annotated[Settings, Depends(get_settings)],
+    client: Annotated[httpx.AsyncClient, Depends(draftkings_http)],
+    sheet: Annotated[RefreshableCache[PlayoffSheet] | None, Depends(optional_playoff_sheet)],
+) -> DraftsResponse:
+    """Your entered DraftKings contests, with the ones the playoff sheet doesn't have yet first."""
+
+    try:
+        contests = await _entered_contests(client, settings)
+    except draftkings.DraftKingsError as err:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(err)) from err
+
+    in_sheet: set[str] = set()
+    if sheet is not None:
+        cached = await _read_playoff_sheet(sheet.get)
+        in_sheet = {team.league_id for team in cached.value.rosters.teams}
+
+    drafts = [
+        EnteredDraft(**contest.model_dump(), in_sheet=contest.contest_key in in_sheet)
+        for contest in contests
+    ]
+    return DraftsResponse(drafts=sorted(drafts, key=lambda draft: draft.in_sheet))
+
+
 @router.get("/drafts/{contest_key}")
 async def live_draft(
     settings: Annotated[Settings, Depends(get_settings)],
     client: Annotated[httpx.AsyncClient, Depends(draftkings_http)],
+    ownership: Annotated[OwnershipStore, Depends(draft_ownership)],
     contest_key: Annotated[
         str, Path(pattern=r"^\d+$", description="The number in the draft room's URL.")
     ],
@@ -98,20 +145,31 @@ async def live_draft(
         entry_key = entry or await _entry_key(client, settings, contest_key)
         text = await draftkings.fetch_draft_status(client, contest_key, entry_key)
         draft = draftkings.parse_draft_status(text, settings.draftkings_username)
+        by_name = draftkings.parse_draft_ownership(text)
     except draftkings.DraftKingsError as err:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(err)) from err
 
+    ownership.record(
+        OwnershipSnapshot(contest_key=contest_key, fetched_at=datetime.now(UTC), by_name=by_name)
+    )
     return LiveDraftResponse(contest_key=contest_key, entry_key=entry_key, draft=draft)
 
 
-async def _entry_key(client: httpx.AsyncClient, settings: Settings, contest_key: str) -> str:
+async def _entered_contests(client: httpx.AsyncClient, settings: Settings) -> list[EnteredContest]:
     if settings.draftkings_username is None:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
-            "DraftKings username is not configured: set DRAFTKINGS_USERNAME, or pass entry",
+            "DraftKings username is not configured: set DRAFTKINGS_USERNAME",
         )
     text = await draftkings.fetch_entered_contests(client, settings.draftkings_username)
-    entry_key = draftkings.parse_entered_contests(text).get(contest_key)
+    return draftkings.parse_entered_contests(text)
+
+
+async def _entry_key(client: httpx.AsyncClient, settings: Settings, contest_key: str) -> str:
+    contests = await _entered_contests(client, settings)
+    entry_key = next(
+        (contest.entry_key for contest in contests if contest.contest_key == contest_key), None
+    )
     if entry_key is None:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, f"No DraftKings entry in contest {contest_key}"
@@ -173,6 +231,7 @@ async def refresh_playoff_sheet(
 async def playoff_suggestions(
     body: SuggestionsRequest,
     cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
+    ownership: Annotated[OwnershipStore, Depends(draft_ownership)],
 ) -> SuggestionsResponse:
     """Rank available players by the combo coverage they'd add to the roster being drafted."""
 
@@ -196,12 +255,41 @@ async def playoff_suggestions(
         [info for key, info in players.items() if key not in gone],
         coverage.counts,
         excluded,
+        value_weight=body.value_weight,
+        later_pick=body.later_pick,
     )
     return SuggestionsResponse(
         fetched_at=cached.fetched_at,
         unknown=[name for name in [*picks, *taken] if sheet.player_key(name) not in players],
-        suggestions=ranked[: body.limit],
+        suggestions=_with_ownership(ranked[: body.limit], sheet, body.platform, ownership.latest),
+        ownership_fetched_at=ownership.latest.fetched_at if ownership.latest else None,
     )
+
+
+def _with_ownership(
+    suggestions: list[Suggestion],
+    sheet: PlayoffSheet,
+    platform: Platform,
+    snapshot: OwnershipSnapshot | None,
+) -> list[Suggestion]:
+    """Suggestions with DK own % (0 for players DK has no number for) and your exposure."""
+    rosters = [team for team in sheet.rosters.teams if team.platform == platform]
+    held = Counter(
+        key for team in rosters for key in {sheet.player_key(p.name) for p in team.picks}
+    )
+    owned = (
+        {sheet.player_key(name): pct for name, pct in snapshot.by_name.items()}
+        if snapshot is not None
+        else None
+    )
+    return [
+        replace(
+            suggestion,
+            ownership=None if owned is None else owned.get(sheet.player_key(suggestion.name), 0.0),
+            exposure=held[sheet.player_key(suggestion.name)] / len(rosters) if rosters else 0.0,
+        )
+        for suggestion in suggestions
+    ]
 
 
 def _excluded_teams(raw: Iterable[str]) -> list[str]:

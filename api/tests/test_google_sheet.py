@@ -497,7 +497,7 @@ def test_parse_players_reads_the_draftkings_csv_layout() -> None:
 
     assert google_sheet.parse_players(rows) == {
         "christianmccaffrey": google_sheet.PlayerInfo(
-            name="Christian McCaffrey", position="RB", nfl_team="SF", adp=2.2098656
+            name="Christian McCaffrey", position="RB", nfl_team="SF", adp=2.2098656, value=79.9
         )
     }
 
@@ -568,3 +568,16 @@ def test_parse_aliases_reads_an_empty_tab() -> None:
 def test_parse_aliases_raises_when_header_is_missing_a_column() -> None:
     with pytest.raises(SheetLayoutError, match="Name"):
         google_sheet.parse_aliases([["Alias", "Full Name"]])
+
+
+def test_parse_players_reads_the_value_column_when_there_is_one() -> None:
+    rows = [
+        ["Player", "Pos", "Team", "ADP", "Value"],
+        ["Puka Nacua", "WR", "LAR", "1.2", "81.2"],
+        ["Drake Maye", "QB", "NE", "", ""],
+    ]
+
+    players = google_sheet.parse_players(rows)
+
+    assert players["pukanacua"].value == 81.2
+    assert players["drakemaye"].value is None

@@ -1,4 +1,10 @@
-import type { PlayoffCombos, SuggestionsRequest, SuggestionsResponse } from './types'
+import type {
+  DraftsResponse,
+  LiveDraftResponse,
+  PlayoffCombos,
+  SuggestionsRequest,
+  SuggestionsResponse,
+} from './types'
 
 export class ApiError extends Error {}
 
@@ -43,4 +49,18 @@ export async function fetchSuggestions(body: SuggestionsRequest): Promise<Sugges
     body: JSON.stringify(body),
   })
   return (await response.json()) as SuggestionsResponse
+}
+
+export async function fetchMyDrafts(): Promise<DraftsResponse> {
+  const response = await request('/best-ball/drafts?live=true')
+  return (await response.json()) as DraftsResponse
+}
+
+export async function fetchLiveDraft(
+  contestKey: string,
+  entryKey: string,
+): Promise<LiveDraftResponse> {
+  const params = new URLSearchParams({ entry: entryKey, live: 'true' })
+  const response = await request(`/best-ball/drafts/${encodeURIComponent(contestKey)}?${params}`)
+  return (await response.json()) as LiveDraftResponse
 }
