@@ -9,7 +9,7 @@ team's quarterback.
 """
 
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from fantasy_api import normalize
@@ -118,11 +118,15 @@ def roster_combos(
     team: DraftedTeam,
     players: Mapping[str, PlayerInfo],
     excluded: Collection[str] = frozenset(),
+    key: Callable[[str], str] = normalize.player_name,
 ) -> list[Combo]:
-    """Every combo the roster covers, sorted by (main, secondary)."""
+    """Every combo the roster covers, sorted by (main, secondary).
+
+    `key` turns a pick's name into its key in `players`.
+    """
     check_teams(excluded)
     slots = lineup(team.platform)
-    positions = positions_by_team(rostered_players(team, players))
+    positions = positions_by_team(rostered_players(team, players, key))
     quarterbacks = {nfl_team for nfl_team, held in positions.items() if held["QB"]}
 
     combos = []
@@ -139,12 +143,13 @@ def combo_coverage(
     teams: Iterable[DraftedTeam],
     players: Mapping[Platform, Mapping[str, PlayerInfo]],
     excluded: Collection[str] = frozenset(),
+    key: Callable[[str], str] = normalize.player_name,
 ) -> ComboCoverage:
     """Coverage across rosters, reading each roster's picks with its own platform's players."""
     rosters = [
         RosterCombos(
             league_id=team.league_id,
-            combos=roster_combos(team, players.get(team.platform, {}), excluded),
+            combos=roster_combos(team, players.get(team.platform, {}), excluded, key),
         )
         for team in teams
     ]
@@ -191,9 +196,13 @@ def opponents(team: str) -> frozenset[str]:
     return NFC if team in AFC else AFC
 
 
-def rostered_players(team: DraftedTeam, players: Mapping[str, PlayerInfo]) -> list[PlayerInfo]:
+def rostered_players(
+    team: DraftedTeam,
+    players: Mapping[str, PlayerInfo],
+    key: Callable[[str], str] = normalize.player_name,
+) -> list[PlayerInfo]:
     """The team's picks found on the ADP tab; picks without an ADP row are left out."""
-    found = (players.get(normalize.player_name(pick.name)) for pick in team.picks)
+    found = (players.get(key(pick.name)) for pick in team.picks)
     return [info for info in found if info is not None]
 
 

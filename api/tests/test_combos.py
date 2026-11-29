@@ -149,6 +149,17 @@ def test_coverage_reads_each_roster_with_its_platforms_players() -> None:
     ]
 
 
+def test_picks_are_looked_up_with_the_given_name_key() -> None:
+    names = [*KC_PHI[:-1], "Smitty"]
+
+    def key(name: str) -> str:
+        return "devontasmith" if name == "Smitty" else normalize.player_name(name)
+
+    assert roster_combos(roster(names), PLAYERS, key=key) == [
+        Combo(main="KC", secondary="PHI", ideal=False)
+    ]
+
+
 def test_secondary_quarterback_makes_a_combo_ideal() -> None:
     names = [*KC_PHI, "Jalen Hurts"]
 

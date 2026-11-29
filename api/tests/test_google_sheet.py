@@ -489,6 +489,19 @@ def test_parse_players_uses_the_api_team_abbreviations() -> None:
     assert [info.nfl_team for info in players.values()] == ["JAX", "WAS"]
 
 
+def test_parse_players_reads_the_draftkings_csv_layout() -> None:
+    rows = [
+        ["ID", "Name", "Position", "ADP", "Team", "Value"],
+        ["830517", "Christian McCaffrey", "RB", "2.2098656", "SF", "79.9"],
+    ]
+
+    assert google_sheet.parse_players(rows) == {
+        "christianmccaffrey": google_sheet.PlayerInfo(
+            name="Christian McCaffrey", position="RB", nfl_team="SF", adp=2.2098656
+        )
+    }
+
+
 def test_parse_players_leaves_adp_empty_when_it_is_not_a_number() -> None:
     rows = [ADP_HEADER, ["Puka Nacua", "WR", "LAR", "-"], ["Drake Maye", "QB", "NE"]]
 
@@ -520,7 +533,38 @@ def test_parse_players_keeps_the_first_of_two_players_with_the_same_name() -> No
 
 
 def test_parse_players_raises_when_header_is_missing_a_column() -> None:
-    rows = [["Player", "Position", "Team"], ["Puka Nacua", "WR", "LAR"]]
+    rows = [["Player", "Role", "Team"], ["Puka Nacua", "WR", "LAR"]]
 
     with pytest.raises(SheetLayoutError, match="Pos"):
         google_sheet.parse_players(rows)
+
+
+ALIAS_HEADER = ["Alias", "Name", "Alias key", "Name key"]
+
+
+def test_parse_aliases_maps_normalized_nicknames_to_normalized_names() -> None:
+    rows = [
+        ALIAS_HEADER,
+        ["Kenny Gainwell", "Kenneth Gainwell", "kennygainwell", "kennethgainwell"],
+        ["Hollywood Brown", "Marquise Brown Jr.", "", ""],
+    ]
+
+    assert google_sheet.parse_aliases(rows) == {
+        "kennygainwell": "kennethgainwell",
+        "hollywoodbrown": "marquisebrown",
+    }
+
+
+def test_parse_aliases_skips_rows_missing_either_name() -> None:
+    rows = [ALIAS_HEADER, ["Kenny Gainwell", " ", "", ""], ["", "Kenneth Gainwell", "", ""]]
+
+    assert google_sheet.parse_aliases(rows) == {}
+
+
+def test_parse_aliases_reads_an_empty_tab() -> None:
+    assert google_sheet.parse_aliases([ALIAS_HEADER]) == {}
+
+
+def test_parse_aliases_raises_when_header_is_missing_a_column() -> None:
+    with pytest.raises(SheetLayoutError, match="Name"):
+        google_sheet.parse_aliases([["Alias", "Full Name"]])

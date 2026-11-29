@@ -37,7 +37,14 @@ def read_rosters() -> list[list[str]]:
         return list(csv.reader(f))
 
 
-async def load(ud_adp: list[list[str]], dk_adp: list[list[str]]) -> tuple[list[str], PlayoffSheet]:
+ALIAS_HEADER = ["Alias", "Name", "Alias key", "Name key"]
+
+
+async def load(
+    ud_adp: list[list[str]],
+    dk_adp: list[list[str]],
+    aliases: list[list[str]] | None = None,
+) -> tuple[list[str], PlayoffSheet]:
     ranges: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -46,6 +53,7 @@ async def load(ud_adp: list[list[str]], dk_adp: list[list[str]]) -> tuple[list[s
             {"values": api_values(read_rosters())},
             {"values": ud_adp},
             {"values": dk_adp},
+            {"values": aliases or [ALIAS_HEADER]},
         ]
         return httpx.Response(200, json={"valueRanges": value_ranges})
 
@@ -55,16 +63,17 @@ async def load(ud_adp: list[list[str]], dk_adp: list[list[str]]) -> tuple[list[s
 
 
 HEADER = ["Player", "Pos", "Team", "ADP"]
+DK_HEADER = ["ID", "Name", "Position", "ADP", "Team"]
 
 
 @pytest.mark.anyio
 async def test_load_playoff_sheet_reads_rosters_and_both_adp_tabs() -> None:
     ranges, sheet = await load(
         [HEADER, ["Drake Maye", "QB", "NE", "40.5"]],
-        [HEADER, ["Drake Maye", "QB", "NE", "38.0"]],
+        [DK_HEADER, ["1", "Drake Maye", "QB", "38.0", "NE"]],
     )
 
-    assert ranges == ["'Rosters'", "'UD ADP'", "'DK ADP'"]
+    assert ranges == ["'Rosters'", "'UD ADP'", "'DK ADP'", "'Name Aliases'"]
     assert [team.platform for team in sheet.rosters.teams] == [
         Platform.DRAFTKINGS,
         Platform.UNDERDOG,
@@ -80,7 +89,11 @@ async def test_load_playoff_sheet_reads_rosters_and_both_adp_tabs() -> None:
 async def test_players_missing_from_a_sites_tab_come_from_the_other_tab_without_adp() -> None:
     _ranges, sheet = await load(
         [HEADER, ["Drake Maye", "QB", "NE", "40.5"], ["Travis Kelce", "W/T", "KC", "60.1"]],
-        [HEADER, ["Travis Kelce", "TE", "KC", "55.2"], ["Puka Nacua", "WR", "LAR", "3.0"]],
+        [
+            DK_HEADER,
+            ["2", "Travis Kelce", "TE", "55.2", "KC"],
+            ["3", "Puka Nacua", "WR", "3.0", "LAR"],
+        ],
     )
 
     assert sheet.players[Platform.DRAFTKINGS] == {
@@ -97,8 +110,23 @@ async def test_players_missing_from_a_sites_tab_come_from_the_other_tab_without_
 
 @pytest.mark.anyio
 async def test_an_empty_dk_tab_falls_back_to_underdog_for_every_player() -> None:
-    _ranges, sheet = await load([HEADER, ["Drake Maye", "QB", "NE", "40.5"]], [HEADER])
+    _ranges, sheet = await load([HEADER, ["Drake Maye", "QB", "NE", "40.5"]], [DK_HEADER])
 
     assert sheet.players[Platform.DRAFTKINGS] == {
         "drakemaye": PlayerInfo("Drake Maye", "QB", "NE", None)
     }
+
+
+@pytest.mark.anyio
+async def test_players_listed_under_a_nickname_are_keyed_by_the_full_name() -> None:
+    _ranges, sheet = await load(
+        [HEADER, ["Kenneth Gainwell", "RB", "TB", "150.0"]],
+        [DK_HEADER, ["4", "Kenny Gainwell", "RB", "", "TB"]],
+        [ALIAS_HEADER, ["Kenny Gainwell", "Kenneth Gainwell"]],
+    )
+
+    assert sheet.players[Platform.DRAFTKINGS] == {
+        "kennethgainwell": PlayerInfo("Kenny Gainwell", "RB", "TB", None)
+    }
+    assert sheet.player_key("Kenny Gainwell") == "kennethgainwell"
+    assert sheet.player_key("Kenneth Gainwell Jr.") == "kennethgainwell"

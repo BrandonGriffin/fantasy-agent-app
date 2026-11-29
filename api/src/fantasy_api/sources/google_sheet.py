@@ -75,7 +75,9 @@ _PLAYOFF_META_LABELS = tuple(
 # The block template's fixed column positions, A-G.
 _TEMPLATE_COLUMNS = {name: position for position, name in enumerate(_REQUIRED_COLUMNS)}
 
-_ADP_COLUMNS = ("Player", "Pos", "Team")
+# Each ADP column with the header names it can have: our UD tab's first, then DraftKings' CSV's.
+_ALIAS_COLUMNS = ("Alias", "Name")
+_ADP_COLUMNS = {"Player": ("Player", "Name"), "Pos": ("Pos", "Position"), "Team": ("Team",)}
 
 
 class SheetError(Exception):
@@ -229,17 +231,26 @@ def parse_teams(rows: Sequence[Sequence[str]], layout: TeamsLayout = TEAMS_TAB) 
 
 
 def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
-    """Map each player on the ADP tab, by normalize.player_name, to their position and team.
+    """Map each player on an ADP tab, by normalize.player_name, to their position and team.
+
+    Reads both our UD tab's headers (Player, Pos) and DraftKings' CSV export's (Name, Position).
 
     Rows with a blank name are skipped. When two players share a name, the first row wins.
     ADP is optional: it's None when the tab has no ADP column or the cell isn't a number.
     """
     header, *body = rows
     positions = {name: position for position, name in enumerate(header) if name}
-    missing = [name for name in _ADP_COLUMNS if name not in positions]
+    missing = [
+        column
+        for column, aliases in _ADP_COLUMNS.items()
+        if not any(alias in positions for alias in aliases)
+    ]
     if missing:
         raise SheetLayoutError(f"ADP header is missing columns: {missing}")
-    name, position, team = (positions[column] for column in _ADP_COLUMNS)
+    name, position, team = (
+        next(positions[alias] for alias in aliases if alias in positions)
+        for aliases in _ADP_COLUMNS.values()
+    )
     adp = positions.get("ADP")
 
     players: dict[str, PlayerInfo] = {}
@@ -256,6 +267,26 @@ def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
                 ),
             )
     return players
+
+
+def parse_aliases(rows: Sequence[Sequence[str]]) -> dict[str, str]:
+    """Map each nickname on the aliases tab to the name it stands for, both normalized.
+
+    Rows missing either name are skipped. When a nickname is listed twice, the first row wins.
+    """
+    header, *body = rows
+    positions = {name: position for position, name in enumerate(header) if name}
+    missing = [name for name in _ALIAS_COLUMNS if name not in positions]
+    if missing:
+        raise SheetLayoutError(f"aliases header is missing columns: {missing}")
+    alias, name = (positions[column] for column in _ALIAS_COLUMNS)
+
+    aliases: dict[str, str] = {}
+    for row in body:
+        nickname, full_name = row[alias].strip(), row[name].strip()
+        if nickname and full_name:
+            aliases.setdefault(normalize.player_name(nickname), normalize.player_name(full_name))
+    return aliases
 
 
 def _parse_adp(row: Sequence[str], column: int | None) -> float | None:
