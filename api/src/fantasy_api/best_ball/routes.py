@@ -1,5 +1,6 @@
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Annotated
@@ -13,8 +14,10 @@ from fantasy_api.best_ball.models import (
     EnteredContest,
     EnteredDraft,
     LeaderboardsResponse,
+    LiveDraft,
     LiveDraftResponse,
     Platform,
+    SheetFill,
 )
 from fantasy_api.best_ball.ownership import OwnershipSnapshot, OwnershipStore
 from fantasy_api.best_ball.playoff import (
@@ -24,6 +27,7 @@ from fantasy_api.best_ball.playoff import (
     SuggestionsRequest,
     SuggestionsResponse,
 )
+from fantasy_api.best_ball.roster_fill import RosterFiller
 from fantasy_api.best_ball.suggestions import Suggestion, suggest_picks
 from fantasy_api.cache import Cached, RefreshableCache
 from fantasy_api.config import Settings
@@ -93,6 +97,11 @@ def draft_ownership(request: Request) -> OwnershipStore:
     return store
 
 
+def sheet_filler(request: Request) -> RosterFiller | None:
+    filler: RosterFiller | None = request.app.state.roster_filler
+    return filler
+
+
 def optional_playoff_sheet(request: Request) -> RefreshableCache[PlayoffSheet] | None:
     cache: RefreshableCache[PlayoffSheet] | None = request.app.state.playoff_sheet
     return cache
@@ -128,6 +137,8 @@ async def live_draft(
     settings: Annotated[Settings, Depends(get_settings)],
     client: Annotated[httpx.AsyncClient, Depends(draftkings_http)],
     ownership: Annotated[OwnershipStore, Depends(draft_ownership)],
+    filler: Annotated[RosterFiller | None, Depends(sheet_filler)],
+    sheet: Annotated[RefreshableCache[PlayoffSheet] | None, Depends(optional_playoff_sheet)],
     contest_key: Annotated[
         str, Path(pattern=r"^\d+$", description="The number in the draft room's URL.")
     ],
@@ -138,8 +149,17 @@ async def live_draft(
             description="Your entry key; looked up from DRAFTKINGS_USERNAME when left out.",
         ),
     ] = None,
+    name: Annotated[
+        str | None, Query(max_length=200, description="The tournament name, for the sheet.")
+    ] = None,
+    live: Annotated[
+        bool, Query(description="Fetch from DraftKings; also fills the sheet.")
+    ] = False,
 ) -> LiveDraftResponse:
-    """The picks made so far in a DraftKings snake draft, with yours marked."""
+    """The picks made so far in a DraftKings snake draft, with yours marked.
+
+    Live loads also fill your picks into the playoff sheet's blank Rosters cells.
+    """
 
     try:
         entry_key = entry or await _entry_key(client, settings, contest_key)
@@ -152,7 +172,26 @@ async def live_draft(
     ownership.record(
         OwnershipSnapshot(contest_key=contest_key, fetched_at=datetime.now(UTC), by_name=by_name)
     )
-    return LiveDraftResponse(contest_key=contest_key, entry_key=entry_key, draft=draft)
+    fill = await _fill_sheet(filler, sheet, contest_key, draft, name) if live else None
+    return LiveDraftResponse(contest_key=contest_key, entry_key=entry_key, draft=draft, sheet=fill)
+
+
+async def _fill_sheet(
+    filler: RosterFiller | None,
+    sheet: RefreshableCache[PlayoffSheet] | None,
+    contest_key: str,
+    draft: LiveDraft,
+    league_name: str | None,
+) -> SheetFill | None:
+    if filler is None:
+        return None
+    fill = await filler.fill(contest_key, draft, league_name)
+    if fill.written and sheet is not None:
+        # Re-read so "Already in sheet" and exposure see the new picks; a failed re-read
+        # keeps the old copy, and the next refresh tries again.
+        with suppress(SheetError):
+            await sheet.refresh()
+    return fill
 
 
 async def _entered_contests(client: httpx.AsyncClient, settings: Settings) -> list[EnteredContest]:

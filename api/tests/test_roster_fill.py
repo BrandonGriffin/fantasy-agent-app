@@ -1,0 +1,204 @@
+import json
+from datetime import date
+from typing import Any
+
+import httpx
+import pytest
+
+from fantasy_api.best_ball.models import LiveDraft, LivePick
+from fantasy_api.best_ball.roster_fill import (
+    NoRosterBlockError,
+    RosterFiller,
+    plan_roster_fill,
+)
+from fantasy_api.sources.sheets_api import SheetsAuth
+
+TODAY = date(2026, 11, 29)
+LABELS = [
+    "Fantasy Platform",
+    "League ID (Required)",
+    "League Type",
+    "League Name",
+    "Entry Fee",
+    "Draft Speed",
+    "Draft Start Date",
+    "Draft Pick",
+    "Draft URL",
+    "Draft Progress",
+    "Contest URL",
+    "Regular Season Place",
+    "Adv. to Quarterfinals",
+    "Adv. to Semifinals",
+    "Adv. to Finals",
+    "Winnings",
+    "Roster Nickname",
+    "Co-manager(s)",
+    "Tags",
+    "Notes",
+]
+
+
+def block(meta: dict[str, str] | None = None, names: list[str] | None = None) -> list[list[str]]:
+    """One 21-row Rosters block, columns A-G, with blank metadata and picks by default."""
+    rows = [["Metadata", "", "Round", "Pick #", "", "Pos #", "Team"]]
+    for round_number, label in enumerate(LABELS, start=1):
+        name = names[round_number - 1] if names and round_number <= len(names) else ""
+        rows.append([label, (meta or {}).get(label, ""), str(round_number), "", name, "", ""])
+    return rows
+
+
+def pick(overall: int, round_number: int, name: str, *, mine: bool) -> LivePick:
+    drafter = "fixture-me" if mine else "user01"
+    return LivePick(
+        overall=overall, round=round_number, name=name, nfl_team="", drafter=drafter, mine=mine
+    )
+
+
+DRAFT = LiveDraft(
+    state="InProgress",
+    next_pick_deadline=None,
+    picks=[
+        pick(1, 1, "A.J. Brown", mine=False),
+        pick(2, 1, "Josh Allen", mine=True),
+        pick(3, 2, "Travis Kelce", mine=True),
+        pick(4, 2, "Puka Nacua", mine=False),
+    ],
+    my_upcoming_picks=[6, 7],
+)
+
+CLAIMED = {"Fantasy Platform": "DraftKings", "League ID (Required)": "100000101"}
+
+
+def test_plan_claims_the_first_empty_block_for_a_new_draft() -> None:
+    rows = block(CLAIMED, ["Someone"]) + block() + block()
+
+    plan = plan_roster_fill(rows, "100000102", DRAFT, league_name="PO $3 [20]", today=TODAY)
+
+    assert plan.sheet_row == 22
+    assert plan.cells == {
+        "B23": "DraftKings",
+        "B24": "100000102",
+        "B25": "Playoff",
+        "B26": "PO $3 [20]",
+        "B29": "11/29/2026",
+        "B30": "2",
+        "B31": "https://www.draftkings.com/draft/snake/100000102",
+        "E23": "Josh Allen",
+        "E24": "Travis Kelce",
+    }
+
+
+def test_plan_adds_only_new_picks_to_the_drafts_own_block() -> None:
+    meta = {**CLAIMED, "League Type": "Playoff", "Draft Pick": "2"}
+    rows = block() + block(meta, ["Josh Allen"])
+
+    plan = plan_roster_fill(rows, "100000101", DRAFT, league_name=None, today=TODAY)
+
+    assert plan.sheet_row == 22
+    assert plan.cells == {
+        "B29": "11/29/2026",
+        "B31": "https://www.draftkings.com/draft/snake/100000101",
+        "E24": "Travis Kelce",
+    }
+
+
+def test_plan_never_overwrites_cells_you_filled_in() -> None:
+    meta = {**CLAIMED, "League Name": "My name", "Draft Start Date": "11/28/2026"}
+    rows = block(meta, ["Josh Allen", "George Kittle"])
+
+    plan = plan_roster_fill(rows, "100000101", DRAFT, league_name="PO $3 [20]", today=TODAY)
+
+    assert "B5" not in plan.cells
+    assert "B8" not in plan.cells
+    assert "E3" not in plan.cells
+
+
+def test_plan_takes_the_draft_pick_from_upcoming_picks_before_you_have_picked() -> None:
+    draft = LiveDraft(
+        state="Scheduled", next_pick_deadline=None, picks=[], my_upcoming_picks=[4, 9]
+    )
+
+    plan = plan_roster_fill(block(), "100000101", draft, league_name=None, today=TODAY)
+
+    assert plan.cells["B9"] == "4"
+    assert not any(cell.startswith("E") for cell in plan.cells)
+
+
+def test_plan_fails_when_every_block_is_used() -> None:
+    rows = block(CLAIMED, ["Someone"])
+
+    with pytest.raises(NoRosterBlockError):
+        plan_roster_fill(rows, "100000102", DRAFT, league_name=None, today=TODAY)
+
+
+class ValidCredentials:
+    valid = True
+    token: str | None = "test-token"
+
+    def refresh(self, request: Any) -> None:
+        raise AssertionError("a valid token is never refreshed")
+
+
+def filler_with(handler: Any) -> RosterFiller:
+    return RosterFiller(
+        lambda: SheetsAuth(ValidCredentials()),
+        "sheet-id",
+        new_client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        today=lambda: TODAY,
+    )
+
+
+@pytest.mark.anyio
+async def test_filler_reads_rosters_then_writes_the_planned_cells() -> None:
+    writes: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"valueRanges": [{"values": block(CLAIMED)}]})
+        writes.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    fill = await filler_with(handler).fill("100000101", DRAFT, None)
+
+    assert fill.error is None
+    assert fill.sheet_row == 1
+    assert fill.written == 6
+    [body] = writes
+    assert {"range": "'Rosters'!E2", "values": [["Josh Allen"]]} in body["data"]
+
+
+@pytest.mark.anyio
+async def test_filler_skips_the_write_when_nothing_is_new() -> None:
+    meta = {
+        **CLAIMED,
+        "League Type": "Playoff",
+        "Draft Start Date": "11/29/2026",
+        "Draft Pick": "2",
+        "Draft URL": "https://www.draftkings.com/draft/snake/100000101",
+    }
+    methods: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        methods.append(request.method)
+        values = block(meta, ["Josh Allen", "Travis Kelce"])
+        return httpx.Response(200, json={"valueRanges": [{"values": values}]})
+
+    fill = await filler_with(handler).fill("100000101", DRAFT, None)
+
+    assert methods == ["GET"]
+    assert fill.written == 0
+
+
+@pytest.mark.anyio
+async def test_filler_reports_sheet_errors_instead_of_raising() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"valueRanges": [{"values": block()}]})
+        return httpx.Response(403, json={"error": {"message": "no permission"}})
+
+    fill = await filler_with(handler).fill("100000101", DRAFT, None)
+
+    assert fill.written == 0
+    assert fill.sheet_row is None
+    assert fill.error is not None
+    assert "Editor" in fill.error

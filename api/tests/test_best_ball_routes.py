@@ -5,9 +5,9 @@ from pathlib import Path
 import httpx
 from fastapi.testclient import TestClient
 
-from fantasy_api.best_ball.models import DraftedTeam, Platform
+from fantasy_api.best_ball.models import DraftedTeam, LiveDraft, Platform, SheetFill
 from fantasy_api.best_ball.playoff import PlayoffSheet
-from fantasy_api.best_ball.routes import draftkings_http, optional_playoff_sheet
+from fantasy_api.best_ball.routes import draftkings_http, optional_playoff_sheet, sheet_filler
 from fantasy_api.cache import RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.main import create_app
@@ -332,3 +332,80 @@ def test_loading_a_live_draft_records_its_ownership() -> None:
     snapshot = app.state.draft_ownership.latest
     assert snapshot.contest_key == "100000101"
     assert snapshot.by_name["Brock Bowers"] == 90
+
+
+class FakeFiller:
+    def __init__(self, fill: SheetFill) -> None:
+        self.result = fill
+        self.calls: list[tuple[str, LiveDraft, str | None]] = []
+
+    async def fill(self, contest_key: str, draft: LiveDraft, league_name: str | None) -> SheetFill:
+        self.calls.append((contest_key, draft, league_name))
+        return self.result
+
+
+class CountingSheet(RefreshableCache[PlayoffSheet]):
+    def __init__(self) -> None:
+        self.refreshes = 0
+
+        async def load() -> PlayoffSheet:
+            self.refreshes += 1
+            return PlayoffSheet(rosters=ParsedTeams(teams=[], skipped=[]), players={})
+
+        super().__init__(load)
+
+
+def client_with_filler(filler: FakeFiller, sheet: CountingSheet | None = None) -> TestClient:
+    client = client_with_draft_room(fake_draft_room, live_draft_settings(), sheet)
+    client.app.dependency_overrides[sheet_filler] = lambda: filler  # type: ignore[attr-defined]
+    return client
+
+
+def test_loading_a_live_draft_fills_my_picks_into_the_sheet() -> None:
+    filler = FakeFiller(SheetFill(sheet_row=22, written=3, error=None))
+    sheet = CountingSheet()
+
+    with client_with_filler(filler, sheet) as client:
+        response = client.get(
+            "/best-ball/drafts/100000101",
+            params={"entry": "200000101", "live": "true", "name": "PO $3 [20]"},
+        )
+
+    assert response.json()["sheet"] == {"sheet_row": 22, "written": 3, "error": None}
+    [(contest_key, draft, league_name)] = filler.calls
+    assert contest_key == "100000101"
+    assert [p.name for p in draft.picks if p.mine] == ["Christian McCaffrey"]
+    assert league_name == "PO $3 [20]"
+    assert sheet.refreshes == 1
+
+
+def test_saved_drafts_never_write_to_the_sheet() -> None:
+    filler = FakeFiller(SheetFill(sheet_row=22, written=3, error=None))
+
+    with client_with_filler(filler) as client:
+        response = client.get("/best-ball/drafts/100000101", params={"entry": "200000101"})
+
+    assert response.json()["sheet"] is None
+    assert filler.calls == []
+
+
+def test_the_sheet_is_not_reread_when_nothing_was_written() -> None:
+    filler = FakeFiller(SheetFill(sheet_row=22, written=0, error=None))
+    sheet = CountingSheet()
+
+    with client_with_filler(filler, sheet) as client:
+        client.get("/best-ball/drafts/100000101", params={"entry": "200000101", "live": "true"})
+
+    assert sheet.refreshes == 0
+
+
+def test_a_sheet_write_error_still_returns_the_draft() -> None:
+    filler = FakeFiller(SheetFill(sheet_row=None, written=0, error="share it as Editor"))
+
+    with client_with_filler(filler) as client:
+        response = client.get(
+            "/best-ball/drafts/100000101", params={"entry": "200000101", "live": "true"}
+        )
+
+    assert response.status_code == 200
+    assert response.json()["sheet"]["error"] == "share it as Editor"

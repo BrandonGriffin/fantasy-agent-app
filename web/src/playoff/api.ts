@@ -4,63 +4,71 @@ import type {
   PlayoffCombos,
   SuggestionsRequest,
   SuggestionsResponse,
-} from './types'
+} from "./types";
 
 export class ApiError extends Error {}
 
 async function errorDetail(response: Response): Promise<string> {
   try {
-    const body: unknown = await response.json()
-    if (typeof body === 'object' && body !== null && 'detail' in body) {
-      if (typeof body.detail === 'string') return body.detail
+    const body: unknown = await response.json();
+    if (typeof body === "object" && body !== null && "detail" in body) {
+      if (typeof body.detail === "string") return body.detail;
     }
   } catch {
     // Not JSON: fall back to the status code.
   }
-  return `The API returned HTTP ${response.status}`
+  return `The API returned HTTP ${response.status}`;
 }
 
 async function request(input: string, init?: RequestInit): Promise<Response> {
-  let response: Response
+  let response: Response;
   try {
-    response = await fetch(input, init)
+    response = await fetch(input, init);
   } catch {
-    throw new ApiError('Could not reach the API')
+    throw new ApiError("Could not reach the API");
   }
-  if (!response.ok) throw new ApiError(await errorDetail(response))
-  return response
+  if (!response.ok) throw new ApiError(await errorDetail(response));
+  return response;
 }
 
-export async function fetchPlayoffCombos(excluded: readonly string[]): Promise<PlayoffCombos> {
-  const params = new URLSearchParams(excluded.map((team) => ['exclude', team]))
-  const query = params.size > 0 ? `?${params}` : ''
-  const response = await request(`/best-ball/playoff/combos${query}`)
-  return (await response.json()) as PlayoffCombos
+export async function fetchPlayoffCombos(
+  excluded: readonly string[],
+): Promise<PlayoffCombos> {
+  const params = new URLSearchParams(excluded.map((team) => ["exclude", team]));
+  const query = params.size > 0 ? `?${params}` : "";
+  const response = await request(`/best-ball/playoff/combos${query}`);
+  return (await response.json()) as PlayoffCombos;
 }
 
 export async function refreshPlayoffSheet(): Promise<void> {
-  await request('/best-ball/playoff/refresh', { method: 'POST' })
+  await request("/best-ball/playoff/refresh", { method: "POST" });
 }
 
-export async function fetchSuggestions(body: SuggestionsRequest): Promise<SuggestionsResponse> {
-  const response = await request('/best-ball/playoff/suggestions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+export async function fetchSuggestions(
+  body: SuggestionsRequest,
+): Promise<SuggestionsResponse> {
+  const response = await request("/best-ball/playoff/suggestions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-  })
-  return (await response.json()) as SuggestionsResponse
+  });
+  return (await response.json()) as SuggestionsResponse;
 }
 
 export async function fetchMyDrafts(): Promise<DraftsResponse> {
-  const response = await request('/best-ball/drafts?live=true')
-  return (await response.json()) as DraftsResponse
+  const response = await request("/best-ball/drafts?live=true");
+  return (await response.json()) as DraftsResponse;
 }
 
 export async function fetchLiveDraft(
   contestKey: string,
   entryKey: string,
+  name?: string,
 ): Promise<LiveDraftResponse> {
-  const params = new URLSearchParams({ entry: entryKey, live: 'true' })
-  const response = await request(`/best-ball/drafts/${encodeURIComponent(contestKey)}?${params}`)
-  return (await response.json()) as LiveDraftResponse
+  const params = new URLSearchParams({ entry: entryKey, live: "true" });
+  if (name) params.set("name", name);
+  const response = await request(
+    `/best-ball/drafts/${encodeURIComponent(contestKey)}?${params}`,
+  );
+  return (await response.json()) as LiveDraftResponse;
 }
