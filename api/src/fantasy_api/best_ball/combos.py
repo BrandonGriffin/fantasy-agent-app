@@ -80,6 +80,12 @@ LINEUPS: Mapping[Platform, tuple[frozenset[str], ...]] = {
 
 
 @dataclass(frozen=True)
+class Pair:
+    main: str
+    secondary: str
+
+
+@dataclass(frozen=True)
 class Combo:
     main: str
     secondary: str
@@ -104,6 +110,7 @@ class ComboCount:
 class ComboCoverage:
     rosters: list[RosterCombos]
     counts: list[ComboCount]  # sorted by (main, secondary); pairs no roster has are left out
+    gaps: list[Pair]  # sorted; opposite-conference pairs of non-excluded teams no roster has
 
 
 def roster_combos(
@@ -112,7 +119,7 @@ def roster_combos(
     excluded: Collection[str] = frozenset(),
 ) -> list[Combo]:
     """Every combo the roster covers, sorted by (main, secondary)."""
-    _check_teams(excluded)
+    check_teams(excluded)
     lineup = _lineup(team.platform)
     positions = _positions_by_team(team, players)
     quarterbacks = {nfl_team for nfl_team, held in positions.items() if held["QB"]}
@@ -152,10 +159,17 @@ def combo_coverage(
         )
         for main, secondary in sorted(held)
     ]
-    return ComboCoverage(rosters=rosters, counts=counts)
+    gaps = [
+        Pair(main=main, secondary=secondary)
+        for main in sorted((AFC | NFC) - set(excluded))
+        for secondary in sorted(_opponents(main) - set(excluded))
+        if (main, secondary) not in held
+    ]
+    return ComboCoverage(rosters=rosters, counts=counts, gaps=gaps)
 
 
-def _check_teams(teams: Collection[str]) -> None:
+def check_teams(teams: Collection[str]) -> None:
+    """Raise ValueError naming any team that isn't one of the 32 abbreviations."""
     unknown = set(teams) - AFC - NFC
     if unknown:
         raise ValueError(f"unknown teams: {', '.join(sorted(unknown))}")

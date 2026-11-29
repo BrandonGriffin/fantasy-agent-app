@@ -1,9 +1,14 @@
 from dataclasses import dataclass
+from datetime import datetime
 
 import httpx
+from pydantic import BaseModel, ConfigDict
 
+from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
+from fantasy_api.cache import RefreshableCache
+from fantasy_api.config import Settings
 from fantasy_api.sources import google_sheet
-from fantasy_api.sources.google_sheet import ParsedTeams, PlayerInfo
+from fantasy_api.sources.google_sheet import ParsedTeams, PlayerInfo, SkippedBlock
 from fantasy_api.sources.sheets_api import SheetsAuth, fetch_tabs
 
 ROSTERS_TAB = "Rosters"
@@ -16,6 +21,26 @@ class PlayoffSheet:
     players: dict[str, PlayerInfo]  # keyed by normalize.player_name
 
 
+class PlayoffCombosResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    fetched_at: datetime
+    excluded: list[str]
+    combos: list[ComboCount]
+    gaps: list[Pair]
+    rosters: list[RosterCombos]
+    skipped: list[SkippedBlock]
+
+
+class PlayoffSheetStatus(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    fetched_at: datetime
+    rosters: int
+    players: int
+    skipped: list[SkippedBlock]
+
+
 async def load_playoff_sheet(
     client: httpx.AsyncClient, auth: SheetsAuth, spreadsheet_id: str
 ) -> PlayoffSheet:
@@ -26,3 +51,19 @@ async def load_playoff_sheet(
         rosters=google_sheet.parse_teams(rosters, google_sheet.PLAYOFF_ROSTERS),
         players=google_sheet.parse_players(adp),
     )
+
+
+def playoff_sheet_cache(settings: Settings) -> RefreshableCache[PlayoffSheet] | None:
+    """A cache that reads the playoff sheet on first use, or None if it isn't configured."""
+    if settings.google_service_account_file is None or settings.google_sheet_playoff_id is None:
+        return None
+    key_file = settings.google_service_account_file
+    spreadsheet_id = settings.google_sheet_playoff_id.get_secret_value()
+
+    async def load() -> PlayoffSheet:
+        # Loads happen only on first use and on refresh, so a new client and token is cheap.
+        auth = SheetsAuth.from_key_file(key_file)
+        async with httpx.AsyncClient() as client:
+            return await load_playoff_sheet(client, auth, spreadsheet_id)
+
+    return RefreshableCache(load)
