@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
@@ -57,3 +57,30 @@ class LeaderboardsResponse(BaseModel):
 
     leaderboards: list[Leaderboard]
     failed: dict[str, str]
+
+
+class LivePick(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    overall: int
+    round: int
+    name: str
+    nfl_team: str  # "" when DraftKings' team ID isn't one of the 32
+    drafter: str
+    mine: bool
+
+
+class LiveDraft(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    state: str  # DraftKings' draftLifeCycleState
+    next_pick_deadline: datetime | None
+    picks: list[LivePick]  # in pick order; picks not made yet are left out
+
+
+class LiveDraftResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    contest_key: str
+    entry_key: str
+    draft: LiveDraft

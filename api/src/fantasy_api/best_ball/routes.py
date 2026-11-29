@@ -2,10 +2,10 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iter
 from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 
 from fantasy_api.best_ball import combos
-from fantasy_api.best_ball.models import LeaderboardsResponse
+from fantasy_api.best_ball.models import LeaderboardsResponse, LiveDraftResponse
 from fantasy_api.best_ball.playoff import (
     PlayoffCombosResponse,
     PlayoffSheet,
@@ -75,6 +75,48 @@ async def leaderboards(
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(err)) from err
 
     return LeaderboardsResponse(leaderboards=fetched.leaderboards, failed=fetched.failed)
+
+
+@router.get("/drafts/{contest_key}")
+async def live_draft(
+    settings: Annotated[Settings, Depends(get_settings)],
+    client: Annotated[httpx.AsyncClient, Depends(draftkings_http)],
+    contest_key: Annotated[
+        str, Path(pattern=r"^\d+$", description="The number in the draft room's URL.")
+    ],
+    entry: Annotated[
+        str | None,
+        Query(
+            pattern=r"^\d+$",
+            description="Your entry key; looked up from DRAFTKINGS_USERNAME when left out.",
+        ),
+    ] = None,
+) -> LiveDraftResponse:
+    """The picks made so far in a DraftKings snake draft, with yours marked."""
+
+    try:
+        entry_key = entry or await _entry_key(client, settings, contest_key)
+        text = await draftkings.fetch_draft_status(client, contest_key, entry_key)
+        draft = draftkings.parse_draft_status(text, settings.draftkings_username)
+    except draftkings.DraftKingsError as err:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(err)) from err
+
+    return LiveDraftResponse(contest_key=contest_key, entry_key=entry_key, draft=draft)
+
+
+async def _entry_key(client: httpx.AsyncClient, settings: Settings, contest_key: str) -> str:
+    if settings.draftkings_username is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "DraftKings username is not configured: set DRAFTKINGS_USERNAME, or pass entry",
+        )
+    text = await draftkings.fetch_entered_contests(client, settings.draftkings_username)
+    entry_key = draftkings.parse_entered_contests(text).get(contest_key)
+    if entry_key is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"No DraftKings entry in contest {contest_key}"
+        )
+    return entry_key
 
 
 def playoff_sheet(request: Request) -> RefreshableCache[PlayoffSheet]:

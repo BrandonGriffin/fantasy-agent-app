@@ -132,3 +132,100 @@ def test_leaderboards_reports_draftkings_errors() -> None:
 
     assert response.status_code == 502
     assert response.json() == {"detail": "DraftKings returned HTTP 500"}
+
+
+def live_draft_settings(username: str | None = "fixture-me") -> Settings:
+    return Settings(_env_file=None, draftkings_cookie="session=abc", draftkings_username=username)
+
+
+def fake_draft_room(request: httpx.Request) -> httpx.Response:
+    if request.url.path == "/contests/v1/users/fixture-me":
+        return httpx.Response(200, text=load_fixture("draftkings_user_contests.json"))
+    if request.url.path == "/drafts/v1/100000101/entries/200000101/draftStatus":
+        return httpx.Response(200, text=load_fixture("draftkings_draft_status.json"))
+    return httpx.Response(404)
+
+
+def client_with_draft_room(handler: Handler, settings: Settings) -> TestClient:
+    app = create_app(settings)
+
+    async def mock_draftkings_http() -> AsyncIterator[httpx.AsyncClient]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            yield client
+
+    app.dependency_overrides[draftkings_http] = mock_draftkings_http
+    return TestClient(app)
+
+
+def test_live_draft_finds_the_entry_and_returns_the_picks() -> None:
+    with client_with_draft_room(fake_draft_room, live_draft_settings()) as client:
+        response = client.get("/best-ball/drafts/100000101")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["contest_key"] == "100000101"
+    assert body["entry_key"] == "200000101"
+    assert body["draft"]["state"] == "InProgress"
+    assert body["draft"]["next_pick_deadline"] == "2026-12-01T20:04:30Z"
+    assert len(body["draft"]["picks"]) == 5
+    assert body["draft"]["picks"][0] == {
+        "overall": 1,
+        "round": 1,
+        "name": "Christian McCaffrey",
+        "nfl_team": "SF",
+        "drafter": "fixture-me",
+        "mine": True,
+    }
+
+
+def test_live_draft_skips_the_entry_lookup_when_given_the_entry() -> None:
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return fake_draft_room(request)
+
+    with client_with_draft_room(handler, live_draft_settings()) as client:
+        response = client.get("/best-ball/drafts/100000101", params={"entry": "200000101"})
+
+    assert response.status_code == 200
+    assert paths == ["/drafts/v1/100000101/entries/200000101/draftStatus"]
+
+
+def test_live_draft_reports_a_contest_without_an_entry() -> None:
+    with client_with_draft_room(fake_draft_room, live_draft_settings()) as client:
+        response = client.get("/best-ball/drafts/100000999")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "No DraftKings entry in contest 100000999"}
+
+
+def test_live_draft_needs_a_username_to_find_the_entry() -> None:
+    with client_with_draft_room(fake_draft_room, live_draft_settings(None)) as client:
+        response = client.get("/best-ball/drafts/100000101")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "detail": "DraftKings username is not configured: set DRAFTKINGS_USERNAME, or pass entry"
+    }
+
+
+def test_live_draft_rejects_keys_that_are_not_numbers() -> None:
+    with client_with_draft_room(fake_draft_room, live_draft_settings()) as client:
+        responses = [
+            client.get("/best-ball/drafts/abc"),
+            client.get("/best-ball/drafts/100000101", params={"entry": "../x"}),
+        ]
+
+    assert [response.status_code for response in responses] == [422, 422]
+
+
+def test_live_draft_reports_draftkings_errors() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500)
+
+    with client_with_draft_room(handler, live_draft_settings()) as client:
+        response = client.get("/best-ball/drafts/100000101", params={"entry": "200000101"})
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "DraftKings returned HTTP 500"}
