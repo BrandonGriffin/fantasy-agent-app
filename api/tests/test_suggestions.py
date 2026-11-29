@@ -3,12 +3,17 @@ import pytest
 from fantasy_api.best_ball.combos import ComboCount
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.best_ball.suggestions import (
+    BYE_CAP,
+    BYE_OVER_CAP_DISCOUNT,
     CAN_WAIT_DISCOUNT,
     COMPLETE_BONUS,
     IDEAL_BONUS,
+    WILD_CARD_BONUS,
     PairImpact,
     Suggestion,
+    WildCardLineup,
     suggest_picks,
+    wild_card_lineup,
 )
 from fantasy_api.sources.google_sheet import PlayerInfo
 
@@ -222,3 +227,54 @@ def test_nobody_can_wait_without_a_later_pick() -> None:
     [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH])
 
     assert not smith.can_wait
+
+
+def test_the_wild_card_lineup_counts_starters_from_teams_that_play_that_round() -> None:
+    lineup = wild_card_lineup(Platform.DRAFTKINGS, ONE_AWAY, byes={"KC"})
+
+    assert lineup == WildCardLineup(filled=2, slots=6, bye_players=3, bye_cap=BYE_CAP)
+
+
+def test_excluded_teams_do_not_play_in_the_wild_card_round_either() -> None:
+    lineup = wild_card_lineup(Platform.DRAFTKINGS, ONE_AWAY, byes=set(), excluded={"PHI"})
+
+    assert lineup.filled == 3
+    assert lineup.bye_players == 0
+
+
+def test_with_byes_set_a_player_who_fills_a_wild_card_slot_earns_the_bonus() -> None:
+    [shakir] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SHAKIR], byes={"KC"})
+
+    assert shakir.impacts == []
+    assert shakir.wild_card_gain == 1
+    assert not shakir.on_bye
+    assert shakir.score == pytest.approx(WILD_CARD_BONUS)
+
+
+def test_a_bye_team_player_past_the_cap_is_discounted() -> None:
+    [without_byes] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [PACHECO])
+    [with_byes] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [PACHECO], byes={"KC"})
+
+    assert with_byes.on_bye
+    assert with_byes.wild_card_gain == 0
+    assert with_byes.score == pytest.approx(without_byes.score * BYE_OVER_CAP_DISCOUNT)
+
+
+def test_a_bye_team_player_under_the_cap_keeps_his_score() -> None:
+    [without_byes] = suggest_picks(Platform.DRAFTKINGS, [MAHOMES], [KELCE])
+    [with_byes] = suggest_picks(Platform.DRAFTKINGS, [MAHOMES], [KELCE], byes={"KC"})
+
+    assert with_byes.on_bye
+    assert with_byes.score == pytest.approx(without_byes.score)
+
+
+def test_without_byes_wild_card_slots_are_reported_but_not_scored() -> None:
+    [shakir] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SHAKIR])
+
+    assert shakir.wild_card_gain == 1
+    assert shakir.score == 0
+
+
+def test_unknown_bye_teams_are_rejected() -> None:
+    with pytest.raises(ValueError, match="XYZ"):
+        suggest_picks(Platform.DRAFTKINGS, [], [], byes={"XYZ"})

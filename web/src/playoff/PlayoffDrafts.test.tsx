@@ -31,10 +31,18 @@ function stubApi(route: Route) {
 function combosApi(body: PlayoffCombos = COMBOS): Route {
   return async (url, init) => {
     if (url.pathname === '/best-ball/playoff/refresh' && init?.method === 'POST') {
-      return Response.json({ fetched_at: body.fetched_at, rosters: 0, players: 0, skipped: [] })
+      return Response.json({
+        fetched_at: body.fetched_at,
+        rosters: 0,
+        players: 0,
+        skipped: [],
+      })
     }
     if (url.pathname === '/best-ball/playoff/combos') {
-      return Response.json({ ...body, excluded: url.searchParams.getAll('exclude') })
+      return Response.json({
+        ...body,
+        excluded: url.searchParams.getAll('exclude'),
+      })
     }
     return new Response(null, { status: 404 })
   }
@@ -56,7 +64,9 @@ describe('PlayoffDrafts', () => {
 
     render(<PlayoffDrafts />)
 
-    const afc = await screen.findByRole('table', { name: 'AFC QB, NFC partner' })
+    const afc = await screen.findByRole('table', {
+      name: 'AFC QB, NFC partner',
+    })
     const nfc = screen.getByRole('table', { name: 'NFC QB, AFC partner' })
     expect(within(afc).getAllByRole('rowheader')).toHaveLength(16)
     expect(within(afc).getAllByRole('columnheader')).toHaveLength(17)
@@ -92,10 +102,16 @@ describe('PlayoffDrafts', () => {
 
     const { unmount } = render(<PlayoffDrafts />)
     await screen.findByRole('table', { name: 'AFC QB, NFC partner' })
-    fireEvent.click(screen.getByRole('button', { name: 'NYJ' }))
+    const excluded = screen.getByRole('group', { name: 'Teams expected to miss the playoffs' })
+    fireEvent.click(within(excluded).getByRole('button', { name: 'NYJ' }))
 
-    await waitFor(() => expect(comboUrls(fetch).at(-1)?.searchParams.getAll('exclude')).toEqual(['NYJ']))
-    expect(screen.getByRole('button', { name: 'NYJ' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() =>
+      expect(comboUrls(fetch).at(-1)?.searchParams.getAll('exclude')).toEqual(['NYJ']),
+    )
+    expect(within(excluded).getByRole('button', { name: 'NYJ' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
     const afc = screen.getByRole('table', { name: 'AFC QB, NFC partner' })
     expect(within(afc).queryByRole('rowheader', { name: 'NYJ' })).not.toBeInTheDocument()
     expect(within(afc).getAllByRole('rowheader')).toHaveLength(15)
@@ -103,13 +119,48 @@ describe('PlayoffDrafts', () => {
     unmount()
     render(<PlayoffDrafts />)
 
-    await waitFor(() => expect(comboUrls(fetch).at(-1)?.searchParams.getAll('exclude')).toEqual(['NYJ']))
+    await waitFor(() =>
+      expect(comboUrls(fetch).at(-1)?.searchParams.getAll('exclude')).toEqual(['NYJ']),
+    )
+  })
+
+  it('marks expected bye teams separately and remembers them', async () => {
+    stubApi(combosApi())
+
+    const { unmount } = render(<PlayoffDrafts />)
+    await screen.findByRole('table', { name: 'AFC QB, NFC partner' })
+    const byes = screen.getByRole('group', {
+      name: 'Teams expected to get the round-1 bye',
+    })
+    fireEvent.click(within(byes).getByRole('button', { name: 'KC' }))
+
+    expect(within(byes).getByRole('button', { name: 'KC' })).toHaveAttribute('aria-pressed', 'true')
+    const excluded = screen.getByRole('group', {
+      name: 'Teams expected to miss the playoffs',
+    })
+    expect(within(excluded).getByRole('button', { name: 'KC' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+
+    unmount()
+    render(<PlayoffDrafts />)
+
+    const again = await screen.findByRole('group', {
+      name: 'Teams expected to get the round-1 bye',
+    })
+    expect(within(again).getByRole('button', { name: 'KC' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
   })
 
   it('shows the API error detail', async () => {
     stubApi(async () =>
       Response.json(
-        { detail: 'Playoff sheet is not configured: set GOOGLE_SERVICE_ACCOUNT_FILE' },
+        {
+          detail: 'Playoff sheet is not configured: set GOOGLE_SERVICE_ACCOUNT_FILE',
+        },
         { status: 503 },
       ),
     )
@@ -139,7 +190,9 @@ describe('PlayoffDrafts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Re-read sheet' }))
 
     await waitFor(() => expect(comboUrls(fetch)).toHaveLength(2))
-    expect(fetch).toHaveBeenCalledWith('/best-ball/playoff/refresh', { method: 'POST' })
+    expect(fetch).toHaveBeenCalledWith('/best-ball/playoff/refresh', {
+      method: 'POST',
+    })
   })
 
   it('lists sheet blocks that could not be read', async () => {

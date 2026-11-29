@@ -292,6 +292,8 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "can_wait": False,
         "ownership": None,
         "exposure": 0.0,
+        "on_bye": False,
+        "wild_card_gain": 1,
         "score": 1.5,
         "impacts": [
             {
@@ -361,6 +363,38 @@ def test_suggestions_reject_unknown_excluded_teams() -> None:
         response = client.post(
             "/best-ball/playoff/suggestions",
             json={"platform": "Underdog", "picks": [], "exclude": ["kc", "XYZ"]},
+        )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "unknown teams: XYZ"}
+
+
+def test_suggestions_report_the_wild_card_lineup_and_bye_teams() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": ONE_AWAY, "byes": ["kc"]},
+        ).json()
+
+    assert body["wild_card"] == {"filled": 2, "slots": 6, "bye_players": 3, "bye_cap": 3}
+    by_name = {s["name"]: s for s in body["suggestions"]}
+    assert by_name["DeVonta Smith"]["on_bye"] is False
+
+
+def test_suggestions_without_byes_still_report_the_wild_card_lineup() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": ONE_AWAY}
+        ).json()
+
+    assert body["wild_card"] == {"filled": 5, "slots": 6, "bye_players": 0, "bye_cap": 3}
+
+
+def test_suggestions_reject_unknown_bye_teams() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": [], "byes": ["XYZ"]},
         )
 
     assert response.status_code == 422

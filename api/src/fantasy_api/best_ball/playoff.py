@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from fantasy_api import normalize
 from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
 from fantasy_api.best_ball.models import Platform
-from fantasy_api.best_ball.suggestions import Suggestion
+from fantasy_api.best_ball.suggestions import Suggestion, WildCardLineup
 from fantasy_api.cache import RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.sources import google_sheet
@@ -58,6 +58,7 @@ class SuggestionsRequest(BaseModel):
     picks: list[str] = Field(description="Players on the roster being drafted, by name.")
     taken: list[str] = Field(default=[], description="Players other drafters have taken.")
     exclude: list[str] = Field(default=[], description="Teams expected to miss the playoffs.")
+    byes: list[str] = Field(default=[], description="Teams expected to get the round-1 bye.")
     limit: int = Field(default=25, ge=1, le=200)
     value_weight: float = Field(
         default=1.0,
@@ -79,6 +80,7 @@ class SuggestionsResponse(BaseModel):
     unknown: list[str]  # names from picks or taken that aren't on the ADP tab
     suggestions: list[Suggestion]
     ownership_fetched_at: datetime | None  # when the DK own % numbers were read
+    wild_card: WildCardLineup  # the roster being drafted, before any suggested pick
 
 
 async def load_playoff_sheet(

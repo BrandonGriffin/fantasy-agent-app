@@ -7,6 +7,7 @@ import type { PlayoffCombos } from './types'
 import './PlayoffDrafts.css'
 
 const EXCLUDED_KEY = 'playoff-excluded-teams'
+const BYES_KEY = 'playoff-bye-teams'
 const ALL_TEAMS: ReadonlySet<string> = new Set([...AFC, ...NFC])
 
 type Load =
@@ -14,9 +15,9 @@ type Load =
   | { status: 'loaded'; data: PlayoffCombos }
   | { status: 'error'; message: string }
 
-function loadExcluded(): string[] {
+function loadTeams(key: string): string[] {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(EXCLUDED_KEY) ?? '[]')
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
     if (!Array.isArray(saved)) return []
     return saved.filter((team): team is string => typeof team === 'string' && ALL_TEAMS.has(team))
   } catch {
@@ -24,9 +25,9 @@ function loadExcluded(): string[] {
   }
 }
 
-function saveExcluded(teams: readonly string[]) {
+function saveTeams(key: string, teams: readonly string[]) {
   try {
-    localStorage.setItem(EXCLUDED_KEY, JSON.stringify(teams))
+    localStorage.setItem(key, JSON.stringify(teams))
   } catch {
     // Storage can be unavailable (private windows); the choice just won't be remembered.
   }
@@ -37,17 +38,24 @@ function errorMessage(error: unknown): string {
 }
 
 function formatTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  return new Date(iso).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  })
 }
 
 interface TeamTogglesProps {
   label: string
   teams: readonly string[]
-  excluded: readonly string[]
+  selected: readonly string[]
   onToggle: (team: string) => void
 }
 
-function TeamToggles({ label, teams, excluded, onToggle }: TeamTogglesProps) {
+function toggled(teams: readonly string[], team: string): string[] {
+  return teams.includes(team) ? teams.filter((other) => other !== team) : [...teams, team].sort()
+}
+
+function TeamToggles({ label, teams, selected, onToggle }: TeamTogglesProps) {
   return (
     <div className="team-toggles" role="group" aria-label={label}>
       <span className="team-toggles-label">{label}</span>
@@ -55,7 +63,7 @@ function TeamToggles({ label, teams, excluded, onToggle }: TeamTogglesProps) {
         <button
           key={team}
           type="button"
-          aria-pressed={excluded.includes(team)}
+          aria-pressed={selected.includes(team)}
           onClick={() => onToggle(team)}
         >
           {team}
@@ -66,7 +74,8 @@ function TeamToggles({ label, teams, excluded, onToggle }: TeamTogglesProps) {
 }
 
 function PlayoffDrafts() {
-  const [excluded, setExcluded] = useState<string[]>(loadExcluded)
+  const [excluded, setExcluded] = useState<string[]>(() => loadTeams(EXCLUDED_KEY))
+  const [byes, setByes] = useState<string[]>(() => loadTeams(BYES_KEY))
   const [load, setLoad] = useState<Load>({ status: 'loading' })
   const [reloads, setReloads] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
@@ -86,12 +95,16 @@ function PlayoffDrafts() {
     }
   }, [excluded, reloads])
 
-  function toggleTeam(team: string) {
-    const next = excluded.includes(team)
-      ? excluded.filter((other) => other !== team)
-      : [...excluded, team].sort()
+  function toggleExcluded(team: string) {
+    const next = toggled(excluded, team)
     setExcluded(next)
-    saveExcluded(next)
+    saveTeams(EXCLUDED_KEY, next)
+  }
+
+  function toggleBye(team: string) {
+    const next = toggled(byes, team)
+    setByes(next)
+    saveTeams(BYES_KEY, next)
   }
 
   async function rereadSheet() {
@@ -123,11 +136,17 @@ function PlayoffDrafts() {
 
       <fieldset className="playoff-excluded">
         <legend>Teams expected to miss the playoffs</legend>
-        <TeamToggles label="AFC" teams={AFC} excluded={excluded} onToggle={toggleTeam} />
-        <TeamToggles label="NFC" teams={NFC} excluded={excluded} onToggle={toggleTeam} />
+        <TeamToggles label="AFC" teams={AFC} selected={excluded} onToggle={toggleExcluded} />
+        <TeamToggles label="NFC" teams={NFC} selected={excluded} onToggle={toggleExcluded} />
       </fieldset>
 
-      <DraftHelper excluded={excluded} />
+      <fieldset className="playoff-excluded">
+        <legend>Teams expected to get the round-1 bye</legend>
+        <TeamToggles label="AFC" teams={AFC} selected={byes} onToggle={toggleBye} />
+        <TeamToggles label="NFC" teams={NFC} selected={byes} onToggle={toggleBye} />
+      </fieldset>
+
+      <DraftHelper excluded={excluded} byes={byes} />
 
       {load.status === 'loading' && <p>Loading combos…</p>}
       {load.status === 'error' && <p role="alert">{load.message}</p>}

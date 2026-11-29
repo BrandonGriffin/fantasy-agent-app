@@ -14,6 +14,12 @@ On top of combo coverage, a player's ADP value (relative to the best available p
 counts value_weight times, so strong players at their price rank well without a combo. A
 player whose ADP is later than your later pick will probably still be there, so his score
 is multiplied by CAN_WAIT_DISCOUNT.
+
+Teams expected to get the round-1 bye don't play in the Wild Card round, so a roster needs
+enough starters from other teams to field a lineup that week. When byes are given, each
+Wild Card lineup slot a player would fill adds WILD_CARD_BONUS, and a bye-team player who
+would take the roster past BYE_CAP bye-team players has his score multiplied by
+BYE_OVER_CAP_DISCOUNT.
 """
 
 from collections import Counter
@@ -38,6 +44,9 @@ from fantasy_api.sources.google_sheet import PlayerInfo
 COMPLETE_BONUS = 1.0
 IDEAL_BONUS = 0.5
 CAN_WAIT_DISCOUNT = 0.5
+WILD_CARD_BONUS = 0.25
+BYE_CAP = 3
+BYE_OVER_CAP_DISCOUNT = 0.8
 
 _STARTERS = frozenset({"QB", "RB", "WR", "TE", RECEIVER})
 
@@ -65,6 +74,41 @@ class Suggestion:
     impacts: list[PairImpact]  # highest value first
     ownership: float | None = None  # DK own % from the last draft loaded; None before one is
     exposure: float = 0.0  # share of your rosters on this platform that have the player
+    on_bye: bool = False  # his team is expected to get the round-1 bye
+    wild_card_gain: int = 0  # Wild Card lineup slots he would fill
+
+
+@dataclass(frozen=True)
+class WildCardLineup:
+    filled: int  # lineup slots that starters from Wild Card teams can fill
+    slots: int
+    bye_players: int  # roster players on teams expected to get the bye
+    bye_cap: int
+
+
+def wild_card_lineup(
+    platform: Platform,
+    roster: Iterable[PlayerInfo],
+    byes: Collection[str],
+    excluded: Collection[str] = frozenset(),
+) -> WildCardLineup:
+    """How much of a Wild Card round lineup the roster can field, and its bye-team count."""
+    check_teams(byes)
+    slots = lineup(platform)
+    players = list(roster)
+    playing = Counter(
+        info.position
+        for info in players
+        if info.nfl_team in AFC | NFC and info.nfl_team not in {*byes, *excluded}
+    )
+    return WildCardLineup(
+        filled=len(slots) - unfilled_slots(slots, playing),
+        slots=len(slots),
+        bye_players=sum(
+            1 for info in players if info.nfl_team in byes and info.nfl_team not in excluded
+        ),
+        bye_cap=BYE_CAP,
+    )
 
 
 def suggest_picks(
@@ -75,6 +119,7 @@ def suggest_picks(
     excluded: Collection[str] = frozenset(),
     value_weight: float = 0.0,
     later_pick: int | None = None,
+    byes: Collection[str] = frozenset(),
 ) -> list[Suggestion]:
     """Score each available player who can start for a non-excluded team, best first.
 
@@ -82,6 +127,7 @@ def suggest_picks(
     """
     check_teams(excluded)
     slots = lineup(platform)
+    wild_card = wild_card_lineup(platform, roster, byes, excluded)
     counts = {(combo.main, combo.secondary): combo for combo in coverage}
     playable = (AFC | NFC) - set(excluded)
     positions = positions_by_team(roster)
@@ -104,6 +150,13 @@ def suggest_picks(
         value = (candidate.value or 0.0) / best_value if best_value > 0 else 0.0
         can_wait = later_pick is not None and (candidate.adp is None or candidate.adp > later_pick)
         score = sum(impact.value for impact in impacts) + value_weight * value
+        with_wild_card = wild_card_lineup(platform, [*roster, candidate], byes, excluded)
+        wild_card_gain = with_wild_card.filled - wild_card.filled
+        on_bye = candidate.nfl_team in byes
+        if byes:
+            score += WILD_CARD_BONUS * wild_card_gain
+        if on_bye and with_wild_card.bye_players > BYE_CAP:
+            score *= BYE_OVER_CAP_DISCOUNT
         suggestions.append(
             Suggestion(
                 name=candidate.name,
@@ -114,6 +167,8 @@ def suggest_picks(
                 can_wait=can_wait,
                 score=score * CAN_WAIT_DISCOUNT if can_wait else score,
                 impacts=impacts,
+                on_bye=on_bye,
+                wild_card_gain=wild_card_gain,
             )
         )
 
