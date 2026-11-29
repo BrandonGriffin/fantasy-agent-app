@@ -1,12 +1,20 @@
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable
 from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
+from fantasy_api import normalize
 from fantasy_api.best_ball import combos
 from fantasy_api.best_ball.models import LeaderboardsResponse
-from fantasy_api.best_ball.playoff import PlayoffCombosResponse, PlayoffSheet, PlayoffSheetStatus
+from fantasy_api.best_ball.playoff import (
+    PlayoffCombosResponse,
+    PlayoffSheet,
+    PlayoffSheetStatus,
+    SuggestionsRequest,
+    SuggestionsResponse,
+)
+from fantasy_api.best_ball.suggestions import suggest_picks
 from fantasy_api.cache import Cached, RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.sources import draftkings
@@ -91,17 +99,9 @@ async def playoff_combos(
 ) -> PlayoffCombosResponse:
     """Super Bowl combo coverage across every playoff roster, from the cached sheet."""
 
-    excluded = sorted({team.strip().upper() for team in exclude or []})
-    try:
-        combos.check_teams(excluded)
-    except ValueError as err:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
-
+    excluded = _excluded_teams(exclude or [])
     cached = await _read_playoff_sheet(cache.get)
-    try:
-        coverage = combos.combo_coverage(cached.value.rosters.teams, cached.value.players, excluded)
-    except ValueError as err:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"playoff sheet: {err}") from err
+    coverage = _coverage(cached.value, excluded)
 
     return PlayoffCombosResponse(
         fetched_at=cached.fetched_at,
@@ -126,6 +126,62 @@ async def refresh_playoff_sheet(
         players=len(cached.value.players),
         skipped=cached.value.rosters.skipped,
     )
+
+
+@router.post("/playoff/suggestions")
+async def playoff_suggestions(
+    body: SuggestionsRequest,
+    cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
+) -> SuggestionsResponse:
+    """Rank available players by the combo coverage they'd add to the roster being drafted."""
+
+    excluded = _excluded_teams(body.exclude)
+    try:
+        combos.lineup(body.platform)
+    except ValueError as err:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
+
+    cached = await _read_playoff_sheet(cache.get)
+    sheet = cached.value
+    coverage = _coverage(sheet, excluded)
+    picks = _named(body.picks)
+    taken = _named(body.taken)
+    gone = {normalize.player_name(name) for name in [*picks, *taken]}
+
+    ranked = suggest_picks(
+        body.platform,
+        [sheet.players[key] for key in map(normalize.player_name, picks) if key in sheet.players],
+        [info for key, info in sheet.players.items() if key not in gone],
+        coverage.counts,
+        excluded,
+    )
+    return SuggestionsResponse(
+        fetched_at=cached.fetched_at,
+        unknown=[
+            name for name in [*picks, *taken] if normalize.player_name(name) not in sheet.players
+        ],
+        suggestions=ranked[: body.limit],
+    )
+
+
+def _excluded_teams(raw: Iterable[str]) -> list[str]:
+    excluded = sorted({team.strip().upper() for team in raw})
+    try:
+        combos.check_teams(excluded)
+    except ValueError as err:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
+    return excluded
+
+
+def _coverage(sheet: PlayoffSheet, excluded: Collection[str]) -> combos.ComboCoverage:
+    try:
+        return combos.combo_coverage(sheet.rosters.teams, sheet.players, excluded)
+    except ValueError as err:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"playoff sheet: {err}") from err
+
+
+def _named(names: Iterable[str]) -> list[str]:
+    return [name.strip() for name in names if name.strip()]
 
 
 async def _read_playoff_sheet(

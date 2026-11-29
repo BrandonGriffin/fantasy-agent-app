@@ -1,4 +1,4 @@
-import type { PlayoffCombos } from './types'
+import type { PlayoffCombos, SuggestionsRequest, SuggestionsResponse } from './types'
 
 export class ApiError extends Error {}
 
@@ -34,4 +34,13 @@ export async function fetchPlayoffCombos(excluded: readonly string[]): Promise<P
 
 export async function refreshPlayoffSheet(): Promise<void> {
   await request('/best-ball/playoff/refresh', { method: 'POST' })
+}
+
+export async function fetchSuggestions(body: SuggestionsRequest): Promise<SuggestionsResponse> {
+  const response = await request('/best-ball/playoff/suggestions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return (await response.json()) as SuggestionsResponse
 }

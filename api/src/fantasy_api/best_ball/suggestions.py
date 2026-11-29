@@ -1,0 +1,159 @@
+"""Rank available players by how much they would add to Super Bowl combo coverage.
+
+For each (main, secondary) combo a player touches, the roster's closeness to that combo is
+1 / (1 + slots still empty). A pick scores the closeness it adds, so the last piece of a
+combo is worth far more than an early step toward one, plus COMPLETE_BONUS when it
+completes the combo. A secondary-team QB for a complete combo earns IDEAL_BONUS.
+
+Only combos whose main QB is on the roster count, or whose main QB is the player being
+scored. Each combo's value is divided by 1 + the number of existing rosters that already
+have it (for the ideal bonus, rosters that already have it with both QBs), so gaps in the
+portfolio count most.
+"""
+
+from collections import Counter
+from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass
+
+from fantasy_api.best_ball.combos import (
+    AFC,
+    NFC,
+    ComboCount,
+    check_teams,
+    lineup,
+    opponents,
+    pair_positions,
+    positions_by_team,
+    unfilled_slots,
+)
+from fantasy_api.best_ball.models import Platform
+from fantasy_api.sources.google_sheet import PlayerInfo
+
+COMPLETE_BONUS = 1.0
+IDEAL_BONUS = 0.5
+
+_STARTERS = frozenset({"QB", "RB", "WR", "TE"})
+
+
+@dataclass(frozen=True)
+class PairImpact:
+    main: str
+    secondary: str
+    rosters: int  # existing rosters that already have this combo
+    need_before: int  # lineup slots still empty without the player
+    need_after: int  # and with the player
+    ideal: bool  # the player is the secondary QB for this complete combo
+    value: float
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    name: str
+    position: str
+    nfl_team: str
+    adp: float | None
+    score: float
+    impacts: list[PairImpact]  # highest value first
+
+
+def suggest_picks(
+    platform: Platform,
+    roster: Sequence[PlayerInfo],
+    available: Iterable[PlayerInfo],
+    coverage: Iterable[ComboCount] = (),
+    excluded: Collection[str] = frozenset(),
+) -> list[Suggestion]:
+    """Score each available player who can start for a non-excluded team, best first.
+
+    Ties go to the earlier ADP; players without an ADP come last.
+    """
+    check_teams(excluded)
+    slots = lineup(platform)
+    counts = {(combo.main, combo.secondary): combo for combo in coverage}
+    playable = (AFC | NFC) - set(excluded)
+    positions = positions_by_team(roster)
+
+    suggestions = []
+    for candidate in available:
+        if candidate.nfl_team not in playable or candidate.position not in _STARTERS:
+            continue
+        with_candidate = positions_by_team([*roster, candidate])
+        impacts = []
+        for main, secondary in _touched_pairs(candidate, positions, playable):
+            impact = _impact(candidate, main, secondary, slots, positions, with_candidate, counts)
+            if impact.value > 0:
+                impacts.append(impact)
+        impacts.sort(key=lambda impact: impact.value, reverse=True)
+        suggestions.append(
+            Suggestion(
+                name=candidate.name,
+                position=candidate.position,
+                nfl_team=candidate.nfl_team,
+                adp=candidate.adp,
+                score=sum(impact.value for impact in impacts),
+                impacts=impacts,
+            )
+        )
+
+    suggestions.sort(key=_rank)
+    return suggestions
+
+
+def _touched_pairs(
+    candidate: PlayerInfo, positions: dict[str, Counter[str]], playable: frozenset[str]
+) -> Iterable[tuple[str, str]]:
+    """Combos with the candidate's team on either side whose main QB is rostered or is them."""
+    team = candidate.nfl_team
+    for other in sorted(opponents(team) & playable):
+        for main, secondary in ((team, other), (other, team)):
+            is_main_qb = candidate.position == "QB" and main == team
+            if positions[main]["QB"] > 0 or is_main_qb:
+                yield main, secondary
+
+
+def _impact(
+    candidate: PlayerInfo,
+    main: str,
+    secondary: str,
+    slots: Sequence[frozenset[str]],
+    before: dict[str, Counter[str]],
+    after: dict[str, Counter[str]],
+    counts: dict[tuple[str, str], ComboCount],
+) -> PairImpact:
+    need_before = unfilled_slots(slots, pair_positions(before, main, secondary))
+    need_after = unfilled_slots(slots, pair_positions(after, main, secondary))
+    existing = counts.get((main, secondary))
+    rosters = existing.rosters if existing else 0
+    ideal_rosters = existing.ideal if existing else 0
+
+    value = (_closeness(need_after) - _closeness(need_before)) / (1 + rosters)
+    if need_after == 0 and need_before > 0:
+        value += COMPLETE_BONUS / (1 + rosters)
+
+    ideal = (
+        candidate.position == "QB"
+        and candidate.nfl_team == secondary
+        and need_after == 0
+        and before[secondary]["QB"] == 0
+    )
+    if ideal:
+        value += IDEAL_BONUS / (1 + ideal_rosters)
+
+    return PairImpact(
+        main=main,
+        secondary=secondary,
+        rosters=rosters,
+        need_before=need_before,
+        need_after=need_after,
+        ideal=ideal,
+        value=value,
+    )
+
+
+def _closeness(need: int) -> float:
+    return 1 / (1 + need)
+
+
+def _rank(suggestion: Suggestion) -> tuple[float, bool, float, str]:
+    adp = suggestion.adp
+    return (-suggestion.score, adp is None, adp or 0.0, suggestion.name)

@@ -47,7 +47,7 @@ async def test_load_playoff_sheet_reads_rosters_and_players() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         sheet = await load_playoff_sheet(client, SheetsAuth(ValidCredentials()), "sheet-id")
 
-    assert ranges == ["'Rosters'", "'ADP Import'"]
+    assert ranges == ["'Rosters'", "'UD ADP'"]
     assert [team.platform for team in sheet.rosters.teams] == [
         Platform.DRAFTKINGS,
         Platform.UNDERDOG,

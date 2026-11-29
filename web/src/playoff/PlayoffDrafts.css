@@ -108,3 +108,42 @@
 .combo-high .combo-ideal {
   color: inherit;
 }
+
+.draft-helper {
+  margin: 1rem 0 1.5rem;
+}
+
+.draft-helper-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.draft-helper-form label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.draft-helper-form textarea,
+.draft-helper-form select {
+  font: inherit;
+}
+
+.draft-helper-unknown {
+  color: var(--gap-border);
+}
+
+.suggestions {
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  margin-top: 0.75rem;
+}
+
+.suggestions th,
+.suggestions td {
+  padding: 0.3rem 0.6rem;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
