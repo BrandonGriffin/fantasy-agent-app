@@ -2,9 +2,11 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import httpx
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
+from fantasy_api.best_ball.models import Platform
+from fantasy_api.best_ball.suggestions import Suggestion
 from fantasy_api.cache import RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.sources import google_sheet
@@ -12,7 +14,7 @@ from fantasy_api.sources.google_sheet import ParsedTeams, PlayerInfo, SkippedBlo
 from fantasy_api.sources.sheets_api import SheetsAuth, fetch_tabs
 
 ROSTERS_TAB = "Rosters"
-ADP_TAB = "ADP Import"
+ADP_TAB = "UD ADP"
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,22 @@ class PlayoffSheetStatus(BaseModel):
     rosters: int
     players: int
     skipped: list[SkippedBlock]
+
+
+class SuggestionsRequest(BaseModel):
+    platform: Platform
+    picks: list[str] = Field(description="Players on the roster being drafted, by name.")
+    taken: list[str] = Field(default=[], description="Players other drafters have taken.")
+    exclude: list[str] = Field(default=[], description="Teams expected to miss the playoffs.")
+    limit: int = Field(default=25, ge=1, le=200)
+
+
+class SuggestionsResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    fetched_at: datetime
+    unknown: list[str]  # names from picks or taken that aren't on the ADP tab
+    suggestions: list[Suggestion]
 
 
 async def load_playoff_sheet(

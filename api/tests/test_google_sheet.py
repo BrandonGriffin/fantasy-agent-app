@@ -382,7 +382,7 @@ def test_parse_teams_reads_recorded_sheet() -> None:
 PLAYOFF_HEADER = ["0", "", "Round", "Pick #", "", "Pos #", "Team"]
 DRAFT_PROGRESS_ROW = 10
 
-# Team and Pos # stay blank until the ADP Import tab is filled in.
+# Team and Pos # stay blank until the UD ADP tab is filled in.
 PLAYOFF_PICKS: list[PickRow] = [
     ("1", "1", "Puka Nacua", "", ""),
     ("2", "12", "Rashee Rice", "", ""),
@@ -472,11 +472,28 @@ def test_parse_players_maps_normalized_names_to_position_and_team() -> None:
     players = google_sheet.parse_players(rows)
 
     assert players == {
-        "pukanacua": google_sheet.PlayerInfo(name="Puka Nacua", position="WR", nfl_team="LAR"),
+        "pukanacua": google_sheet.PlayerInfo(
+            name="Puka Nacua", position="WR", nfl_team="LAR", adp=1.2
+        ),
         "kennethwalker": google_sheet.PlayerInfo(
-            name="Kenneth Walker III", position="RB", nfl_team="SEA"
+            name="Kenneth Walker III", position="RB", nfl_team="SEA", adp=30.1
         ),
     }
+
+
+def test_parse_players_leaves_adp_empty_when_it_is_not_a_number() -> None:
+    rows = [ADP_HEADER, ["Puka Nacua", "WR", "LAR", "-"], ["Drake Maye", "QB", "NE"]]
+
+    players = google_sheet.parse_players(rows)
+
+    assert players["pukanacua"].adp is None
+    assert players["drakemaye"].adp is None
+
+
+def test_parse_players_reads_tabs_without_an_adp_column() -> None:
+    rows = [["Player", "Pos", "Team"], ["Drake Maye", "QB", "NE"]]
+
+    assert google_sheet.parse_players(rows)["drakemaye"].adp is None
 
 
 def test_parse_players_skips_blank_rows() -> None:

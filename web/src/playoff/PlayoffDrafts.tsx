@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ApiError, fetchPlayoffCombos, refreshPlayoffSheet } from './api'
 import ComboGrid from './ComboGrid'
+import DraftHelper from './DraftHelper'
 import { AFC, NFC } from './teams'
 import type { PlayoffCombos } from './types'
 import './PlayoffDrafts.css'
@@ -125,6 +126,8 @@ function PlayoffDrafts() {
         <TeamToggles label="AFC" teams={AFC} excluded={excluded} onToggle={toggleTeam} />
         <TeamToggles label="NFC" teams={NFC} excluded={excluded} onToggle={toggleTeam} />
       </fieldset>
+
+      <DraftHelper excluded={excluded} />
 
       {load.status === 'loading' && <p>Loading combos…</p>}
       {load.status === 'error' && <p role="alert">{load.message}</p>}

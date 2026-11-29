@@ -12,7 +12,7 @@ unused templates. Lines end in CRLF, and notes can contain quoted commas.
 
 The playoff sheet's Rosters tab uses the same blocks, with two differences (see
 PLAYOFF_ROSTERS): its first row names only some columns, and "Draft Progress" replaces
-"Pod Size". Its Team and Pos # cells stay blank until the ADP Import tab is filled in, so
+"Pod Size". Its Team and Pos # cells stay blank until the UD ADP tab is filled in, so
 player teams and positions come from that tab instead (see parse_players).
 """
 
@@ -120,6 +120,7 @@ class PlayerInfo:
     name: str
     position: str
     nfl_team: str
+    adp: float | None = None
 
 
 @dataclass(frozen=True)
@@ -231,6 +232,7 @@ def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
     """Map each player on the ADP tab, by normalize.player_name, to their position and team.
 
     Rows with a blank name are skipped. When two players share a name, the first row wins.
+    ADP is optional: it's None when the tab has no ADP column or the cell isn't a number.
     """
     header, *body = rows
     positions = {name: position for position, name in enumerate(header) if name}
@@ -238,6 +240,7 @@ def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
     if missing:
         raise SheetLayoutError(f"ADP header is missing columns: {missing}")
     name, position, team = (positions[column] for column in _ADP_COLUMNS)
+    adp = positions.get("ADP")
 
     players: dict[str, PlayerInfo] = {}
     for row in body:
@@ -245,9 +248,23 @@ def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
         if player:
             players.setdefault(
                 normalize.player_name(player),
-                PlayerInfo(name=player, position=row[position], nfl_team=row[team]),
+                PlayerInfo(
+                    name=player,
+                    position=row[position],
+                    nfl_team=row[team],
+                    adp=_parse_adp(row, adp),
+                ),
             )
     return players
+
+
+def _parse_adp(row: Sequence[str], column: int | None) -> float | None:
+    if column is None or column >= len(row):
+        return None
+    try:
+        return float(row[column])
+    except ValueError:
+        return None
 
 
 def _blocks(rows: Sequence[Sequence[str]]) -> Iterator[tuple[Sequence[str], ...]]:

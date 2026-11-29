@@ -259,3 +259,109 @@ def test_configured_settings_give_the_app_a_playoff_cache(tmp_path: Path) -> Non
     app = create_app(settings)
 
     assert isinstance(app.state.playoff_sheet, RefreshableCache)
+
+
+ONE_AWAY = ["Patrick Mahomes", "Travis Kelce", "Xavier Worthy", "Saquon Barkley", "A.J. Brown"]
+
+
+def test_suggestions_rank_available_players_by_combo_value() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": ONE_AWAY}
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["fetched_at"] == "2026-12-01T18:00:00Z"
+    assert body["unknown"] == []
+    assert [s["name"] for s in body["suggestions"]] == ["DeVonta Smith", "Jalen Hurts"]
+    assert body["suggestions"][0] == {
+        "name": "DeVonta Smith",
+        "position": "WR",
+        "nfl_team": "PHI",
+        "adp": None,
+        "score": 1.5,
+        "impacts": [
+            {
+                "main": "KC",
+                "secondary": "PHI",
+                "rosters": 0,
+                "need_before": 1,
+                "need_after": 0,
+                "ideal": False,
+                "value": 1.5,
+            }
+        ],
+    }
+
+
+def test_suggestions_value_pairs_existing_rosters_already_have_less() -> None:
+    with client_with_sheet(FakeSheet([roster(KC_PHI, "1")])) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": ONE_AWAY}
+        ).json()
+
+    [smith] = [s for s in body["suggestions"] if s["name"] == "DeVonta Smith"]
+    assert smith["score"] == 0.75
+    assert smith["impacts"][0]["rosters"] == 1
+
+
+def test_suggestions_leave_out_taken_players_and_report_unknown_names() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions",
+            json={
+                "platform": "DraftKings",
+                "picks": [*ONE_AWAY, "  ", "Not A Player"],
+                "taken": ["devonta smith", "Someone Else"],
+            },
+        ).json()
+
+    assert [s["name"] for s in body["suggestions"]] == ["Jalen Hurts"]
+    assert body["unknown"] == ["Not A Player", "Someone Else"]
+
+
+def test_suggestions_respect_the_limit() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": ONE_AWAY, "limit": 1},
+        ).json()
+
+    assert [s["name"] for s in body["suggestions"]] == ["DeVonta Smith"]
+
+
+def test_suggestions_reject_a_platform_without_a_playoff_lineup() -> None:
+    sheet = FakeSheet([])
+
+    with client_with_sheet(sheet) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "Drafters", "picks": []}
+        )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "no playoff lineup for Drafters"}
+    assert sheet.loads == 0
+
+
+def test_suggestions_reject_unknown_excluded_teams() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "Underdog", "picks": [], "exclude": ["kc", "XYZ"]},
+        )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "unknown teams: XYZ"}
+
+
+def test_suggestions_sheet_errors_are_bad_gateway() -> None:
+    sheet = FakeSheet([])
+    sheet.error = SheetLayoutError("Rosters tab is empty")
+
+    with client_with_sheet(sheet) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": []}
+        )
+
+    assert response.status_code == 502

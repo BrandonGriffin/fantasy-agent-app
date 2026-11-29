@@ -120,14 +120,14 @@ def roster_combos(
 ) -> list[Combo]:
     """Every combo the roster covers, sorted by (main, secondary)."""
     check_teams(excluded)
-    lineup = _lineup(team.platform)
-    positions = _positions_by_team(team, players)
+    slots = lineup(team.platform)
+    positions = positions_by_team(rostered_players(team, players))
     quarterbacks = {nfl_team for nfl_team, held in positions.items() if held["QB"]}
 
     combos = []
     for main in sorted(quarterbacks - set(excluded)):
-        for secondary in sorted(_opponents(main) - set(excluded)):
-            if _fills(lineup, positions[main] + positions[secondary]):
+        for secondary in sorted(opponents(main) - set(excluded)):
+            if unfilled_slots(slots, pair_positions(positions, main, secondary)) == 0:
                 combos.append(
                     Combo(main=main, secondary=secondary, ideal=secondary in quarterbacks)
                 )
@@ -162,7 +162,7 @@ def combo_coverage(
     gaps = [
         Pair(main=main, secondary=secondary)
         for main in sorted((AFC | NFC) - set(excluded))
-        for secondary in sorted(_opponents(main) - set(excluded))
+        for secondary in sorted(opponents(main) - set(excluded))
         if (main, secondary) not in held
     ]
     return ComboCoverage(rosters=rosters, counts=counts, gaps=gaps)
@@ -175,43 +175,60 @@ def check_teams(teams: Collection[str]) -> None:
         raise ValueError(f"unknown teams: {', '.join(sorted(unknown))}")
 
 
-def _lineup(platform: Platform) -> tuple[frozenset[str], ...]:
+def lineup(platform: Platform) -> tuple[frozenset[str], ...]:
     try:
         return LINEUPS[platform]
     except KeyError:
         raise ValueError(f"no playoff lineup for {platform}") from None
 
 
-def _opponents(team: str) -> frozenset[str]:
+def opponents(team: str) -> frozenset[str]:
     return NFC if team in AFC else AFC
 
 
-def _positions_by_team(
-    team: DraftedTeam, players: Mapping[str, PlayerInfo]
-) -> dict[str, Counter[str]]:
-    """{NFL team: Counter of positions} for rostered players with a known team."""
+def rostered_players(team: DraftedTeam, players: Mapping[str, PlayerInfo]) -> list[PlayerInfo]:
+    """The team's picks found on the ADP tab; picks without an ADP row are left out."""
+    found = (players.get(normalize.player_name(pick.name)) for pick in team.picks)
+    return [info for info in found if info is not None]
+
+
+def positions_by_team(players: Iterable[PlayerInfo]) -> dict[str, Counter[str]]:
+    """{NFL team: Counter of positions}, for all 32 teams; players on no team are left out."""
     positions: dict[str, Counter[str]] = {nfl_team: Counter() for nfl_team in AFC | NFC}
-    for pick in team.picks:
-        info = players.get(normalize.player_name(pick.name))
-        if info is not None and info.nfl_team in positions:
+    for info in players:
+        if info.nfl_team in positions:
             positions[info.nfl_team][info.position] += 1
     return positions
 
 
-def _fills(slots: Sequence[frozenset[str]], available: Counter[str]) -> bool:
-    """Whether the available positions can fill every slot, each player used once.
+def pair_positions(
+    positions: Mapping[str, Counter[str]], main: str, secondary: str
+) -> Counter[str]:
+    """Positions that can start for a (main, secondary) combo.
 
-    Backtracks over the choice of position for slots that accept more than one, so a flex
-    slot never uses up a player a later slot needed.
+    The secondary team's quarterbacks are left out: the combo's QB is the main team's, and a
+    secondary QB in the QB slot would make it the reverse combo.
+    """
+    available = positions[main] + positions[secondary]
+    available["QB"] -= positions[secondary]["QB"]
+    return available
+
+
+def unfilled_slots(slots: Sequence[frozenset[str]], available: Counter[str]) -> int:
+    """The fewest slots left empty when filling the lineup from the available positions.
+
+    Backtracks over which position fills each slot, and over leaving it empty, so a flex
+    slot never uses up a player a later slot needed. Lineups are at most 6 slots.
     """
     if not slots:
-        return True
+        return 0
     first, *rest = slots
+    fewest = 1 + unfilled_slots(rest, available)
     for position in first:
+        if fewest == 0:
+            break
         if available[position] > 0:
             available[position] -= 1
-            filled = _fills(rest, available)
+            fewest = min(fewest, unfilled_slots(rest, available))
             available[position] += 1
-            if filled:
-                return True
-    return False
+    return fewest

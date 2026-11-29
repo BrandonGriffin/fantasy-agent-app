@@ -1,0 +1,166 @@
+import pytest
+
+from fantasy_api.best_ball.combos import ComboCount
+from fantasy_api.best_ball.models import Platform
+from fantasy_api.best_ball.suggestions import (
+    COMPLETE_BONUS,
+    IDEAL_BONUS,
+    PairImpact,
+    Suggestion,
+    suggest_picks,
+)
+from fantasy_api.sources.google_sheet import PlayerInfo
+
+
+def player(name: str, position: str, team: str, adp: float | None = None) -> PlayerInfo:
+    return PlayerInfo(name=name, position=position, nfl_team=team, adp=adp)
+
+
+MAHOMES = player("Patrick Mahomes", "QB", "KC", 20.0)
+PACHECO = player("Isiah Pacheco", "RB", "KC", 60.0)
+WORTHY = player("Xavier Worthy", "WR", "KC", 50.0)
+KELCE = player("Travis Kelce", "TE", "KC", 30.0)
+HURTS = player("Jalen Hurts", "QB", "PHI", 22.0)
+BARKLEY = player("Saquon Barkley", "RB", "PHI", 2.0)
+BROWN = player("A.J. Brown", "WR", "PHI", 15.0)
+SMITH = player("DeVonta Smith", "WR", "PHI", 40.0)
+GOEDERT = player("Dallas Goedert", "TE", "PHI", 90.0)
+SHAKIR = player("Khalil Shakir", "WR", "BUF", 70.0)
+KICKER = player("Harrison Butker", "K", "KC", 150.0)
+FREE_AGENT = player("Free Agent", "WR", "", 200.0)
+
+# One WR short of a KC-main, PHI-secondary DraftKings lineup.
+ONE_AWAY = [MAHOMES, KELCE, WORTHY, BARKLEY, BROWN]
+ALL_TEAMS_BUT_KC_PHI = {
+    "ARI", "ATL", "BAL", "BUF", "CAR", "CHI", "CIN", "CLE", "DAL", "DEN", "DET", "GB",
+    "HOU", "IND", "JAX", "LAC", "LAR", "LV", "MIA", "MIN", "NE", "NO", "NYG", "NYJ",
+    "PIT", "SEA", "SF", "TB", "TEN", "WAS",
+}  # fmt: skip
+
+
+def by_name(suggestions: list[Suggestion]) -> dict[str, Suggestion]:
+    return {suggestion.name: suggestion for suggestion in suggestions}
+
+
+def test_completing_a_gap_scores_closeness_gained_plus_the_bonus() -> None:
+    [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH])
+
+    assert smith.score == pytest.approx((1 - 1 / 2) + COMPLETE_BONUS)
+    assert smith.impacts == [
+        PairImpact(
+            main="KC",
+            secondary="PHI",
+            rosters=0,
+            need_before=1,
+            need_after=0,
+            ideal=False,
+            value=(1 - 1 / 2) + COMPLETE_BONUS,
+        )
+    ]
+
+
+def test_pairs_other_rosters_already_have_are_worth_less() -> None:
+    covered = [ComboCount(main="KC", secondary="PHI", rosters=1, ideal=0)]
+
+    [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH], coverage=covered)
+
+    assert smith.score == pytest.approx(((1 - 1 / 2) + COMPLETE_BONUS) / 2)
+    assert smith.impacts[0].rosters == 1
+
+
+def test_only_combos_with_a_rostered_main_quarterback_count() -> None:
+    no_quarterback = [KELCE, WORTHY, BARKLEY, BROWN]
+
+    [smith] = suggest_picks(Platform.DRAFTKINGS, no_quarterback, [SMITH])
+
+    assert smith.score == 0
+    assert smith.impacts == []
+
+
+def test_a_quarterback_starts_combos_for_his_team() -> None:
+    roster = [KELCE, WORTHY, PACHECO, BARKLEY, BROWN, SMITH]
+
+    [mahomes] = suggest_picks(Platform.DRAFTKINGS, roster, [MAHOMES], excluded=ALL_TEAMS_BUT_KC_PHI)
+
+    assert [(impact.main, impact.secondary) for impact in mahomes.impacts] == [("KC", "PHI")]
+    assert mahomes.impacts[0].need_before == 1
+    assert mahomes.impacts[0].need_after == 0
+
+
+def test_secondary_quarterback_for_a_complete_combo_earns_the_ideal_bonus() -> None:
+    roster = [MAHOMES, KELCE, WORTHY, BARKLEY, BROWN, SMITH]
+
+    [hurts] = suggest_picks(Platform.DRAFTKINGS, roster, [HURTS], excluded=ALL_TEAMS_BUT_KC_PHI)
+
+    impacts = {(impact.main, impact.secondary): impact for impact in hurts.impacts}
+    assert impacts["KC", "PHI"].ideal is True
+    assert impacts["KC", "PHI"].value == pytest.approx(IDEAL_BONUS)
+    assert impacts["PHI", "KC"].need_after == 0
+    assert hurts.score == pytest.approx(IDEAL_BONUS + (1 - 1 / 2) + COMPLETE_BONUS)
+
+
+def test_ideal_bonus_shrinks_when_other_rosters_already_have_both_quarterbacks() -> None:
+    roster = [MAHOMES, KELCE, WORTHY, BARKLEY, BROWN, SMITH]
+    covered = [ComboCount(main="KC", secondary="PHI", rosters=3, ideal=1)]
+
+    [hurts] = suggest_picks(
+        Platform.DRAFTKINGS, roster, [HURTS], coverage=covered, excluded=ALL_TEAMS_BUT_KC_PHI
+    )
+
+    impacts = {(impact.main, impact.secondary): impact for impact in hurts.impacts}
+    assert impacts["KC", "PHI"].value == pytest.approx(IDEAL_BONUS / 2)
+
+
+def test_suggestions_are_sorted_by_score_then_adp() -> None:
+    suggestions = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SHAKIR, GOEDERT, SMITH, PACHECO])
+
+    names = [suggestion.name for suggestion in suggestions]
+    assert names[0] in {"Isiah Pacheco", "DeVonta Smith"}
+    assert names[-1] == "Khalil Shakir"
+    assert by_name(suggestions)["Khalil Shakir"].score == 0
+
+
+def test_score_ties_go_to_the_earlier_adp() -> None:
+    early = player("Early Receiver", "WR", "PHI", 10.0)
+    late = player("Late Receiver", "WR", "PHI", 80.0)
+    no_adp = player("Unranked Receiver", "WR", "PHI")
+
+    suggestions = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [no_adp, late, early])
+
+    assert [s.name for s in suggestions] == ["Early Receiver", "Late Receiver", "Unranked Receiver"]
+
+
+def test_underdog_receiver_slot_lets_a_tight_end_complete_a_combo() -> None:
+    roster = [MAHOMES, PACHECO, KELCE, BROWN]
+
+    [goedert] = suggest_picks(Platform.UNDERDOG, roster, [GOEDERT], excluded=ALL_TEAMS_BUT_KC_PHI)
+
+    assert goedert.impacts[0].need_after == 0
+
+
+def test_players_who_cannot_start_or_have_no_team_are_left_out() -> None:
+    suggestions = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [KICKER, FREE_AGENT, SMITH])
+
+    assert [suggestion.name for suggestion in suggestions] == ["DeVonta Smith"]
+
+
+def test_players_on_excluded_teams_are_left_out() -> None:
+    suggestions = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH, SHAKIR], excluded={"BUF"})
+
+    assert [suggestion.name for suggestion in suggestions] == ["DeVonta Smith"]
+
+
+def test_suggestion_carries_the_players_details() -> None:
+    [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH])
+
+    assert (smith.name, smith.position, smith.nfl_team, smith.adp) == (
+        "DeVonta Smith",
+        "WR",
+        "PHI",
+        40.0,
+    )
+
+
+def test_unknown_excluded_team_is_an_error() -> None:
+    with pytest.raises(ValueError, match="unknown teams: XYZ"):
+        suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH], excluded={"XYZ"})
