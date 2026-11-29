@@ -8,7 +8,9 @@ from fantasy_api.best_ball.combos import (
     NFC,
     Combo,
     ComboCount,
+    Pair,
     RosterCombos,
+    check_teams,
     combo_coverage,
     roster_combos,
 )
@@ -175,4 +177,26 @@ def test_coverage_lists_each_roster_and_counts_each_pair() -> None:
     assert coverage.counts == [
         ComboCount(main="KC", secondary="PHI", rosters=2, ideal=1),
         ComboCount(main="PHI", secondary="KC", rosters=1, ideal=1),
+    ]
+
+
+def test_check_teams_names_the_unknown_ones() -> None:
+    check_teams({"KC", "PHI"})
+    with pytest.raises(ValueError, match="unknown teams: KCC, PHL"):
+        check_teams({"PHL", "KC", "KCC"})
+
+
+def test_gaps_are_the_playable_pairs_no_roster_covers() -> None:
+    excluded = (AFC | NFC) - {"KC", "BUF", "PHI", "DET"}
+
+    coverage = combo_coverage([roster(KC_PHI)], PLAYERS, excluded)
+
+    assert coverage.gaps == [
+        Pair(main="BUF", secondary="DET"),
+        Pair(main="BUF", secondary="PHI"),
+        Pair(main="DET", secondary="BUF"),
+        Pair(main="DET", secondary="KC"),
+        Pair(main="KC", secondary="DET"),
+        Pair(main="PHI", secondary="BUF"),
+        Pair(main="PHI", secondary="KC"),
     ]

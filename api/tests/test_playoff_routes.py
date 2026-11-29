@@ -1,0 +1,261 @@
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from fantasy_api import normalize
+from fantasy_api.best_ball.models import DraftedTeam, DraftPick, Platform
+from fantasy_api.best_ball.playoff import PlayoffSheet
+from fantasy_api.best_ball.routes import playoff_sheet
+from fantasy_api.cache import RefreshableCache
+from fantasy_api.config import Settings
+from fantasy_api.main import create_app
+from fantasy_api.sources.google_sheet import (
+    ParsedTeams,
+    PlayerInfo,
+    SheetLayoutError,
+    SkippedBlock,
+)
+
+FETCHED_AT = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
+
+PLAYERS = {
+    normalize.player_name(name): PlayerInfo(name=name, position=position, nfl_team=team)
+    for name, position, team in [
+        ("Patrick Mahomes", "QB", "KC"),
+        ("Travis Kelce", "TE", "KC"),
+        ("Xavier Worthy", "WR", "KC"),
+        ("Saquon Barkley", "RB", "PHI"),
+        ("A.J. Brown", "WR", "PHI"),
+        ("DeVonta Smith", "WR", "PHI"),
+        ("Jalen Hurts", "QB", "PHI"),
+    ]
+}
+
+KC_PHI = [
+    "Patrick Mahomes",
+    "Travis Kelce",
+    "Xavier Worthy",
+    "Saquon Barkley",
+    "A.J. Brown",
+    "DeVonta Smith",
+]
+
+SKIPPED = SkippedBlock(block=3, sheet_row=44, reason="Entry Fee: not a dollar amount")
+
+
+def roster(
+    names: list[str], league_id: str, platform: Platform = Platform.DRAFTKINGS
+) -> DraftedTeam:
+    return DraftedTeam(
+        platform=platform,
+        league_id=league_id,
+        league_type="Playoff",
+        league_name="Example Pod",
+        entry_fee_cents=300,
+        draft_speed="Fast",
+        draft_date=date(2026, 12, 1),
+        draft_pick=1,
+        draft_url="https://example.com/draft/1",
+        picks=[
+            DraftPick(round=number, overall=number, name=name, slot="", nfl_team="")
+            for number, name in enumerate(names, start=1)
+        ],
+    )
+
+
+class FakeSheet:
+    """Loads a fixed PlayoffSheet, or raises `error`, and counts the loads."""
+
+    def __init__(self, teams: list[DraftedTeam]) -> None:
+        self.teams = teams
+        self.loads = 0
+        self.error: Exception | None = None
+
+    async def __call__(self) -> PlayoffSheet:
+        self.loads += 1
+        if self.error is not None:
+            raise self.error
+        return PlayoffSheet(
+            rosters=ParsedTeams(teams=self.teams, skipped=[SKIPPED]), players=PLAYERS
+        )
+
+
+def client_with_sheet(sheet: FakeSheet) -> TestClient:
+    app = create_app(Settings(_env_file=None))
+    cache = RefreshableCache(sheet, clock=lambda: FETCHED_AT)
+    app.dependency_overrides[playoff_sheet] = lambda: cache
+    return TestClient(app)
+
+
+def test_combos_returns_counts_gaps_and_rosters() -> None:
+    sheet = FakeSheet([roster(KC_PHI, "1"), roster([*KC_PHI, "Jalen Hurts"], "2")])
+    excluded = sorted(
+        {
+            "ARI",
+            "ATL",
+            "BAL",
+            "BUF",
+            "CAR",
+            "CHI",
+            "CIN",
+            "CLE",
+            "DAL",
+            "DEN",
+            "GB",
+            "HOU",
+            "IND",
+            "JAX",
+            "LAC",
+            "LAR",
+            "LV",
+            "MIA",
+            "MIN",
+            "NE",
+            "NO",
+            "NYG",
+            "NYJ",
+            "PIT",
+            "SEA",
+            "SF",
+            "TB",
+            "TEN",
+            "WAS",
+        }
+    )
+
+    with client_with_sheet(sheet) as client:
+        response = client.get("/best-ball/playoff/combos", params={"exclude": excluded})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "fetched_at": "2026-12-01T18:00:00Z",
+        "excluded": excluded,
+        "combos": [
+            {"main": "KC", "secondary": "PHI", "rosters": 2, "ideal": 1},
+            {"main": "PHI", "secondary": "KC", "rosters": 1, "ideal": 1},
+        ],
+        "gaps": [{"main": "DET", "secondary": "KC"}, {"main": "KC", "secondary": "DET"}],
+        "rosters": [
+            {"league_id": "1", "combos": [{"main": "KC", "secondary": "PHI", "ideal": False}]},
+            {
+                "league_id": "2",
+                "combos": [
+                    {"main": "KC", "secondary": "PHI", "ideal": True},
+                    {"main": "PHI", "secondary": "KC", "ideal": True},
+                ],
+            },
+        ],
+        "skipped": [{"block": 3, "sheet_row": 44, "reason": "Entry Fee: not a dollar amount"}],
+    }
+
+
+def test_excluded_teams_are_trimmed_uppercased_and_deduplicated() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        body = client.get(
+            "/best-ball/playoff/combos", params={"exclude": [" nyj", "CAR", "nyj"]}
+        ).json()
+
+    assert body["excluded"] == ["CAR", "NYJ"]
+    assert {"main": "KC", "secondary": "CAR"} not in body["gaps"]
+
+
+def test_unknown_excluded_team_is_rejected_without_reading_the_sheet() -> None:
+    sheet = FakeSheet([])
+
+    with client_with_sheet(sheet) as client:
+        response = client.get("/best-ball/playoff/combos", params={"exclude": ["KCC"]})
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "unknown teams: KCC"}
+    assert sheet.loads == 0
+
+
+def test_sheet_errors_are_bad_gateway() -> None:
+    sheet = FakeSheet([])
+    sheet.error = SheetLayoutError("block 2 (sheet row 23): expected 'Draft Progress'")
+
+    with client_with_sheet(sheet) as client:
+        response = client.get("/best-ball/playoff/combos")
+
+    assert response.status_code == 502
+    assert response.json() == {
+        "detail": "could not read the playoff sheet: "
+        "block 2 (sheet row 23): expected 'Draft Progress'"
+    }
+
+
+def test_roster_on_a_platform_without_a_playoff_lineup_is_bad_gateway() -> None:
+    sheet = FakeSheet([roster(KC_PHI, "1", Platform.DRAFTERS)])
+
+    with client_with_sheet(sheet) as client:
+        response = client.get("/best-ball/playoff/combos")
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "playoff sheet: no playoff lineup for Drafters"}
+
+
+def test_combos_reads_the_sheet_once() -> None:
+    sheet = FakeSheet([roster(KC_PHI, "1")])
+
+    with client_with_sheet(sheet) as client:
+        client.get("/best-ball/playoff/combos")
+        client.get("/best-ball/playoff/combos")
+
+    assert sheet.loads == 1
+
+
+def test_refresh_reloads_the_sheet() -> None:
+    sheet = FakeSheet([roster(KC_PHI, "1")])
+
+    with client_with_sheet(sheet) as client:
+        client.get("/best-ball/playoff/combos")
+        sheet.teams = [roster(KC_PHI, "1"), roster(KC_PHI, "2")]
+        refreshed = client.post("/best-ball/playoff/refresh")
+        combos = client.get("/best-ball/playoff/combos").json()
+
+    assert refreshed.status_code == 200
+    assert refreshed.json() == {
+        "fetched_at": "2026-12-01T18:00:00Z",
+        "rosters": 2,
+        "players": len(PLAYERS),
+        "skipped": [{"block": 3, "sheet_row": 44, "reason": "Entry Fee: not a dollar amount"}],
+    }
+    assert sheet.loads == 2
+    assert combos["combos"][0]["rosters"] == 2
+
+
+def test_refresh_errors_are_bad_gateway() -> None:
+    sheet = FakeSheet([])
+    sheet.error = SheetLayoutError("Rosters tab is empty")
+
+    with client_with_sheet(sheet) as client:
+        response = client.post("/best-ball/playoff/refresh")
+
+    assert response.status_code == 502
+
+
+def test_unconfigured_playoff_sheet_is_service_unavailable(client: TestClient) -> None:
+    for response in (
+        client.get("/best-ball/playoff/combos"),
+        client.post("/best-ball/playoff/refresh"),
+    ):
+        assert response.status_code == 503
+        assert response.json() == {
+            "detail": "Playoff sheet is not configured: "
+            "set GOOGLE_SERVICE_ACCOUNT_FILE and GOOGLE_SHEET_PLAYOFF_ID"
+        }
+
+
+def test_configured_settings_give_the_app_a_playoff_cache(tmp_path: Path) -> None:
+    key_file = tmp_path / "key.json"
+    key_file.write_text("{}", encoding="utf-8")
+    settings = Settings(
+        _env_file=None,
+        google_service_account_file=key_file,
+        google_sheet_playoff_id="sheet-id",
+    )
+
+    app = create_app(settings)
+
+    assert isinstance(app.state.playoff_sheet, RefreshableCache)
