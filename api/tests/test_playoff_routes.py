@@ -285,6 +285,8 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "position": "WR",
         "nfl_team": "PHI",
         "adp": None,
+        "value": 0.0,
+        "can_wait": False,
         "score": 1.5,
         "impacts": [
             {
@@ -417,3 +419,24 @@ def test_nicknames_count_as_the_player_they_stand_for() -> None:
     assert len(combos["rosters"][0]["combos"]) == 1
     assert [s["name"] for s in suggestions["suggestions"]] == ["Jalen Hurts"]
     assert suggestions["unknown"] == []
+
+
+def test_suggestions_mark_players_who_can_wait_until_the_later_pick() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": ONE_AWAY, "later_pick": 30},
+        ).json()
+
+    assert all(s["can_wait"] for s in body["suggestions"])
+    assert body["suggestions"][0]["score"] == 0.75
+
+
+def test_suggestions_reject_a_negative_value_weight() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": [], "value_weight": -1},
+        )
+
+    assert response.status_code == 422

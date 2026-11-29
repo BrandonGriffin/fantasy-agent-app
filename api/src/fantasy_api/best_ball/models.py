@@ -73,9 +73,10 @@ class LivePick(BaseModel):
 class LiveDraft(BaseModel):
     model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
 
-    state: str  # DraftKings' draftLifeCycleState
+    state: str  # DraftKings' draftLifecycleState, e.g. "Scheduled"
     next_pick_deadline: datetime | None
     picks: list[LivePick]  # in pick order; picks not made yet are left out
+    my_upcoming_picks: list[int]  # overall numbers of your picks still to come, in order
 
 
 class LiveDraftResponse(BaseModel):

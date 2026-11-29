@@ -43,6 +43,8 @@ export interface Suggestion {
   position: string
   nfl_team: string
   adp: number | null
+  value: number
+  can_wait: boolean
   score: number
   impacts: PairImpact[]
 }
@@ -52,6 +54,8 @@ export interface SuggestionsRequest {
   picks: string[]
   taken: string[]
   exclude: string[]
+  value_weight: number
+  later_pick?: number
 }
 
 export interface SuggestionsResponse {
@@ -85,6 +89,7 @@ export interface LiveDraft {
   state: string
   next_pick_deadline: string | null
   picks: LivePick[]
+  my_upcoming_picks: number[]
 }
 
 export interface LiveDraftResponse {

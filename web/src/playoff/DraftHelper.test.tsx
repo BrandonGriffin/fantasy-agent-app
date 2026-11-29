@@ -12,6 +12,8 @@ const RESPONSE: SuggestionsResponse = {
       position: 'WR',
       nfl_team: 'PHI',
       adp: 40.5,
+      value: 0.4,
+      can_wait: false,
       score: 1.5,
       impacts: [
         { main: 'KC', secondary: 'PHI', rosters: 0, need_before: 1, need_after: 0, ideal: false, value: 1.5 },
@@ -22,6 +24,8 @@ const RESPONSE: SuggestionsResponse = {
       position: 'QB',
       nfl_team: 'PHI',
       adp: null,
+      value: 0,
+      can_wait: true,
       score: 0.92,
       impacts: [
         { main: 'KC', secondary: 'PHI', rosters: 2, need_before: 0, need_after: 0, ideal: true, value: 0.5 },
@@ -64,7 +68,7 @@ describe('DraftHelper', () => {
     expect(first).toHaveTextContent('Completes KC → PHI (gap)')
     expect(second).toHaveTextContent('Jalen Hurts')
     expect(second).toHaveTextContent('Both QBs for KC → PHI')
-    expect(second).toHaveTextContent('PHI → KC: 1 away')
+    expect(second).toHaveTextContent('PHI → KC: 2 → 1 away')
 
     const [url, init] = fetch.mock.calls[0]
     expect(url).toBe('/best-ball/playoff/suggestions')
@@ -74,7 +78,28 @@ describe('DraftHelper', () => {
       picks: ['Patrick Mahomes', 'Travis Kelce'],
       taken: ['A.J. Brown'],
       exclude: ['NYJ'],
+      value_weight: 1,
     })
+  })
+
+  it('sends the later pick and tags players who can wait for it', async () => {
+    const fetch = stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.change(screen.getByLabelText('My pick after this one (optional)'), {
+      target: { value: '30' },
+    })
+    fireEvent.change(screen.getByLabelText('Stack ↔ Value (1)'), { target: { value: '2.5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const [, first, second] = within(table).getAllByRole('row')
+    expect(first).not.toHaveTextContent('likely there')
+    expect(second).toHaveTextContent('likely there at pick 30')
+    const body = JSON.parse(String(fetch.mock.calls[0][1]?.body))
+    expect(body.later_pick).toBe(30)
+    expect(body.value_weight).toBe(2.5)
   })
 
   it('lists names that are not on the ADP tab', async () => {

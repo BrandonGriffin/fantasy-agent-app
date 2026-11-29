@@ -5,15 +5,26 @@ import type { LiveDraftResponse, PairImpact, Platform, SuggestionsResponse } fro
 
 const DRAFT_KEY = 'playoff-draft-in-progress'
 const REASONS_SHOWN = 3
+const DEFAULT_VALUE_WEIGHT = 1
+const MAX_VALUE_WEIGHT = 3
 
 interface Draft {
   platform: Platform
   picks: string
   taken: string
   fromDraftKings: boolean
+  valueWeight: number
+  laterPick: string
 }
 
-const EMPTY_DRAFT: Draft = { platform: 'DraftKings', picks: '', taken: '', fromDraftKings: false }
+const EMPTY_DRAFT: Draft = {
+  platform: 'DraftKings',
+  picks: '',
+  taken: '',
+  fromDraftKings: false,
+  valueWeight: DEFAULT_VALUE_WEIGHT,
+  laterPick: '',
+}
 
 type Result =
   | { status: 'idle' }
@@ -25,7 +36,7 @@ function loadDraft(): Draft {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null')
     if (typeof saved !== 'object' || saved === null) return EMPTY_DRAFT
-    const { platform, picks, taken, fromDraftKings } = saved as Partial<
+    const { platform, picks, taken, fromDraftKings, valueWeight, laterPick } = saved as Partial<
       Record<keyof Draft, unknown>
     >
     return {
@@ -33,6 +44,11 @@ function loadDraft(): Draft {
       picks: typeof picks === 'string' ? picks : '',
       taken: typeof taken === 'string' ? taken : '',
       fromDraftKings: fromDraftKings === true,
+      valueWeight:
+        typeof valueWeight === 'number' && valueWeight >= 0 && valueWeight <= MAX_VALUE_WEIGHT
+          ? valueWeight
+          : DEFAULT_VALUE_WEIGHT,
+      laterPick: typeof laterPick === 'string' ? laterPick : '',
     }
   } catch {
     return EMPTY_DRAFT
@@ -60,7 +76,12 @@ function reason(impact: PairImpact): string {
   if (impact.need_after === 0) {
     return `Completes ${pair} (${impact.rosters === 0 ? 'gap' : `have ${impact.rosters}`})`
   }
-  return `${pair}: ${impact.need_after} away`
+  return `${pair}: ${impact.need_before} → ${impact.need_after} away`
+}
+
+function pickNumber(text: string): number | undefined {
+  const number = Number.parseInt(text, 10)
+  return Number.isInteger(number) && number > 0 ? number : undefined
 }
 
 interface DraftHelperProps {
@@ -85,6 +106,8 @@ function DraftHelper({ excluded }: DraftHelperProps) {
         picks: lines(current.picks),
         taken: lines(current.taken),
         exclude: [...excluded],
+        value_weight: current.valueWeight,
+        later_pick: pickNumber(current.laterPick),
       })
       setResult({ status: 'loaded', data })
     } catch (error) {
@@ -104,11 +127,14 @@ function DraftHelper({ excluded }: DraftHelperProps) {
         .filter((pick) => pick.mine === mine)
         .map((pick) => pick.name)
         .join('\n')
+    const later = live.my_upcoming_picks[1]
     const next: Draft = {
+      ...draft,
       platform: 'DraftKings',
       picks: names(true),
       taken: names(false),
       fromDraftKings: true,
+      laterPick: later === undefined ? '' : String(later),
     }
     setDraft(next)
     saveDraft(next)
@@ -157,6 +183,27 @@ function DraftHelper({ excluded }: DraftHelperProps) {
             onChange={(event) => update({ taken: event.target.value })}
           />
         </label>
+        <label>
+          {`Stack ↔ Value (${draft.valueWeight})`}
+          <input
+            type="range"
+            min={0}
+            max={MAX_VALUE_WEIGHT}
+            step={0.25}
+            value={draft.valueWeight}
+            onChange={(event) => update({ valueWeight: Number(event.target.value) })}
+          />
+        </label>
+        <label>
+          My pick after this one (optional)
+          <input
+            type="number"
+            min={1}
+            inputMode="numeric"
+            value={draft.laterPick}
+            onChange={(event) => update({ laterPick: event.target.value })}
+          />
+        </label>
         <button type="submit" disabled={result.status === 'loading'}>
           Suggest picks
         </button>
@@ -185,7 +232,14 @@ function DraftHelper({ excluded }: DraftHelperProps) {
               <tbody>
                 {result.data.suggestions.map((suggestion) => (
                   <tr key={`${suggestion.name}-${suggestion.nfl_team}`}>
-                    <th scope="row">{suggestion.name}</th>
+                    <th scope="row">
+                      {suggestion.name}
+                      {suggestion.can_wait && (
+                        <span className="suggestion-wait">
+                          {`likely there at pick ${draft.laterPick}`}
+                        </span>
+                      )}
+                    </th>
                     <td>{suggestion.position}</td>
                     <td>{suggestion.nfl_team}</td>
                     <td>{suggestion.adp?.toFixed(1) ?? '–'}</td>

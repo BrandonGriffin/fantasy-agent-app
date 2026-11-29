@@ -239,6 +239,8 @@ async def playoff_suggestions(
         [info for key, info in players.items() if key not in gone],
         coverage.counts,
         excluded,
+        value_weight=body.value_weight,
+        later_pick=body.later_pick,
     )
     return SuggestionsResponse(
         fetched_at=cached.fetched_at,

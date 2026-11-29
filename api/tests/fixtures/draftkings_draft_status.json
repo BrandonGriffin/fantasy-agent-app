@@ -1,6 +1,6 @@
 {
   "draftId": "100000101",
-  "draftLifeCycleState": "InProgress",
+  "draftLifecycleState": "InProgress",
   "draftStartTime": "2026-12-01T20:00:00.0000000Z",
   "nextPickDeadline": "2026-12-01T20:04:30.0000000Z",
   "nextPickDraftableId": 0,

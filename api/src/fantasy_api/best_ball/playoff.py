@@ -59,6 +59,17 @@ class SuggestionsRequest(BaseModel):
     taken: list[str] = Field(default=[], description="Players other drafters have taken.")
     exclude: list[str] = Field(default=[], description="Teams expected to miss the playoffs.")
     limit: int = Field(default=25, ge=1, le=200)
+    value_weight: float = Field(
+        default=1.0,
+        ge=0,
+        le=10,
+        description="How much a player's ADP value counts next to combo coverage; 0 ignores it.",
+    )
+    later_pick: int | None = Field(
+        default=None,
+        ge=1,
+        description="Your pick after this one; players with a later ADP can wait until then.",
+    )
 
 
 class SuggestionsResponse(BaseModel):
@@ -107,7 +118,7 @@ def with_fallback(
     """A site's players, plus players only the other site's tab lists, with no ADP."""
     players = dict(own)
     for key, info in other.items():
-        players.setdefault(key, replace(info, adp=None))
+        players.setdefault(key, replace(info, adp=None, value=None))
     return players
 
 

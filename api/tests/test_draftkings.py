@@ -412,3 +412,17 @@ def test_parse_draft_status_rejects_unexpected_response(
 
     with pytest.raises(DraftKingsResponseError, match="draft status"):
         draftkings.parse_draft_status(json.dumps(status), "fixture-me")
+
+
+def test_parse_draft_status_lists_my_picks_still_to_come() -> None:
+    draft = draftkings.parse_draft_status(
+        load_fixture("draftkings_draft_status.json"), "fixture-me"
+    )
+
+    assert draft.my_upcoming_picks == [6, 7]
+
+
+def test_parse_draft_status_has_no_upcoming_picks_without_a_username() -> None:
+    draft = draftkings.parse_draft_status(load_fixture("draftkings_draft_status.json"), None)
+
+    assert draft.my_upcoming_picks == []

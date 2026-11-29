@@ -3,6 +3,7 @@ import pytest
 from fantasy_api.best_ball.combos import ComboCount
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.best_ball.suggestions import (
+    CAN_WAIT_DISCOUNT,
     COMPLETE_BONUS,
     IDEAL_BONUS,
     PairImpact,
@@ -164,3 +165,60 @@ def test_suggestion_carries_the_players_details() -> None:
 def test_unknown_excluded_team_is_an_error() -> None:
     with pytest.raises(ValueError, match="unknown teams: XYZ"):
         suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH], excluded={"XYZ"})
+
+
+def valued(base: PlayerInfo, value: float) -> PlayerInfo:
+    return PlayerInfo(base.name, base.position, base.nfl_team, base.adp, value)
+
+
+def test_value_weight_adds_each_players_value_relative_to_the_best_available() -> None:
+    star = valued(SHAKIR, 80.0)
+    piece = valued(SMITH, 20.0)
+
+    suggestions = by_name(
+        suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [star, piece], value_weight=1.0)
+    )
+
+    assert suggestions["Khalil Shakir"].value == 1.0
+    assert suggestions["Khalil Shakir"].score == pytest.approx(1.0)
+    assert suggestions["DeVonta Smith"].value == 0.25
+    assert suggestions["DeVonta Smith"].score == pytest.approx(0.5 + COMPLETE_BONUS + 0.25)
+
+
+def test_a_high_enough_value_weight_ranks_the_best_player_over_a_stack_piece() -> None:
+    star = valued(SHAKIR, 80.0)
+    piece = valued(SMITH, 20.0)
+
+    ranked = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [star, piece], value_weight=3.0)
+
+    assert [s.name for s in ranked] == ["Khalil Shakir", "DeVonta Smith"]
+
+
+def test_players_without_a_value_add_nothing_for_it() -> None:
+    [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH], value_weight=1.0)
+
+    assert smith.value == 0.0
+    assert smith.score == pytest.approx(0.5 + COMPLETE_BONUS)
+
+
+def test_players_likely_still_there_at_the_later_pick_can_wait() -> None:
+    early = valued(player("Early Pick", "WR", "BUF", 10.0), 80.0)
+    late = player("Late Pick", "WR", "PHI", 45.0)
+    undrafted = player("Nobody's Pick", "WR", "PHI")
+
+    suggestions = by_name(
+        suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [early, late, undrafted], later_pick=30)
+    )
+
+    assert not suggestions["Early Pick"].can_wait
+    assert suggestions["Late Pick"].can_wait
+    assert suggestions["Nobody's Pick"].can_wait
+    assert suggestions["Late Pick"].score == pytest.approx(
+        (0.5 + COMPLETE_BONUS) * CAN_WAIT_DISCOUNT
+    )
+
+
+def test_nobody_can_wait_without_a_later_pick() -> None:
+    [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH])
+
+    assert not smith.can_wait

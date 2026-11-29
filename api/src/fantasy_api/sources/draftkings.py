@@ -255,10 +255,17 @@ def parse_draft_status(text: str, username: str | None) -> LiveDraft:
             selection for selection in status["draftBoard"] if selection.get("playerId") is not None
         ]
         picks = [_parse_pick(selection, players, drafters, username) for selection in made]
+        upcoming = sorted(
+            selection["overallSelectionNumber"]
+            for selection in status["draftBoard"]
+            if selection.get("playerId") is None
+            and _is_me(drafters[selection["userKey"]], username)
+        )
         return LiveDraft(
-            state=status["draftLifeCycleState"],
+            state=status["draftLifecycleState"],
             next_pick_deadline=_parse_deadline(status.get("nextPickDeadline")),
             picks=sorted(picks, key=lambda pick: pick.overall),
+            my_upcoming_picks=upcoming,
         )
     except (ValueError, TypeError, KeyError) as err:
         raise DraftKingsResponseError(
@@ -280,8 +287,12 @@ def _parse_pick(
         name=player["displayName"],
         nfl_team=_TEAM_IDS.get(player.get("teamId", 0), ""),
         drafter=drafter,
-        mine=username is not None and drafter.casefold() == username.casefold(),
+        mine=_is_me(drafter, username),
     )
+
+
+def _is_me(drafter: str, username: str | None) -> bool:
+    return username is not None and drafter.casefold() == username.casefold()
 
 
 def _parse_deadline(value: str | None) -> datetime | None:

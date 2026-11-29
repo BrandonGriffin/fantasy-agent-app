@@ -35,6 +35,7 @@ const LIVE: LiveDraftResponse = {
       { overall: 3, round: 1, name: 'Josh Allen', nfl_team: 'BUF', drafter: 'user02', mine: false },
       { overall: 4, round: 2, name: 'Travis Kelce', nfl_team: 'KC', drafter: 'fixture-me', mine: true },
     ],
+    my_upcoming_picks: [9, 12],
   },
 }
 
@@ -106,6 +107,8 @@ describe('LiveDraftPicker', () => {
       picks: ['Patrick Mahomes', 'Travis Kelce'],
       taken: ['A.J. Brown', 'Josh Allen'],
       exclude: ['NYJ'],
+      value_weight: 1,
+      later_pick: 12,
     })
   })
 
