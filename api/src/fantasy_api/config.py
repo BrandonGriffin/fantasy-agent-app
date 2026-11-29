@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic import Field, FilePath, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -18,3 +20,4 @@ class Settings(BaseSettings):
     google_sheet_adp_gid: str | None = None
     google_service_account_file: FilePath | None = None
     google_sheet_playoff_id: SecretStr | None = None
+    draft_db: Path | None = None  # SQLite file for loaded drafts; created if missing

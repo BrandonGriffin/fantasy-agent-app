@@ -329,7 +329,7 @@ def test_loading_a_live_draft_records_its_ownership() -> None:
     with TestClient(app) as client:
         client.get("/best-ball/drafts/100000101", params={"entry": "200000101"})
 
-    snapshot = app.state.draft_ownership.latest
+    snapshot = app.state.draft_store.latest_ownership()
     assert snapshot.contest_key == "100000101"
     assert snapshot.by_name["Brock Bowers"] == 90
 

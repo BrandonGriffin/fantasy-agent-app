@@ -5,10 +5,10 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from fantasy_api import normalize
-from fantasy_api.best_ball.models import DraftedTeam, DraftPick, Platform
-from fantasy_api.best_ball.ownership import OwnershipSnapshot, OwnershipStore
+from fantasy_api.best_ball.draft_store import DraftLoad, MemoryDraftStore
+from fantasy_api.best_ball.models import DraftedTeam, DraftPick, LiveDraft, Platform
 from fantasy_api.best_ball.playoff import PlayoffSheet
-from fantasy_api.best_ball.routes import draft_ownership, playoff_sheet
+from fantasy_api.best_ball.routes import draft_store, playoff_sheet
 from fantasy_api.cache import RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.main import create_app
@@ -87,12 +87,12 @@ class FakeSheet:
         )
 
 
-def client_with_sheet(sheet: FakeSheet, ownership: OwnershipStore | None = None) -> TestClient:
+def client_with_sheet(sheet: FakeSheet, store: MemoryDraftStore | None = None) -> TestClient:
     app = create_app(Settings(_env_file=None))
     cache = RefreshableCache(sheet, clock=lambda: FETCHED_AT)
     app.dependency_overrides[playoff_sheet] = lambda: cache
-    if ownership is not None:
-        app.dependency_overrides[draft_ownership] = lambda: ownership
+    if store is not None:
+        app.dependency_overrides[draft_store] = lambda: store
     return TestClient(app)
 
 
@@ -483,10 +483,14 @@ def test_suggestions_reject_a_negative_value_weight() -> None:
 
 def test_suggestions_show_dk_ownership_and_my_exposure() -> None:
     sheet = FakeSheet([roster(KC_PHI, "1"), roster(ONE_AWAY, "2")])
-    store = OwnershipStore()
-    store.record(
-        OwnershipSnapshot(
-            contest_key="100000101", fetched_at=FETCHED_AT, by_name={"DeVonta Smith": 3.2}
+    store = MemoryDraftStore()
+    draft = LiveDraft(state="InProgress", next_pick_deadline=None, picks=[], my_upcoming_picks=[])
+    store.record_load(
+        DraftLoad(
+            contest_key="100000101",
+            fetched_at=FETCHED_AT,
+            draft=draft,
+            ownership={"DeVonta Smith": 3.2},
         )
     )
 

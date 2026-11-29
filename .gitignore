@@ -29,3 +29,6 @@ Thumbs.db
 
 sheets-service-account.json
 *service-account*.json
+
+# Local draft history (DRAFT_DB)
+*.sqlite3

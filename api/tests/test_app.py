@@ -4,7 +4,9 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from fantasy_api.best_ball.draft_store import MemoryDraftStore, SqliteDraftStore
 from fantasy_api.config import Settings
+from fantasy_api.main import create_app
 
 
 def test_healthz_returns_ok(client: TestClient) -> None:
@@ -90,3 +92,17 @@ def test_playoff_sheet_settings_default_to_unset() -> None:
 def test_google_service_account_file_must_exist(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="google_service_account_file"):
         Settings(_env_file=None, google_service_account_file=tmp_path / "missing.json")
+
+
+def test_the_app_keeps_drafts_in_sqlite_when_draft_db_is_set(tmp_path: Path) -> None:
+    path = tmp_path / "drafts.sqlite3"
+    app = create_app(Settings(_env_file=None, draft_db=path))
+
+    assert isinstance(app.state.draft_store, SqliteDraftStore)
+    assert path.exists()
+
+
+def test_the_app_keeps_drafts_in_memory_without_draft_db() -> None:
+    app = create_app(Settings(_env_file=None))
+
+    assert isinstance(app.state.draft_store, MemoryDraftStore)

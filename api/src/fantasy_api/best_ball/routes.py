@@ -9,6 +9,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 
 from fantasy_api.best_ball import combos
+from fantasy_api.best_ball.draft_store import DraftLoad, DraftStore
 from fantasy_api.best_ball.models import (
     DraftsResponse,
     EnteredContest,
@@ -19,7 +20,7 @@ from fantasy_api.best_ball.models import (
     Platform,
     SheetFill,
 )
-from fantasy_api.best_ball.ownership import OwnershipSnapshot, OwnershipStore
+from fantasy_api.best_ball.ownership import OwnershipSnapshot
 from fantasy_api.best_ball.playoff import (
     PlayoffCombosResponse,
     PlayoffSheet,
@@ -92,8 +93,8 @@ async def leaderboards(
     return LeaderboardsResponse(leaderboards=fetched.leaderboards, failed=fetched.failed)
 
 
-def draft_ownership(request: Request) -> OwnershipStore:
-    store: OwnershipStore = request.app.state.draft_ownership
+def draft_store(request: Request) -> DraftStore:
+    store: DraftStore = request.app.state.draft_store
     return store
 
 
@@ -136,7 +137,7 @@ async def my_drafts(
 async def live_draft(
     settings: Annotated[Settings, Depends(get_settings)],
     client: Annotated[httpx.AsyncClient, Depends(draftkings_http)],
-    ownership: Annotated[OwnershipStore, Depends(draft_ownership)],
+    store: Annotated[DraftStore, Depends(draft_store)],
     filler: Annotated[RosterFiller | None, Depends(sheet_filler)],
     sheet: Annotated[RefreshableCache[PlayoffSheet] | None, Depends(optional_playoff_sheet)],
     contest_key: Annotated[
@@ -169,8 +170,13 @@ async def live_draft(
     except draftkings.DraftKingsError as err:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(err)) from err
 
-    ownership.record(
-        OwnershipSnapshot(contest_key=contest_key, fetched_at=datetime.now(UTC), by_name=by_name)
+    store.record_load(
+        DraftLoad(
+            contest_key=contest_key,
+            fetched_at=datetime.now(UTC),
+            draft=draft,
+            ownership=by_name,
+        )
     )
     fill = await _fill_sheet(filler, sheet, contest_key, draft, name) if live else None
     return LiveDraftResponse(contest_key=contest_key, entry_key=entry_key, draft=draft, sheet=fill)
@@ -270,12 +276,13 @@ async def refresh_playoff_sheet(
 async def playoff_suggestions(
     body: SuggestionsRequest,
     cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
-    ownership: Annotated[OwnershipStore, Depends(draft_ownership)],
+    store: Annotated[DraftStore, Depends(draft_store)],
 ) -> SuggestionsResponse:
     """Rank available players by the combo coverage they'd add to the roster being drafted."""
 
     excluded = _excluded_teams(body.exclude)
     byes = _excluded_teams(body.byes)
+    ownership = store.latest_ownership()
     try:
         combos.lineup(body.platform)
     except ValueError as err:
@@ -303,8 +310,8 @@ async def playoff_suggestions(
     return SuggestionsResponse(
         fetched_at=cached.fetched_at,
         unknown=[name for name in [*picks, *taken] if sheet.player_key(name) not in players],
-        suggestions=_with_ownership(ranked[: body.limit], sheet, body.platform, ownership.latest),
-        ownership_fetched_at=ownership.latest.fetched_at if ownership.latest else None,
+        suggestions=_with_ownership(ranked[: body.limit], sheet, body.platform, ownership),
+        ownership_fetched_at=ownership.fetched_at if ownership else None,
         wild_card=wild_card_lineup(body.platform, roster, byes, excluded),
     )
 
