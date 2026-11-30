@@ -46,4 +46,6 @@ npm run dev                  # http://localhost:5173, with the API running on po
 
 The dev server proxies `/best-ball` and `/healthz` to the API, so the browser never needs CORS.
 
-Checks: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`
+Checks: `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run build`
+
+Format: `npm run format` (Prettier with `.prettierrc.json`: no semicolons, single quotes, width 100)
