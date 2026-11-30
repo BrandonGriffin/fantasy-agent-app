@@ -306,9 +306,19 @@
   overflow-x: auto;
 }
 
+.my-team {
+  margin-bottom: 1.5rem;
+}
+
 .my-team-grid {
+  width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 0.9rem;
+}
+
+.my-team-grid thead th:first-child {
+  width: 3.5rem;
 }
 
 .my-team-grid caption {
@@ -323,7 +333,7 @@
   padding: 0.25rem 0.5rem;
   border: 1px solid var(--rule);
   text-align: left;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .my-team-grid td:not(:empty) {
@@ -334,8 +344,16 @@
   color: var(--gap-border);
 }
 
+.my-team-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  margin-top: 0.4rem;
+}
+
 .my-team-needs {
-  margin: 0.4rem 0 0;
+  margin: 0;
   font-weight: 600;
 }
 
