@@ -12,6 +12,7 @@ const DRAFTS: DraftsResponse = {
       tournament_name: 'PO $3 [20]',
       draft_group_id: 900003,
       in_sheet: false,
+      state: 'Live',
     },
     {
       contest_key: '100000101',
@@ -19,6 +20,15 @@ const DRAFTS: DraftsResponse = {
       tournament_name: null,
       draft_group_id: 900003,
       in_sheet: true,
+      state: null,
+    },
+    {
+      contest_key: '100000103',
+      entry_key: '200000103',
+      tournament_name: 'PO $5 [6]',
+      draft_group_id: 900003,
+      in_sheet: true,
+      state: 'Completed',
     },
   ],
 }
@@ -118,6 +128,22 @@ describe('LiveDraftPicker', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('Already in sheet (1)')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '100000101', hidden: true })).toBeInTheDocument()
+  })
+
+  it('tucks finished drafts away from the rest', async () => {
+    stubApi()
+    render(<DraftHelper excluded={[]} />)
+
+    await loadDrafts()
+
+    expect(screen.getByText('Already in sheet (1)')).toBeInTheDocument()
+    expect(screen.getByText('Finished (1)')).toBeInTheDocument()
+    const finished = screen.getByRole('group', { name: 'Finished drafts', hidden: true })
+    expect(
+      within(finished).getByRole('button', { name: 'PO $5 [6] · 100000103', hidden: true }),
+    ).toBeInTheDocument()
+    const inSheet = screen.getByRole('group', { name: 'Drafts already in the sheet', hidden: true })
+    expect(within(inSheet).queryByText(/100000103/)).not.toBeInTheDocument()
   })
 
   it('loads a draft, fills the picks read-only and suggests', async () => {

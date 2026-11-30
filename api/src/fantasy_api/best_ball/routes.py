@@ -132,8 +132,13 @@ async def my_drafts(
     settings: Annotated[Settings, Depends(get_settings)],
     client: Annotated[httpx.AsyncClient, Depends(draftkings_http)],
     sheet: Annotated[RefreshableCache[PlayoffSheet] | None, Depends(optional_playoff_sheet)],
+    store: Annotated[DraftStore, Depends(draft_store)],
 ) -> DraftsResponse:
-    """Your entered DraftKings contests, with the ones the playoff sheet doesn't have yet first."""
+    """Your entered DraftKings contests, with the ones the playoff sheet doesn't have yet first.
+
+    Each draft's state is the one seen when it was last loaded here, so a draft that finished
+    is known to be finished only after it has been loaded once.
+    """
 
     try:
         contests = await _entered_contests(client, settings)
@@ -145,8 +150,13 @@ async def my_drafts(
         cached = await _read_playoff_sheet(sheet.get)
         in_sheet = {team.league_id for team in cached.value.rosters.teams}
 
+    states = store.draft_states()
     drafts = [
-        EnteredDraft(**contest.model_dump(), in_sheet=contest.contest_key in in_sheet)
+        EnteredDraft(
+            **contest.model_dump(),
+            in_sheet=contest.contest_key in in_sheet,
+            state=states.get(contest.contest_key),
+        )
         for contest in contests
     ]
     return DraftsResponse(drafts=sorted(drafts, key=lambda draft: draft.in_sheet))

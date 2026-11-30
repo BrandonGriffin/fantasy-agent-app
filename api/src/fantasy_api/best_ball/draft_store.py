@@ -63,14 +63,20 @@ class DraftStore(Protocol):
 
     def latest_ownership(self) -> OwnershipSnapshot | None: ...
 
+    def draft_states(self) -> dict[str, str]:
+        """Each loaded draft's state (Scheduled, Live, Completed...) as of its latest load."""
+        ...
+
 
 class MemoryDraftStore:
     """Keeps only the latest ownership snapshot; lost when the API restarts."""
 
     def __init__(self) -> None:
         self._latest: OwnershipSnapshot | None = None
+        self._states: dict[str, str] = {}
 
     def record_load(self, load: DraftLoad) -> None:
+        self._states[load.contest_key] = load.draft.state
         if load.ownership:
             self._latest = OwnershipSnapshot(
                 contest_key=load.contest_key, fetched_at=load.fetched_at, by_name=load.ownership
@@ -78,6 +84,9 @@ class MemoryDraftStore:
 
     def latest_ownership(self) -> OwnershipSnapshot | None:
         return self._latest
+
+    def draft_states(self) -> dict[str, str]:
+        return dict(self._states)
 
 
 class SqliteDraftStore:
@@ -139,6 +148,14 @@ class SqliteDraftStore:
             fetched_at=datetime.fromisoformat(fetched_at),
             by_name=dict(rows),
         )
+
+    def draft_states(self) -> dict[str, str]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT contest_key, state FROM draft_loads"
+                " WHERE id IN (SELECT max(id) FROM draft_loads GROUP BY contest_key)"
+            ).fetchall()
+        return dict(rows)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._path)

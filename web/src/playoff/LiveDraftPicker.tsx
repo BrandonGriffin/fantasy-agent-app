@@ -4,6 +4,7 @@ import type { EnteredDraft, LiveDraftResponse, SheetFill } from './types'
 
 const SELECTED_KEY = 'playoff-dk-draft'
 export const REFRESH_COOLDOWN_MS = 3000
+const FINISHED = 'Completed'
 
 interface Selected {
   contest_key: string
@@ -153,8 +154,11 @@ function LiveDraftPicker({ onLoad }: LiveDraftPickerProps) {
   }
 
   const busy = loading || coolingDown
-  const fresh = list.status === 'loaded' ? list.drafts.filter((draft) => !draft.in_sheet) : []
-  const inSheet = list.status === 'loaded' ? list.drafts.filter((draft) => draft.in_sheet) : []
+  const drafts = list.status === 'loaded' ? list.drafts : []
+  const open = drafts.filter((draft) => draft.state !== FINISHED)
+  const fresh = open.filter((draft) => !draft.in_sheet)
+  const inSheet = open.filter((draft) => draft.in_sheet)
+  const finished = drafts.filter((draft) => draft.state === FINISHED)
   const current = loaded?.draft.contest_key === selected?.contest_key ? loaded : null
 
   return (
@@ -188,6 +192,19 @@ function LiveDraftPicker({ onLoad }: LiveDraftPickerProps) {
               <div role="group" aria-label="Drafts already in the sheet">
                 <DraftButtons
                   drafts={inSheet}
+                  selected={selected}
+                  disabled={busy}
+                  onPick={pickDraft}
+                />
+              </div>
+            </details>
+          )}
+          {finished.length > 0 && (
+            <details>
+              <summary>{`Finished (${finished.length})`}</summary>
+              <div role="group" aria-label="Finished drafts">
+                <DraftButtons
+                  drafts={finished}
                   selected={selected}
                   disabled={busy}
                   onPick={pickDraft}
