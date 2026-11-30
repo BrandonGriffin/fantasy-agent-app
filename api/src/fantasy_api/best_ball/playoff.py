@@ -66,6 +66,13 @@ class SuggestionsRequest(BaseModel):
         le=10,
         description="How much a player's ADP value counts next to combo coverage; 0 ignores it.",
     )
+    odds_weight: float = Field(
+        default=0.0,
+        ge=0,
+        le=1,
+        description="How much Super Bowl matchup odds weight combos: 0 ignores them, "
+        "1 makes a combo's value proportional to its odds.",
+    )
     later_pick: int | None = Field(
         default=None,
         ge=1,
@@ -82,6 +89,7 @@ class SuggestionsResponse(BaseModel):
     ownership_fetched_at: datetime | None  # when the DK own % numbers were read
     wild_card: WildCardLineup  # the roster being drafted, before any suggested pick
     roster: RosterGrid  # the roster being drafted, by lineup slot and NFL team
+    super_bowl_odds_fetched_at: datetime | None  # when the odds weighting combos were read
 
 
 async def load_playoff_sheet(

@@ -36,6 +36,7 @@ export interface PairImpact extends Pair {
   need_after: number
   ideal: boolean
   value: number
+  super_bowl_odds: number | null
 }
 
 export interface Suggestion {
@@ -60,6 +61,7 @@ export interface SuggestionsRequest {
   exclude: string[]
   byes: string[]
   value_weight: number
+  odds_weight: number
   later_pick?: number
 }
 
@@ -70,6 +72,7 @@ export interface SuggestionsResponse {
   ownership_fetched_at: string | null
   wild_card: WildCardLineup
   roster: RosterGrid
+  super_bowl_odds_fetched_at: string | null
 }
 
 export interface RosterSpot {
@@ -135,4 +138,32 @@ export interface LiveDraftResponse {
   entry_key: string
   draft: LiveDraft
   sheet: SheetFill | null
+}
+
+export interface TeamOdds {
+  team: string
+  conference: 'AFC' | 'NFC'
+  rating: number
+  adjustment: number
+  playoffs: number
+  division: number
+  bye: number
+  super_bowl: number
+  champion: number
+}
+
+export interface MatchupOdds {
+  afc: string
+  nfc: string
+  odds: number
+}
+
+export interface PlayoffOdds {
+  fetched_at: string
+  season: number
+  runs: number
+  games_left: number
+  adjustments: Record<string, number>
+  teams: TeamOdds[]
+  super_bowls: MatchupOdds[]
 }

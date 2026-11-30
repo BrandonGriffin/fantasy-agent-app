@@ -20,6 +20,7 @@ const RESPONSE: SuggestionsResponse = {
     ],
     needs: ['WR', 'WR', 'FLX'],
   },
+  super_bowl_odds_fetched_at: '2026-12-01T18:05:00Z',
   suggestions: [
     {
       name: 'DeVonta Smith',
@@ -42,6 +43,7 @@ const RESPONSE: SuggestionsResponse = {
           need_after: 0,
           ideal: false,
           value: 1.5,
+          super_bowl_odds: 0.18,
         },
       ],
     },
@@ -66,6 +68,7 @@ const RESPONSE: SuggestionsResponse = {
           need_after: 0,
           ideal: true,
           value: 0.5,
+          super_bowl_odds: 0.18,
         },
         {
           main: 'PHI',
@@ -75,6 +78,7 @@ const RESPONSE: SuggestionsResponse = {
           need_after: 1,
           ideal: false,
           value: 0.17,
+          super_bowl_odds: 0.003,
         },
       ],
     },
@@ -133,6 +137,7 @@ describe('DraftHelper', () => {
       exclude: ['NYJ'],
       byes: [],
       value_weight: 1,
+      odds_weight: 0.5,
     })
   })
 
@@ -273,5 +278,46 @@ describe('DraftHelper', () => {
 
     await screen.findByRole('table', { name: 'Suggested picks' })
     expect(screen.queryByRole('table', { name: 'My team' })).not.toBeInTheDocument()
+  })
+
+  it('shows the Super Bowl odds of each combo and that combos were weighted by them', async () => {
+    stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const [, first, second] = within(table).getAllByRole('row')
+    expect(first).toHaveTextContent('Completes KC → PHI (gap) · 18% SB')
+    expect(second).toHaveTextContent('PHI → KC: 2 → 1 away · <1% SB')
+    expect(screen.getByText(/Combos weighted by Super Bowl odds from ESPN at/)).toBeInTheDocument()
+  })
+
+  it('turns the odds weighting off with the slider at 0', async () => {
+    const fetch = stubSuggestions(async () =>
+      Response.json({ ...RESPONSE, super_bowl_odds_fetched_at: null }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fireEvent.change(screen.getByLabelText('Matchup odds (0.5)'), { target: { value: '0' } })
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    await screen.findByRole('table', { name: 'Suggested picks' })
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).odds_weight).toBe(0)
+    expect(screen.queryByText(/Super Bowl odds/)).not.toBeInTheDocument()
+  })
+
+  it('says when the Super Bowl odds could not be read', async () => {
+    stubSuggestions(async () => Response.json({ ...RESPONSE, super_bowl_odds_fetched_at: null }))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    expect(
+      await screen.findByText('Super Bowl odds unavailable, so combos are not weighted.'),
+    ).toBeInTheDocument()
   })
 })

@@ -23,8 +23,8 @@ BYE_OVER_CAP_DISCOUNT.
 """
 
 from collections import Counter
-from collections.abc import Collection, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 
 from fantasy_api.best_ball.combos import (
     AFC,
@@ -65,6 +65,7 @@ class PairImpact:
     need_after: int  # and with the player
     ideal: bool  # the player is the secondary QB for this complete combo
     value: float
+    super_bowl_odds: float | None = None  # odds the two teams meet in the Super Bowl
 
 
 @dataclass(frozen=True)
@@ -196,8 +197,14 @@ def suggest_picks(
     value_weight: float = 0.0,
     later_pick: int | None = None,
     byes: Collection[str] = frozenset(),
+    super_bowl_odds: Mapping[tuple[str, str], float] | None = None,
+    odds_weight: float = 0.0,
 ) -> list[Suggestion]:
     """Score each available player who can start for a non-excluded team, best first.
+
+    With Super Bowl matchup odds (keyed (AFC team, NFC team)), each combo's value is
+    multiplied by its odds relative to the average possible matchup, raised to odds_weight:
+    0 leaves values alone, 1 makes them proportional to the odds.
 
     Ties go to the earlier ADP; players without an ADP come last.
     """
@@ -213,6 +220,7 @@ def suggest_picks(
         if candidate.nfl_team in playable and candidate.position in _STARTERS
     ]
     best_value = max((candidate.value or 0.0 for candidate in candidates), default=0.0)
+    weights = _matchup_weights(super_bowl_odds or {}, playable, odds_weight)
 
     suggestions = []
     for candidate in candidates:
@@ -220,6 +228,13 @@ def suggest_picks(
         impacts = []
         for main, secondary in _touched_pairs(candidate, positions, playable):
             impact = _impact(candidate, main, secondary, slots, positions, with_candidate, counts)
+            if super_bowl_odds is not None:
+                matchup = _matchup(main, secondary)
+                impact = replace(
+                    impact,
+                    value=impact.value * weights.get(matchup, 1.0),
+                    super_bowl_odds=super_bowl_odds.get(matchup, 0.0),
+                )
             if impact.value > 0:
                 impacts.append(impact)
         impacts.sort(key=lambda impact: impact.value, reverse=True)
@@ -250,6 +265,20 @@ def suggest_picks(
 
     suggestions.sort(key=_rank)
     return suggestions
+
+
+def _matchup(main: str, secondary: str) -> tuple[str, str]:
+    return (main, secondary) if main in AFC else (secondary, main)
+
+
+def _matchup_weights(
+    odds: Mapping[tuple[str, str], float], playable: Collection[str], strength: float
+) -> dict[tuple[str, str], float]:
+    possible = [(afc, nfc) for afc in AFC & set(playable) for nfc in NFC & set(playable)]
+    mean = sum(odds.get(pair, 0.0) for pair in possible) / len(possible) if possible else 0.0
+    if mean == 0 or strength == 0:
+        return {}
+    return {pair: (odds.get(pair, 0.0) / mean) ** strength for pair in possible}
 
 
 def _touched_pairs(

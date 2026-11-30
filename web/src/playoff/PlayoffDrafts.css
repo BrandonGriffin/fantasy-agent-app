@@ -254,3 +254,45 @@
   margin-top: -1rem;
   font-weight: 600;
 }
+
+.playoff-odds {
+  margin: 1rem 0;
+}
+
+.playoff-odds-rule {
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+.playoff-odds-tables {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  margin-top: 0.5rem;
+}
+
+.odds-table {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.odds-table th,
+.odds-table td {
+  padding: 0.2rem 0.5rem;
+  border-bottom: 1px solid var(--rule);
+  text-align: right;
+}
+
+.odds-table th[scope='row'],
+.odds-table thead th:first-child {
+  text-align: left;
+}
+
+.odds-out {
+  opacity: 0.5;
+}
+
+.odds-bye th[scope='row'] {
+  color: var(--ideal);
+}

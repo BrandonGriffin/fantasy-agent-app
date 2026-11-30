@@ -117,6 +117,11 @@ def sheet_filler(request: Request) -> RosterFiller | None:
     return filler
 
 
+def playoff_odds(request: Request) -> RefreshableCache[Forecast]:
+    cache: RefreshableCache[Forecast] = request.app.state.playoff_odds
+    return cache
+
+
 def optional_playoff_sheet(request: Request) -> RefreshableCache[PlayoffSheet] | None:
     cache: RefreshableCache[PlayoffSheet] | None = request.app.state.playoff_sheet
     return cache
@@ -291,8 +296,13 @@ async def playoff_suggestions(
     body: SuggestionsRequest,
     cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
     store: Annotated[DraftStore, Depends(draft_store)],
+    odds: Annotated[RefreshableCache[Forecast], Depends(playoff_odds)],
 ) -> SuggestionsResponse:
-    """Rank available players by the combo coverage they'd add to the roster being drafted."""
+    """Rank available players by the combo coverage they'd add to the roster being drafted.
+
+    With odds_weight above 0, combos are weighted by the cached Super Bowl matchup odds;
+    if ESPN can't be read, suggestions come back unweighted.
+    """
 
     excluded = _excluded_teams(body.exclude)
     byes = _excluded_teams(body.byes)
@@ -303,6 +313,7 @@ async def playoff_suggestions(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
 
     cached = await _read_playoff_sheet(cache.get)
+    forecast_odds = await _super_bowl_odds(odds) if body.odds_weight > 0 else None
     sheet = cached.value
     coverage = _coverage(sheet, excluded)
     picks = _named(body.picks)
@@ -320,6 +331,8 @@ async def playoff_suggestions(
         value_weight=body.value_weight,
         later_pick=body.later_pick,
         byes=byes,
+        super_bowl_odds=forecast_odds.value.odds.super_bowls if forecast_odds else None,
+        odds_weight=body.odds_weight,
     )
     return SuggestionsResponse(
         fetched_at=cached.fetched_at,
@@ -328,7 +341,15 @@ async def playoff_suggestions(
         ownership_fetched_at=ownership.fetched_at if ownership else None,
         wild_card=wild_card_lineup(body.platform, roster, byes, excluded),
         roster=roster_grid(body.platform, roster),
+        super_bowl_odds_fetched_at=forecast_odds.fetched_at if forecast_odds else None,
     )
+
+
+async def _super_bowl_odds(cache: RefreshableCache[Forecast]) -> Cached[Forecast] | None:
+    try:
+        return await cache.get()
+    except EspnError:
+        return None
 
 
 def _with_ownership(
@@ -386,11 +407,6 @@ async def _read_playoff_sheet(
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, f"could not read the playoff sheet: {err}"
         ) from err
-
-
-def playoff_odds(request: Request) -> RefreshableCache[Forecast]:
-    cache: RefreshableCache[Forecast] = request.app.state.playoff_odds
-    return cache
 
 
 @router.get("/playoff/odds")

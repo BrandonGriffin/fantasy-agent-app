@@ -8,6 +8,7 @@ const DRAFT_KEY = 'playoff-draft-in-progress'
 const REASONS_SHOWN = 3
 const DEFAULT_VALUE_WEIGHT = 1
 const MAX_VALUE_WEIGHT = 3
+const DEFAULT_ODDS_WEIGHT = 0.5
 
 interface Draft {
   platform: Platform
@@ -15,6 +16,7 @@ interface Draft {
   taken: string
   fromDraftKings: boolean
   valueWeight: number
+  oddsWeight: number
   laterPick: string
 }
 
@@ -24,6 +26,7 @@ const EMPTY_DRAFT: Draft = {
   taken: '',
   fromDraftKings: false,
   valueWeight: DEFAULT_VALUE_WEIGHT,
+  oddsWeight: DEFAULT_ODDS_WEIGHT,
   laterPick: '',
 }
 
@@ -37,9 +40,8 @@ function loadDraft(): Draft {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null')
     if (typeof saved !== 'object' || saved === null) return EMPTY_DRAFT
-    const { platform, picks, taken, fromDraftKings, valueWeight, laterPick } = saved as Partial<
-      Record<keyof Draft, unknown>
-    >
+    const { platform, picks, taken, fromDraftKings, valueWeight, oddsWeight, laterPick } =
+      saved as Partial<Record<keyof Draft, unknown>>
     return {
       platform: platform === 'Underdog' ? 'Underdog' : 'DraftKings',
       picks: typeof picks === 'string' ? picks : '',
@@ -49,6 +51,10 @@ function loadDraft(): Draft {
         typeof valueWeight === 'number' && valueWeight >= 0 && valueWeight <= MAX_VALUE_WEIGHT
           ? valueWeight
           : DEFAULT_VALUE_WEIGHT,
+      oddsWeight:
+        typeof oddsWeight === 'number' && oddsWeight >= 0 && oddsWeight <= 1
+          ? oddsWeight
+          : DEFAULT_ODDS_WEIGHT,
       laterPick: typeof laterPick === 'string' ? laterPick : '',
     }
   } catch {
@@ -72,12 +78,22 @@ function lines(text: string): string[] {
 }
 
 function reason(impact: PairImpact): string {
+  const odds = impact.super_bowl_odds === null ? '' : ` · ${oddsPercent(impact.super_bowl_odds)} SB`
+  return `${combo(impact)}${odds}`
+}
+
+function combo(impact: PairImpact): string {
   const pair = `${impact.main} → ${impact.secondary}`
   if (impact.ideal) return `Both QBs for ${pair}`
   if (impact.need_after === 0) {
     return `Completes ${pair} (${impact.rosters === 0 ? 'gap' : `have ${impact.rosters}`})`
   }
   return `${pair}: ${impact.need_before} → ${impact.need_after} away`
+}
+
+function oddsPercent(share: number): string {
+  if (share > 0 && share < 0.005) return '<1%'
+  return `${Math.round(share * 100)}%`
 }
 
 function percent(share: number): string {
@@ -129,6 +145,7 @@ function DraftHelper({ excluded, byes = [] }: DraftHelperProps) {
         exclude: [...excluded],
         byes: [...byes],
         value_weight: current.valueWeight,
+        odds_weight: current.oddsWeight,
         later_pick: pickNumber(current.laterPick),
       })
       setResult({ status: 'loaded', data })
@@ -217,6 +234,17 @@ function DraftHelper({ excluded, byes = [] }: DraftHelperProps) {
           />
         </label>
         <label>
+          {`Matchup odds (${draft.oddsWeight})`}
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.25}
+            value={draft.oddsWeight}
+            onChange={(event) => update({ oddsWeight: Number(event.target.value) })}
+          />
+        </label>
+        <label>
           My pick after this one (optional)
           <input
             type="number"
@@ -248,6 +276,13 @@ function DraftHelper({ excluded, byes = [] }: DraftHelperProps) {
           {byes.length > 0 && result.data.wild_card.bye_players > result.data.wild_card.bye_cap && (
             <p role="alert" className="draft-helper-warning">
               {`${players(result.data.wild_card.bye_players)} on bye teams (cap ${result.data.wild_card.bye_cap}): make sure you can fill a Wild Card lineup`}
+            </p>
+          )}
+          {draft.oddsWeight > 0 && (
+            <p className="draft-helper-ownership">
+              {result.data.super_bowl_odds_fetched_at
+                ? `Combos weighted by Super Bowl odds from ESPN at ${ownershipTime(result.data.super_bowl_odds_fetched_at)}.`
+                : 'Super Bowl odds unavailable, so combos are not weighted.'}
             </p>
           )}
           <p className="draft-helper-ownership">
