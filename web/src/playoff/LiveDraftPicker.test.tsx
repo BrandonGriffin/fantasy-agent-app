@@ -75,6 +75,7 @@ const SUGGESTIONS: SuggestionsResponse = {
   ownership_fetched_at: '2026-12-01T20:01:00Z',
   wild_card: { filled: 0, slots: 6, bye_players: 0, bye_cap: 3 },
   roster: { teams: [], rows: [], needs: [] },
+  super_bowl_odds_fetched_at: null,
 }
 
 function stubApi() {
@@ -149,6 +150,7 @@ describe('LiveDraftPicker', () => {
       exclude: ['NYJ'],
       byes: [],
       value_weight: 1,
+      odds_weight: 0.5,
       later_pick: 12,
     })
   })

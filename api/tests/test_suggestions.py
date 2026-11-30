@@ -361,3 +361,66 @@ def test_a_player_without_a_team_is_listed_as_a_free_agent() -> None:
     grid = roster_grid(Platform.DRAFTKINGS, [FREE_AGENT])
 
     assert grid.teams == ["FA"]
+
+
+# Only KC, BUF, PHI and DET can make it: four possible Super Bowls, averaging 0.25.
+ONLY_KC_BUF_PHI_DET = ALL_TEAMS_BUT_KC_PHI - {"BUF", "DET"}
+SUPER_BOWLS = {("KC", "PHI"): 0.4, ("BUF", "DET"): 0.1, ("KC", "DET"): 0.5}
+
+
+def test_combo_value_is_weighted_by_its_super_bowl_odds() -> None:
+    [plain] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH], excluded=ONLY_KC_BUF_PHI_DET)
+    [weighted] = suggest_picks(
+        Platform.DRAFTKINGS,
+        ONE_AWAY,
+        [SMITH],
+        excluded=ONLY_KC_BUF_PHI_DET,
+        super_bowl_odds=SUPER_BOWLS,
+        odds_weight=0.5,
+    )
+
+    assert weighted.score == pytest.approx(plain.score * (0.4 / 0.25) ** 0.5)
+    [kc_phi] = [i for i in weighted.impacts if (i.main, i.secondary) == ("KC", "PHI")]
+    assert kc_phi.super_bowl_odds == 0.4
+
+
+def test_an_nfc_main_combo_uses_the_same_super_bowl_as_its_afc_main_twin() -> None:
+    [hurts] = suggest_picks(
+        Platform.DRAFTKINGS,
+        ONE_AWAY,
+        [HURTS],
+        excluded=ONLY_KC_BUF_PHI_DET,
+        super_bowl_odds=SUPER_BOWLS,
+        odds_weight=1,
+    )
+
+    assert {(i.main, i.secondary): i.super_bowl_odds for i in hurts.impacts}["PHI", "KC"] == 0.4
+
+
+def test_a_zero_odds_weight_reports_the_odds_without_changing_scores() -> None:
+    [plain] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH], excluded=ONLY_KC_BUF_PHI_DET)
+    [unweighted] = suggest_picks(
+        Platform.DRAFTKINGS,
+        ONE_AWAY,
+        [SMITH],
+        excluded=ONLY_KC_BUF_PHI_DET,
+        super_bowl_odds=SUPER_BOWLS,
+        odds_weight=0,
+    )
+
+    assert unweighted.score == pytest.approx(plain.score)
+    assert unweighted.impacts[0].super_bowl_odds == 0.4
+
+
+def test_a_combo_that_cannot_happen_adds_nothing() -> None:
+    [smith] = suggest_picks(
+        Platform.DRAFTKINGS,
+        ONE_AWAY,
+        [SMITH],
+        excluded=ONLY_KC_BUF_PHI_DET,
+        super_bowl_odds={("BUF", "DET"): 1.0},
+        odds_weight=0.5,
+    )
+
+    assert smith.impacts == []
+    assert smith.score == 0

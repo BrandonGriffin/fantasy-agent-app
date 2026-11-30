@@ -2,6 +2,7 @@ import type {
   DraftsResponse,
   LiveDraftResponse,
   PlayoffCombos,
+  PlayoffOdds,
   SuggestionsRequest,
   SuggestionsResponse,
 } from './types'
@@ -40,6 +41,16 @@ export async function fetchPlayoffCombos(excluded: readonly string[]): Promise<P
 
 export async function refreshPlayoffSheet(): Promise<void> {
   await request('/best-ball/playoff/refresh', { method: 'POST' })
+}
+
+export async function fetchPlayoffOdds(): Promise<PlayoffOdds> {
+  const response = await request('/best-ball/playoff/odds')
+  return (await response.json()) as PlayoffOdds
+}
+
+export async function refreshPlayoffOdds(): Promise<PlayoffOdds> {
+  const response = await request('/best-ball/playoff/odds/refresh', { method: 'POST' })
+  return (await response.json()) as PlayoffOdds
 }
 
 export async function fetchSuggestions(body: SuggestionsRequest): Promise<SuggestionsResponse> {

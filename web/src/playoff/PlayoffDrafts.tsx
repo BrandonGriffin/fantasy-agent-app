@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ApiError, fetchPlayoffCombos, refreshPlayoffSheet } from './api'
 import ComboGrid from './ComboGrid'
 import DraftHelper from './DraftHelper'
+import PlayoffOdds, { type OddsToggles } from './PlayoffOdds'
 import { AFC, NFC } from './teams'
 import type { PlayoffCombos } from './types'
 import './PlayoffDrafts.css'
@@ -107,6 +108,13 @@ function PlayoffDrafts() {
     saveTeams(BYES_KEY, next)
   }
 
+  function applyOdds(toggles: OddsToggles) {
+    setExcluded(toggles.excluded)
+    saveTeams(EXCLUDED_KEY, toggles.excluded)
+    setByes(toggles.byes)
+    saveTeams(BYES_KEY, toggles.byes)
+  }
+
   async function rereadSheet() {
     setRefreshing(true)
     try {
@@ -133,6 +141,8 @@ function PlayoffDrafts() {
         </button>
         {load.status === 'loaded' && <span>Sheet read at {formatTime(load.data.fetched_at)}</span>}
       </div>
+
+      <PlayoffOdds onUse={applyOdds} />
 
       <fieldset className="playoff-excluded">
         <legend>Teams expected to miss the playoffs</legend>

@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -7,11 +8,14 @@ from fastapi.testclient import TestClient
 from fantasy_api import normalize
 from fantasy_api.best_ball.draft_store import DraftLoad, MemoryDraftStore
 from fantasy_api.best_ball.models import DraftedTeam, DraftPick, LiveDraft, Platform
+from fantasy_api.best_ball.odds import Forecast
 from fantasy_api.best_ball.playoff import PlayoffSheet
-from fantasy_api.best_ball.routes import draft_store, playoff_sheet
+from fantasy_api.best_ball.routes import draft_store, playoff_odds, playoff_sheet
+from fantasy_api.best_ball.seeding import SeasonOdds
 from fantasy_api.cache import RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.main import create_app
+from fantasy_api.sources.espn import EspnError
 from fantasy_api.sources.google_sheet import (
     ParsedTeams,
     PlayerInfo,
@@ -87,10 +91,17 @@ class FakeSheet:
         )
 
 
-def client_with_sheet(sheet: FakeSheet, store: MemoryDraftStore | None = None) -> TestClient:
+def client_with_sheet(
+    sheet: FakeSheet,
+    store: MemoryDraftStore | None = None,
+    odds: Callable[[], Awaitable[Forecast]] | None = None,
+) -> TestClient:
     app = create_app(Settings(_env_file=None))
     cache = RefreshableCache(sheet, clock=lambda: FETCHED_AT)
     app.dependency_overrides[playoff_sheet] = lambda: cache
+    if odds is not None:
+        odds_cache = RefreshableCache(odds, clock=lambda: FETCHED_AT)
+        app.dependency_overrides[playoff_odds] = lambda: odds_cache
     if store is not None:
         app.dependency_overrides[draft_store] = lambda: store
     return TestClient(app)
@@ -304,6 +315,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
                 "need_after": 0,
                 "ideal": False,
                 "value": 1.5,
+                "super_bowl_odds": None,
             }
         ],
     }
@@ -403,6 +415,48 @@ def test_suggestions_lay_out_the_roster_being_drafted() -> None:
         "players": [{"name": "Patrick Mahomes", "position": "QB", "nfl_team": "KC"}],
     }
     assert body["roster"]["needs"] == ["WR", "WR", "TE", "FLX"]
+
+
+async def kc_phi_favored() -> Forecast:
+    odds = SeasonOdds(runs=100, teams={}, super_bowls={("KC", "PHI"): 0.5, ("BUF", "DET"): 0.5})
+    return Forecast(season=2026, games=[], ratings={}, odds=odds)
+
+
+async def espn_down() -> Forecast:
+    raise EspnError("ESPN returned HTTP 503 for week 7")
+
+
+def test_suggestions_weight_combos_by_super_bowl_odds() -> None:
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": KC_PHI[:5], "odds_weight": 0.5},
+        ).json()
+
+    assert body["super_bowl_odds_fetched_at"] == "2026-12-01T18:00:00Z"
+    [smith] = [s for s in body["suggestions"] if s["name"] == "DeVonta Smith"]
+    assert smith["impacts"][0]["super_bowl_odds"] == 0.5
+
+
+def test_suggestions_are_unweighted_when_espn_is_down() -> None:
+    with client_with_sheet(FakeSheet([]), odds=espn_down) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": KC_PHI[:5], "odds_weight": 0.5},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["super_bowl_odds_fetched_at"] is None
+
+
+def test_suggestions_without_an_odds_weight_never_read_the_odds() -> None:
+    with client_with_sheet(FakeSheet([]), odds=espn_down) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": KC_PHI[:5]}
+        ).json()
+
+    assert body["super_bowl_odds_fetched_at"] is None
+    assert all(i["super_bowl_odds"] is None for s in body["suggestions"] for i in s["impacts"])
 
 
 def test_suggestions_reject_unknown_bye_teams() -> None:

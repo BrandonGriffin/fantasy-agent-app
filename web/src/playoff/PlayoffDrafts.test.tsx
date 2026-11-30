@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import PlayoffDrafts from './PlayoffDrafts'
-import type { PlayoffCombos } from './types'
+import type { PlayoffCombos, PlayoffOdds } from './types'
 
 const COMBOS: PlayoffCombos = {
   fetched_at: '2026-12-01T18:00:00Z',
@@ -16,6 +16,31 @@ const COMBOS: PlayoffCombos = {
   ],
   rosters: [],
   skipped: [],
+}
+
+const ODDS: PlayoffOdds = {
+  fetched_at: '2026-12-01T18:00:00Z',
+  season: 2026,
+  runs: 10000,
+  games_left: 94,
+  adjustments: {},
+  teams: [
+    ['BUF', 'AFC', 1, 0.82],
+    ['NYJ', 'AFC', 0.01, 0],
+    ['SF', 'NFC', 1, 0.87],
+    ['CAR', 'NFC', 0.47, 0],
+  ].map(([team, conference, playoffs, bye]) => ({
+    team: team as string,
+    conference: conference as 'AFC' | 'NFC',
+    rating: 0,
+    adjustment: 0,
+    playoffs: playoffs as number,
+    division: 0,
+    bye: bye as number,
+    super_bowl: 0,
+    champion: 0,
+  })),
+  super_bowls: [],
 }
 
 type Route = (url: URL, init?: RequestInit) => Promise<Response>
@@ -38,6 +63,7 @@ function combosApi(body: PlayoffCombos = COMBOS): Route {
         skipped: [],
       })
     }
+    if (url.pathname === '/best-ball/playoff/odds') return Response.json(ODDS)
     if (url.pathname === '/best-ball/playoff/combos') {
       return Response.json({
         ...body,
@@ -167,8 +193,10 @@ describe('PlayoffDrafts', () => {
 
     render(<PlayoffDrafts />)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Playoff sheet is not configured: set GOOGLE_SERVICE_ACCOUNT_FILE',
+    await waitFor(() =>
+      expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toContain(
+        'Playoff sheet is not configured: set GOOGLE_SERVICE_ACCOUNT_FILE',
+      ),
     )
   })
 
@@ -179,7 +207,37 @@ describe('PlayoffDrafts', () => {
 
     render(<PlayoffDrafts />)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach the API')
+    await waitFor(() =>
+      expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toContain(
+        'Could not reach the API',
+      ),
+    )
+  })
+
+  it('pre-fills the missing-playoffs and bye toggles from the odds', async () => {
+    const fetch = stubApi(combosApi())
+
+    render(<PlayoffDrafts />)
+    await screen.findByRole('table', { name: 'AFC QB, NFC partner' })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Use odds' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Use odds' }))
+
+    const missing = screen.getByRole('group', { name: /miss the playoffs/ })
+    const byes = screen.getByRole('group', { name: /round-1 bye/ })
+    expect(within(missing).getByRole('button', { name: 'NYJ' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(within(missing).getByRole('button', { name: 'CAR' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+    expect(within(byes).getByRole('button', { name: 'SF' })).toHaveAttribute('aria-pressed', 'true')
+    expect(JSON.parse(localStorage.getItem('playoff-excluded-teams') ?? '[]')).toEqual(['NYJ'])
+    expect(JSON.parse(localStorage.getItem('playoff-bye-teams') ?? '[]')).toEqual(['BUF', 'SF'])
+    await waitFor(() =>
+      expect(comboUrls(fetch).at(-1)?.searchParams.getAll('exclude')).toEqual(['NYJ']),
+    )
   })
 
   it('re-reads the sheet and refetches when refreshed', async () => {
