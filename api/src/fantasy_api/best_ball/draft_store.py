@@ -11,6 +11,7 @@ sqlite3's rule that a connection stays on the thread that opened it.
 """
 
 import sqlite3
+from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,6 +23,7 @@ from fantasy_api.best_ball.ownership import OwnershipSnapshot
 from fantasy_api.config import Settings
 
 _SCHEMA_VERSION = 1
+FINISHED = "Completed"  # DraftKings' draftLifecycleState for a draft with every pick made
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS draft_loads (
     id INTEGER PRIMARY KEY,
@@ -58,10 +60,20 @@ class DraftLoad:
     ownership: dict[str, float]  # DraftKings display name -> draftPercentage
 
 
+@dataclass(frozen=True)
+class FieldOwnership:
+    """How often each player went in the finished drafts loaded here, by anyone."""
+
+    drafts: int
+    by_name: dict[str, float]  # DraftKings display name -> share of those drafts, 0 to 1
+
+
 class DraftStore(Protocol):
     def record_load(self, load: DraftLoad) -> None: ...
 
     def latest_ownership(self) -> OwnershipSnapshot | None: ...
+
+    def field_ownership(self) -> FieldOwnership: ...
 
 
 class MemoryDraftStore:
@@ -69,8 +81,11 @@ class MemoryDraftStore:
 
     def __init__(self) -> None:
         self._latest: OwnershipSnapshot | None = None
+        self._boards: dict[str, tuple[str, frozenset[str]]] = {}  # contest -> state, players
 
     def record_load(self, load: DraftLoad) -> None:
+        names = frozenset(pick.name for pick in load.draft.picks)
+        self._boards[load.contest_key] = (load.draft.state, names)
         if load.ownership:
             self._latest = OwnershipSnapshot(
                 contest_key=load.contest_key, fetched_at=load.fetched_at, by_name=load.ownership
@@ -78,6 +93,14 @@ class MemoryDraftStore:
 
     def latest_ownership(self) -> OwnershipSnapshot | None:
         return self._latest
+
+    def field_ownership(self) -> FieldOwnership:
+        finished = [names for state, names in self._boards.values() if state == FINISHED]
+        counts = Counter(name for names in finished for name in names)
+        return FieldOwnership(
+            drafts=len(finished),
+            by_name={name: count / len(finished) for name, count in counts.items()},
+        )
 
 
 class SqliteDraftStore:
@@ -138,6 +161,23 @@ class SqliteDraftStore:
             contest_key=contest_key,
             fetched_at=datetime.fromisoformat(fetched_at),
             by_name=dict(rows),
+        )
+
+    def field_ownership(self) -> FieldOwnership:
+        finished = (
+            "SELECT contest_key FROM draft_loads"
+            " WHERE id IN (SELECT max(id) FROM draft_loads GROUP BY contest_key)"
+            " AND state = ?"
+        )
+        with closing(self._connect()) as db:
+            [(drafts,)] = db.execute(f"SELECT count(*) FROM ({finished})", (FINISHED,))
+            rows = db.execute(
+                "SELECT player, count(DISTINCT contest_key) FROM picks"
+                f" WHERE contest_key IN ({finished}) GROUP BY player",
+                (FINISHED,),
+            ).fetchall()
+        return FieldOwnership(
+            drafts=drafts, by_name={player: count / drafts for player, count in rows}
         )
 
     def _connect(self) -> sqlite3.Connection:

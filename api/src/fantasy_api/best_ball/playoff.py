@@ -87,6 +87,7 @@ class SuggestionsResponse(BaseModel):
     unknown: list[str]  # names from picks or taken that aren't on the ADP tab
     suggestions: list[Suggestion]
     ownership_fetched_at: datetime | None  # when the DK own % numbers were read
+    field_drafts: int  # finished drafts loaded here that field ownership comes from
     wild_card: WildCardLineup  # the roster being drafted, before any suggested pick
     roster: RosterGrid  # the roster being drafted, by lineup slot and NFL team
     super_bowl_odds_fetched_at: datetime | None  # when the odds weighting combos were read

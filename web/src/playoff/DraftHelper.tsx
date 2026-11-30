@@ -111,6 +111,10 @@ function players(count: number): string {
   return `${count} ${count === 1 ? 'player' : 'players'}`
 }
 
+function drafts(count: number): string {
+  return count === 1 ? '1 finished draft' : `${count} finished drafts`
+}
+
 function wildCardReason(gain: number): string {
   return `+${gain} Wild Card ${gain === 1 ? 'starter' : 'starters'}`
 }
@@ -290,6 +294,11 @@ function DraftHelper({ excluded, byes = [] }: DraftHelperProps) {
               ? `DK own % from the draft loaded at ${ownershipTime(result.data.ownership_fetched_at)}.`
               : 'Load a DraftKings draft to see DK own %.'}
           </p>
+          <p className="draft-helper-ownership">
+            {result.data.field_drafts > 0
+              ? `Field % is how often each player went in the ${drafts(result.data.field_drafts)} you loaded.`
+              : 'Field % fills in once a draft you loaded has finished.'}
+          </p>
           <div className="combo-grid-scroll">
             <table className="suggestions" aria-label="Suggested picks">
               <thead>
@@ -299,6 +308,7 @@ function DraftHelper({ excluded, byes = [] }: DraftHelperProps) {
                   <th scope="col">Team</th>
                   <th scope="col">ADP</th>
                   <th scope="col">DK own %</th>
+                  <th scope="col">Field %</th>
                   <th scope="col">My exp %</th>
                   <th scope="col">Score</th>
                   <th scope="col">Why</th>
@@ -323,6 +333,11 @@ function DraftHelper({ excluded, byes = [] }: DraftHelperProps) {
                     <td>{suggestion.adp?.toFixed(1) ?? '–'}</td>
                     <td>
                       {suggestion.ownership === null ? '–' : `${suggestion.ownership.toFixed(1)}%`}
+                    </td>
+                    <td>
+                      {suggestion.field_ownership === null
+                        ? '–'
+                        : percent(suggestion.field_ownership)}
                     </td>
                     <td>{percent(suggestion.exposure)}</td>
                     <td>{suggestion.score.toFixed(2)}</td>

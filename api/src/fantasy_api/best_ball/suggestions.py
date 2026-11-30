@@ -80,6 +80,8 @@ class Suggestion:
     impacts: list[PairImpact]  # highest value first
     ownership: float | None = None  # DK own % from the last draft loaded; None before one is
     exposure: float = 0.0  # share of your rosters on this platform that have the player
+    field_ownership: float | None = None  # share of your finished drafts he went in; None
+    # until a finished draft has been loaded
     on_bye: bool = False  # his team is expected to get the round-1 bye
     wild_card_gain: int = 0  # Wild Card lineup slots he would fill
 
