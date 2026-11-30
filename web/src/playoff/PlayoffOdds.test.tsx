@@ -162,4 +162,50 @@ describe('PlayoffOdds', () => {
     expect(await screen.findByText('Re-simulating with your adjustments…')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Use odds' })).toBeDisabled()
   })
+
+  it('uses your cutoffs for missing the playoffs and byes, and remembers them', async () => {
+    stubOdds(async () => Response.json(ODDS))
+    const onUse = vi.fn()
+
+    render(<PlayoffOdds onUse={onUse} />)
+    await screen.findByRole('table', { name: 'AFC playoff odds' })
+    fireEvent.change(screen.getByLabelText('Missing playoffs under %'), { target: { value: '5' } })
+    fireEvent.change(screen.getByLabelText('Bye over %'), { target: { value: '85' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Use odds' }))
+
+    expect(onUse).toHaveBeenCalledWith({ excluded: ['ARI', 'NYJ'], byes: ['SF'] })
+    expect(screen.getByText(/teams under 5% to make the playoffs/)).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem('playoff-odds-cutoffs') ?? '{}')).toEqual({
+      missBelow: 5,
+      byeAbove: 85,
+    })
+  })
+
+  it('starts from the cutoffs you saved', async () => {
+    localStorage.setItem('playoff-odds-cutoffs', JSON.stringify({ missBelow: 5, byeAbove: 85 }))
+    stubOdds(async () => Response.json(ODDS))
+    const onUse = vi.fn()
+
+    render(<PlayoffOdds onUse={onUse} />)
+    await screen.findByRole('table', { name: 'AFC playoff odds' })
+    fireEvent.click(screen.getByRole('button', { name: 'Use odds' }))
+
+    expect(screen.getByLabelText('Missing playoffs under %')).toHaveValue(5)
+    expect(onUse).toHaveBeenCalledWith({ excluded: ['ARI', 'NYJ'], byes: ['SF'] })
+  })
+
+  it('keeps the last valid cutoff while you type one out of range', async () => {
+    stubOdds(async () => Response.json(ODDS))
+    const onUse = vi.fn()
+
+    render(<PlayoffOdds onUse={onUse} />)
+    await screen.findByRole('table', { name: 'AFC playoff odds' })
+    fireEvent.change(screen.getByLabelText('Bye over %'), { target: { value: '150' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Use odds' }))
+
+    expect(onUse).toHaveBeenCalledWith({
+      excluded: ['ARI', 'ATL', 'LV', 'NYJ'],
+      byes: ['BUF', 'SF'],
+    })
+  })
 })
