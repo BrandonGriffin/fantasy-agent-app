@@ -25,6 +25,10 @@ _DRAFT_STATUS_URL = (
     "https://api.draftkings.com/drafts/v1/{contest_key}/entries/{entry_key}/draftStatus"
 )
 _USER_CONTESTS_URL = "https://api.draftkings.com/contests/v1/users/{username}"
+_LEAGUE_WEEKS_URL = (
+    "https://api.draftkings.com/scores/v1/contest/entered/{user_key}/megacontest/{league_id}"
+)
+_WEEKLY_LEADERBOARD_URL = "https://api.draftkings.com/scores/v1/leaderboards/{contest_id}"
 _LIVE_CONTESTS_KEY = re.compile(r"\blive:\s*")
 _TIMEOUT_SECONDS = 20
 
@@ -113,6 +117,29 @@ async def fetch_entered_contests(client: httpx.AsyncClient, username: str) -> st
     return await _get(client, url, params={"format": "json"})
 
 
+async def fetch_league_weeks(client: httpx.AsyncClient, user_key: str, league_id: str) -> str:
+    """Download a league's weekly contests: every week in the format and the ones already final."""
+
+    url = _LEAGUE_WEEKS_URL.format(user_key=user_key, league_id=league_id)
+    return await _get(client, url, params={"format": "json"})
+
+
+async def fetch_weekly_leaderboard(client: httpx.AsyncClient, weekly_contest_id: str) -> str:
+    """Download one week's leaderboard for a league as JSON text."""
+
+    url = _WEEKLY_LEADERBOARD_URL.format(contest_id=weekly_contest_id)
+    return await _get(client, url, params={"format": "json", "embed": "leaderboard"})
+
+
+@dataclass(frozen=True)
+class WeeklyScore:
+    week_number: int | None
+    entry_key: str
+    username: str
+    points: float
+    rank: int | None
+
+
 @dataclass(frozen=True)
 class FetchedLeaderboards:
     leaderboards: list[Leaderboard]
@@ -194,8 +221,8 @@ def parse_leaderboard(text: str) -> Leaderboard:
         ) from err
 
 
-def parse_live_contests(html: str, draft_group_ids: Collection[int]) -> list[str]:
-    """Read the IDs of the best-ball leagues embedded in the My Contests page, each listed once."""
+def parse_live_contest_list(html: str) -> list[dict[str, Any]]:
+    """Every live contest embedded in the My Contests page, as DraftKings lists them."""
 
     script_start = html.find("var contests")
     if script_start == -1:
@@ -209,6 +236,20 @@ def parse_live_contests(html: str, draft_group_ids: Collection[int]) -> list[str
 
     try:
         contests, _ = json.JSONDecoder().raw_decode(html, live_key.end())
+    except ValueError as err:
+        raise DraftKingsResponseError(
+            f"could not read the live contests ({type(err).__name__})"
+        ) from err
+    if not isinstance(contests, list):
+        raise DraftKingsResponseError("could not read the live contests (not a list)")
+    return contests
+
+
+def parse_live_contests(html: str, draft_group_ids: Collection[int]) -> list[str]:
+    """Read the IDs of the best-ball leagues embedded in the My Contests page, each listed once."""
+
+    contests = parse_live_contest_list(html)
+    try:
         league_ids = [
             str(contest["MegaContestId"])
             for contest in contests
@@ -220,6 +261,29 @@ def parse_live_contests(html: str, draft_group_ids: Collection[int]) -> list[str
         ) from err
 
     return list(dict.fromkeys(league_ids))
+
+
+def parse_weekly_leaderboard(text: str) -> list[WeeklyScore]:
+    """Every team's score in one finalized week of a league."""
+
+    try:
+        rows = json.loads(text)["leaderBoard"]
+        if not rows:
+            raise DraftKingsResponseError("weekly leaderboard has no entries")
+        return [
+            WeeklyScore(
+                week_number=row.get("weekNumber"),
+                entry_key=str(row["entryKey"]),
+                username=row["userName"],
+                points=float(row["fantasyPoints"]),
+                rank=row.get("rank"),
+            )
+            for row in rows
+        ]
+    except (ValueError, TypeError, KeyError) as err:
+        raise DraftKingsResponseError(
+            f"response is not a weekly leaderboard ({type(err).__name__})"
+        ) from err
 
 
 def parse_entered_contests(text: str) -> list[EnteredContest]:

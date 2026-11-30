@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     espn_swid: SecretStr | None = None
     draftkings_cookie: SecretStr | None = None
     draftkings_username: str | None = None
+    draftkings_user_key: SecretStr | None = None  # the key in DK's entered-megacontest URLs
     draftkings_draft_group_ids: list[int] = []
     draftkings_max_concurrent_requests: int = Field(default=4, gt=0)
     draftkings_replay_db: FilePath | None = None
