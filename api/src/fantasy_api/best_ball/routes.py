@@ -1,6 +1,5 @@
-import asyncio
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -23,9 +22,9 @@ from fantasy_api.best_ball.models import (
 )
 from fantasy_api.best_ball.odds import (
     MAX_ADJUSTMENT,
+    AdjustedForecasts,
     Forecast,
     PlayoffOddsResponse,
-    forecast,
     odds_response,
 )
 from fantasy_api.best_ball.ownership import OwnershipSnapshot
@@ -122,6 +121,11 @@ def playoff_odds(request: Request) -> RefreshableCache[Forecast]:
     return cache
 
 
+def adjusted_odds(request: Request) -> AdjustedForecasts:
+    forecasts: AdjustedForecasts = request.app.state.adjusted_odds
+    return forecasts
+
+
 def optional_playoff_sheet(request: Request) -> RefreshableCache[PlayoffSheet] | None:
     cache: RefreshableCache[PlayoffSheet] | None = request.app.state.playoff_sheet
     return cache
@@ -132,8 +136,13 @@ async def my_drafts(
     settings: Annotated[Settings, Depends(get_settings)],
     client: Annotated[httpx.AsyncClient, Depends(draftkings_http)],
     sheet: Annotated[RefreshableCache[PlayoffSheet] | None, Depends(optional_playoff_sheet)],
+    store: Annotated[DraftStore, Depends(draft_store)],
 ) -> DraftsResponse:
-    """Your entered DraftKings contests, with the ones the playoff sheet doesn't have yet first."""
+    """Your entered DraftKings contests, with the ones the playoff sheet doesn't have yet first.
+
+    Each draft's state is the one seen when it was last loaded here, so a draft that finished
+    is known to be finished only after it has been loaded once.
+    """
 
     try:
         contests = await _entered_contests(client, settings)
@@ -145,8 +154,13 @@ async def my_drafts(
         cached = await _read_playoff_sheet(sheet.get)
         in_sheet = {team.league_id for team in cached.value.rosters.teams}
 
+    states = store.draft_states()
     drafts = [
-        EnteredDraft(**contest.model_dump(), in_sheet=contest.contest_key in in_sheet)
+        EnteredDraft(
+            **contest.model_dump(),
+            in_sheet=contest.contest_key in in_sheet,
+            state=states.get(contest.contest_key),
+        )
         for contest in contests
     ]
     return DraftsResponse(drafts=sorted(drafts, key=lambda draft: draft.in_sheet))
@@ -297,15 +311,17 @@ async def playoff_suggestions(
     cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
     store: Annotated[DraftStore, Depends(draft_store)],
     odds: Annotated[RefreshableCache[Forecast], Depends(playoff_odds)],
+    adjusted: Annotated[AdjustedForecasts, Depends(adjusted_odds)],
 ) -> SuggestionsResponse:
     """Rank available players by the combo coverage they'd add to the roster being drafted.
 
-    With odds_weight above 0, combos are weighted by the cached Super Bowl matchup odds;
-    if ESPN can't be read, suggestions come back unweighted.
+    With odds_weight above 0, combos are weighted by the cached Super Bowl matchup odds,
+    re-simulated with any adjustments; if ESPN can't be read, suggestions are unweighted.
     """
 
     excluded = _excluded_teams(body.exclude)
     byes = _excluded_teams(body.byes)
+    adjustments = _checked_adjustments(body.adjustments.items())
     ownership = store.latest_ownership()
     field = store.field_ownership()
     try:
@@ -314,7 +330,9 @@ async def playoff_suggestions(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
 
     cached = await _read_playoff_sheet(cache.get)
-    forecast_odds = await _super_bowl_odds(odds) if body.odds_weight > 0 else None
+    forecast_odds = (
+        await _super_bowl_odds(odds, adjusted, adjustments) if body.odds_weight > 0 else None
+    )
     sheet = cached.value
     coverage = _coverage(sheet, excluded)
     picks = _named(body.picks)
@@ -347,9 +365,13 @@ async def playoff_suggestions(
     )
 
 
-async def _super_bowl_odds(cache: RefreshableCache[Forecast]) -> Cached[Forecast] | None:
+async def _super_bowl_odds(
+    cache: RefreshableCache[Forecast],
+    adjusted: AdjustedForecasts,
+    adjustments: Mapping[str, float],
+) -> Cached[Forecast] | None:
     try:
-        return await cache.get()
+        return await adjusted.get(await cache.get(), adjustments)
     except EspnError:
         return None
 
@@ -423,11 +445,12 @@ async def _read_playoff_sheet(
 @router.get("/playoff/odds")
 async def get_playoff_odds(
     cache: Annotated[RefreshableCache[Forecast], Depends(playoff_odds)],
+    adjusted: Annotated[AdjustedForecasts, Depends(adjusted_odds)],
     adjust: Annotated[
         list[str] | None,
         Query(
             description="Points to add to a team's rating and lines, e.g. adjust=KC:-3 "
-            "for an injured quarterback. Re-simulates instead of using the cached odds."
+            "for an injured quarterback. Re-simulates the first time a set is asked for."
         ),
     ] = None,
 ) -> PlayoffOddsResponse:
@@ -435,13 +458,7 @@ async def get_playoff_odds(
 
     adjustments = _adjustments(adjust or [])
     cached = await _read_forecast(cache.get)
-    if adjustments:
-        base = cached.value
-        adjusted = await asyncio.to_thread(
-            forecast, base.season, base.games, adjustments, runs=base.odds.runs
-        )
-        cached = Cached(adjusted, cached.fetched_at)
-    return odds_response(cached)
+    return odds_response(await adjusted.get(cached, adjustments))
 
 
 @router.post("/playoff/odds/refresh")
@@ -454,21 +471,27 @@ async def refresh_playoff_odds(
 
 
 def _adjustments(raw: Iterable[str]) -> dict[str, float]:
-    adjustments: dict[str, float] = {}
+    pairs = []
     for item in raw:
         team, _, points = item.partition(":")
-        team = team.strip().upper()
         try:
-            value = float(points)
+            pairs.append((team, float(points)))
         except ValueError:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 f"adjust={item!r}: expected TEAM:points, e.g. KC:-3",
             ) from None
+    return _checked_adjustments(pairs)
+
+
+def _checked_adjustments(pairs: Iterable[tuple[str, float]]) -> dict[str, float]:
+    adjustments: dict[str, float] = {}
+    for raw_team, value in pairs:
+        team = raw_team.strip().upper()
         if not -MAX_ADJUSTMENT <= value <= MAX_ADJUSTMENT:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
-                f"adjust={item!r}: keep adjustments within {MAX_ADJUSTMENT:g} points",
+                f"{team}: keep adjustments within {MAX_ADJUSTMENT:g} points",
             )
         if team in adjustments:
             raise HTTPException(

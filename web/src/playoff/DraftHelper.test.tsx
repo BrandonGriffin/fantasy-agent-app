@@ -141,6 +141,7 @@ describe('DraftHelper', () => {
       byes: [],
       value_weight: 1,
       odds_weight: 0.5,
+      adjustments: {},
     })
   })
 
@@ -322,6 +323,17 @@ describe('DraftHelper', () => {
     expect(
       await screen.findByText('Super Bowl odds unavailable, so combos are not weighted.'),
     ).toBeInTheDocument()
+  })
+
+  it('sends your rating adjustments with the draft', async () => {
+    const fetch = stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} adjustments={{ KC: -3 }} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    await screen.findByRole('table', { name: 'Suggested picks' })
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).adjustments).toEqual({ KC: -3 })
   })
 
   it('shows how often each player went in the finished drafts you loaded', async () => {

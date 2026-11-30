@@ -89,6 +89,18 @@ def test_a_load_without_ownership_keeps_the_previous_snapshot(
 
 
 @pytest.mark.parametrize("new_store", STORES)
+def test_draft_states_are_from_each_drafts_latest_load(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    store.record_load(load("100000101", EARLY, [], {}))
+    store.record_load(load("100000102", EARLY, [], {}, state="Live"))
+    store.record_load(load("100000101", LATER, [], {}, state="Completed"))
+
+    assert store.draft_states() == {"100000101": "Completed", "100000102": "Live"}
+
+
+@pytest.mark.parametrize("new_store", STORES)
 def test_field_ownership_is_the_share_of_finished_drafts_a_player_went_in(
     new_store: StoreFactory, tmp_path: Path
 ) -> None:

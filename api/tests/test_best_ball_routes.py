@@ -279,6 +279,7 @@ def test_my_drafts_lists_drafts_missing_from_the_sheet_first() -> None:
                 "tournament_name": None,
                 "draft_group_id": 900003,
                 "in_sheet": False,
+                "state": None,
             },
             {
                 "contest_key": "100000101",
@@ -286,6 +287,7 @@ def test_my_drafts_lists_drafts_missing_from_the_sheet_first() -> None:
                 "tournament_name": "PO $3 [20]",
                 "draft_group_id": 900003,
                 "in_sheet": True,
+                "state": None,
             },
         ]
     }
@@ -296,6 +298,17 @@ def test_my_drafts_marks_nothing_in_the_sheet_when_it_is_not_configured() -> Non
         body = client.get("/best-ball/drafts").json()
 
     assert [draft["in_sheet"] for draft in body["drafts"]] == [False, False]
+
+
+def test_my_drafts_reports_the_state_each_draft_had_when_last_loaded() -> None:
+    with client_with_draft_room(fake_draft_room, live_draft_settings()) as client:
+        client.get("/best-ball/drafts/100000101", params={"entry": "200000101"})
+        body = client.get("/best-ball/drafts").json()
+
+    assert {d["contest_key"]: d["state"] for d in body["drafts"]} == {
+        "100000101": "InProgress",
+        "100000102": None,
+    }
 
 
 def test_my_drafts_needs_a_username() -> None:

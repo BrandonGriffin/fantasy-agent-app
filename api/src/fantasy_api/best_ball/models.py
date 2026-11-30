@@ -109,6 +109,7 @@ class EnteredContest(BaseModel):
 
 class EnteredDraft(EnteredContest):
     in_sheet: bool  # the playoff sheet's Rosters tab already has this league
+    state: str | None  # as of the last time it was loaded here; None if it never was
 
 
 class DraftsResponse(BaseModel):

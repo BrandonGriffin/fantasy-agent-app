@@ -296,3 +296,33 @@
 .odds-bye th[scope='row'] {
   color: var(--ideal);
 }
+
+.odds-adjustments {
+  margin: 0.5rem 0;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+
+.odds-adjustments form,
+.odds-adjustment-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+  margin: 0.25rem 0;
+}
+
+.odds-adjustments label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.odds-adjustments input {
+  width: 5rem;
+  font: inherit;
+}
+
+.odds-adjustment {
+  font-weight: normal;
+  opacity: 0.75;
+}

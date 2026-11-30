@@ -73,6 +73,11 @@ class SuggestionsRequest(BaseModel):
         description="How much Super Bowl matchup odds weight combos: 0 ignores them, "
         "1 makes a combo's value proportional to its odds.",
     )
+    adjustments: dict[str, float] = Field(
+        default={},
+        description="Points added to teams' ratings and lines for the Super Bowl odds that "
+        'weight combos, e.g. {"KC": -3}.',
+    )
     later_pick: int | None = Field(
         default=None,
         ge=1,

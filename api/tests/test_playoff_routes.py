@@ -3,6 +3,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from fantasy_api import normalize
@@ -448,6 +449,38 @@ def test_suggestions_are_unweighted_when_espn_is_down() -> None:
 
     assert response.status_code == 200
     assert response.json()["super_bowl_odds_fetched_at"] is None
+
+
+def test_suggestions_weight_combos_by_odds_re_simulated_with_your_adjustments() -> None:
+    def smith_score(adjustments: dict[str, float]) -> float:
+        body = client.post(
+            "/best-ball/playoff/suggestions",
+            json={
+                "platform": "DraftKings",
+                "picks": KC_PHI[:5],
+                "odds_weight": 0.5,
+                "adjustments": adjustments,
+            },
+        ).json()
+        return float(next(s["score"] for s in body["suggestions"] if s["name"] == "DeVonta Smith"))
+
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored) as client:
+        favored = smith_score({})
+        adjusted = smith_score({"kc": -3})
+
+    # The fake base odds give KC-PHI half of all Super Bowls; any re-simulation gives less.
+    assert adjusted < favored
+
+
+@pytest.mark.parametrize("adjustments", [{"XYZ": 1}, {"KC": 20}, {"KC": 1, "kc": 2}])
+def test_suggestions_reject_bad_adjustments(adjustments: dict[str, float]) -> None:
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": [], "adjustments": adjustments},
+        )
+
+    assert response.status_code == 422
 
 
 def test_suggestions_without_an_odds_weight_never_read_the_odds() -> None:

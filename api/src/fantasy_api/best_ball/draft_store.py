@@ -73,6 +73,10 @@ class DraftStore(Protocol):
 
     def latest_ownership(self) -> OwnershipSnapshot | None: ...
 
+    def draft_states(self) -> dict[str, str]:
+        """Each loaded draft's state (Scheduled, Live, Completed...) as of its latest load."""
+        ...
+
     def field_ownership(self) -> FieldOwnership: ...
 
 
@@ -93,6 +97,9 @@ class MemoryDraftStore:
 
     def latest_ownership(self) -> OwnershipSnapshot | None:
         return self._latest
+
+    def draft_states(self) -> dict[str, str]:
+        return {contest: state for contest, (state, _) in self._boards.items()}
 
     def field_ownership(self) -> FieldOwnership:
         finished = [names for state, names in self._boards.values() if state == FINISHED]
@@ -162,6 +169,14 @@ class SqliteDraftStore:
             fetched_at=datetime.fromisoformat(fetched_at),
             by_name=dict(rows),
         )
+
+    def draft_states(self) -> dict[str, str]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT contest_key, state FROM draft_loads"
+                " WHERE id IN (SELECT max(id) FROM draft_loads GROUP BY contest_key)"
+            ).fetchall()
+        return dict(rows)
 
     def field_ownership(self) -> FieldOwnership:
         finished = (

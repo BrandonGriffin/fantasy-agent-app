@@ -63,6 +63,7 @@ export interface SuggestionsRequest {
   byes: string[]
   value_weight: number
   odds_weight: number
+  adjustments: Record<string, number>
   later_pick?: number
 }
 
@@ -107,6 +108,7 @@ export interface EnteredDraft {
   tournament_name: string | null
   draft_group_id: number
   in_sheet: boolean
+  state: string | null
 }
 
 export interface DraftsResponse {

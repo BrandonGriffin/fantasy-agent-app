@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react'
 import { ApiError, fetchPlayoffCombos, refreshPlayoffSheet } from './api'
 import ComboGrid from './ComboGrid'
 import DraftHelper from './DraftHelper'
-import PlayoffOdds, { type OddsToggles } from './PlayoffOdds'
+import PlayoffOdds, { type Adjustments, type OddsToggles } from './PlayoffOdds'
 import { AFC, NFC } from './teams'
 import type { PlayoffCombos } from './types'
 import './PlayoffDrafts.css'
 
 const EXCLUDED_KEY = 'playoff-excluded-teams'
 const BYES_KEY = 'playoff-bye-teams'
+const ADJUSTMENTS_KEY = 'playoff-odds-adjustments'
 const ALL_TEAMS: ReadonlySet<string> = new Set([...AFC, ...NFC])
 
 type Load =
@@ -23,6 +24,29 @@ function loadTeams(key: string): string[] {
     return saved.filter((team): team is string => typeof team === 'string' && ALL_TEAMS.has(team))
   } catch {
     return []
+  }
+}
+
+function loadAdjustments(): Adjustments {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(ADJUSTMENTS_KEY) ?? '{}')
+    if (typeof saved !== 'object' || saved === null || Array.isArray(saved)) return {}
+    return Object.fromEntries(
+      Object.entries(saved).filter(
+        (entry): entry is [string, number] =>
+          ALL_TEAMS.has(entry[0]) && typeof entry[1] === 'number' && Number.isFinite(entry[1]),
+      ),
+    )
+  } catch {
+    return {}
+  }
+}
+
+function saveAdjustments(adjustments: Adjustments) {
+  try {
+    localStorage.setItem(ADJUSTMENTS_KEY, JSON.stringify(adjustments))
+  } catch {
+    // Storage can be unavailable (private windows); the adjustments just won't be remembered.
   }
 }
 
@@ -77,6 +101,7 @@ function TeamToggles({ label, teams, selected, onToggle }: TeamTogglesProps) {
 function PlayoffDrafts() {
   const [excluded, setExcluded] = useState<string[]>(() => loadTeams(EXCLUDED_KEY))
   const [byes, setByes] = useState<string[]>(() => loadTeams(BYES_KEY))
+  const [adjustments, setAdjustments] = useState<Adjustments>(loadAdjustments)
   const [load, setLoad] = useState<Load>({ status: 'loading' })
   const [reloads, setReloads] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
@@ -106,6 +131,11 @@ function PlayoffDrafts() {
     const next = toggled(byes, team)
     setByes(next)
     saveTeams(BYES_KEY, next)
+  }
+
+  function adjust(next: Adjustments) {
+    setAdjustments(next)
+    saveAdjustments(next)
   }
 
   function applyOdds(toggles: OddsToggles) {
@@ -142,7 +172,7 @@ function PlayoffDrafts() {
         {load.status === 'loaded' && <span>Sheet read at {formatTime(load.data.fetched_at)}</span>}
       </div>
 
-      <PlayoffOdds onUse={applyOdds} />
+      <PlayoffOdds onUse={applyOdds} adjustments={adjustments} onAdjust={adjust} />
 
       <fieldset className="playoff-excluded">
         <legend>Teams expected to miss the playoffs</legend>
@@ -156,7 +186,7 @@ function PlayoffDrafts() {
         <TeamToggles label="NFC" teams={NFC} selected={byes} onToggle={toggleBye} />
       </fieldset>
 
-      <DraftHelper excluded={excluded} byes={byes} />
+      <DraftHelper excluded={excluded} byes={byes} adjustments={adjustments} />
 
       {load.status === 'loading' && <p>Loading combos…</p>}
       {load.status === 'error' && <p role="alert">{load.message}</p>}
