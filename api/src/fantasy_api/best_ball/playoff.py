@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from fantasy_api import normalize
 from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
 from fantasy_api.best_ball.models import Platform
-from fantasy_api.best_ball.suggestions import Suggestion, WildCardLineup
+from fantasy_api.best_ball.suggestions import RosterGrid, Suggestion, WildCardLineup
 from fantasy_api.cache import RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.sources import google_sheet
@@ -81,6 +81,7 @@ class SuggestionsResponse(BaseModel):
     suggestions: list[Suggestion]
     ownership_fetched_at: datetime | None  # when the DK own % numbers were read
     wild_card: WildCardLineup  # the roster being drafted, before any suggested pick
+    roster: RosterGrid  # the roster being drafted, by lineup slot and NFL team
 
 
 async def load_playoff_sheet(

@@ -29,7 +29,12 @@ from fantasy_api.best_ball.playoff import (
     SuggestionsResponse,
 )
 from fantasy_api.best_ball.roster_fill import RosterFiller
-from fantasy_api.best_ball.suggestions import Suggestion, suggest_picks, wild_card_lineup
+from fantasy_api.best_ball.suggestions import (
+    Suggestion,
+    roster_grid,
+    suggest_picks,
+    wild_card_lineup,
+)
 from fantasy_api.cache import Cached, RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.sources import draftkings
@@ -313,6 +318,7 @@ async def playoff_suggestions(
         suggestions=_with_ownership(ranked[: body.limit], sheet, body.platform, ownership),
         ownership_fetched_at=ownership.fetched_at if ownership else None,
         wild_card=wild_card_lineup(body.platform, roster, byes, excluded),
+        roster=roster_grid(body.platform, roster),
     )
 
 

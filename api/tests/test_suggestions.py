@@ -10,8 +10,11 @@ from fantasy_api.best_ball.suggestions import (
     IDEAL_BONUS,
     WILD_CARD_BONUS,
     PairImpact,
+    RosterGrid,
+    RosterSpot,
     Suggestion,
     WildCardLineup,
+    roster_grid,
     suggest_picks,
     wild_card_lineup,
 )
@@ -278,3 +281,56 @@ def test_without_byes_wild_card_slots_are_reported_but_not_scored() -> None:
 def test_unknown_bye_teams_are_rejected() -> None:
     with pytest.raises(ValueError, match="XYZ"):
         suggest_picks(Platform.DRAFTKINGS, [], [], byes={"XYZ"})
+
+
+def names(grid: RosterGrid) -> list[tuple[str, list[str]]]:
+    return [(row.slot, [spot.name for spot in row.players]) for row in grid.rows]
+
+
+def test_the_roster_grid_puts_each_pick_in_a_lineup_slot_under_its_team() -> None:
+    grid = roster_grid(Platform.DRAFTKINGS, [BARKLEY, MAHOMES, KELCE, WORTHY, BROWN, SMITH])
+
+    assert grid.teams == ["PHI", "KC"]
+    assert names(grid) == [
+        ("QB", ["Patrick Mahomes"]),
+        ("RB", ["Saquon Barkley"]),
+        ("WR", ["Xavier Worthy"]),
+        ("WR", ["A.J. Brown"]),
+        ("TE", ["Travis Kelce"]),
+        ("FLX", ["DeVonta Smith"]),
+    ]
+    assert grid.rows[1].players == [RosterSpot("Saquon Barkley", "RB", "PHI")]
+    assert grid.needs == []
+
+
+def test_the_roster_grid_lists_open_slots_as_needs() -> None:
+    grid = roster_grid(Platform.DRAFTKINGS, [MAHOMES, WORTHY])
+
+    assert grid.needs == ["RB", "WR", "TE", "FLX"]
+
+
+def test_picks_past_the_starting_lineup_go_to_the_bench() -> None:
+    grid = roster_grid(
+        Platform.DRAFTKINGS, [BARKLEY, PACHECO, player("Kenneth Walker", "RB", "SEA")]
+    )
+
+    assert names(grid)[-2:] == [("FLX", ["Isiah Pacheco"]), ("Bench", ["Kenneth Walker"])]
+    assert "Bench" not in grid.needs
+
+
+def test_underdog_receivers_fill_its_wr_te_slots() -> None:
+    grid = roster_grid(Platform.UNDERDOG, [KELCE, WORTHY, GOEDERT])
+
+    assert names(grid) == [
+        ("QB", []),
+        ("RB", []),
+        ("W/T", ["Travis Kelce"]),
+        ("W/T", ["Xavier Worthy"]),
+        ("FLX", ["Dallas Goedert"]),
+    ]
+
+
+def test_a_player_without_a_team_is_listed_as_a_free_agent() -> None:
+    grid = roster_grid(Platform.DRAFTKINGS, [FREE_AGENT])
+
+    assert grid.teams == ["FA"]

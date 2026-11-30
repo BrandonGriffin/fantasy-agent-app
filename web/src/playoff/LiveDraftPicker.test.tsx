@@ -74,6 +74,7 @@ const SUGGESTIONS: SuggestionsResponse = {
   suggestions: [],
   ownership_fetched_at: '2026-12-01T20:01:00Z',
   wild_card: { filled: 0, slots: 6, bye_players: 0, bye_cap: 3 },
+  roster: { teams: [], rows: [], needs: [] },
 }
 
 function stubApi() {

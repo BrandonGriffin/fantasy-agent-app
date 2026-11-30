@@ -49,6 +49,12 @@ BYE_CAP = 3
 BYE_OVER_CAP_DISCOUNT = 0.8
 
 _STARTERS = frozenset({"QB", "RB", "WR", "TE", RECEIVER})
+BENCH = "Bench"
+FREE_AGENT = "FA"
+_SLOT_LABELS = {
+    Platform.DRAFTKINGS: ("QB", "RB", "WR", "WR", "TE", "FLX"),
+    Platform.UNDERDOG: ("QB", "RB", RECEIVER, RECEIVER, "FLX"),
+}
 
 
 @dataclass(frozen=True)
@@ -109,6 +115,64 @@ def wild_card_lineup(
         ),
         bye_cap=BYE_CAP,
     )
+
+
+@dataclass(frozen=True)
+class RosterSpot:
+    name: str
+    position: str
+    nfl_team: str
+
+
+@dataclass(frozen=True)
+class GridRow:
+    slot: str
+    players: list[RosterSpot]  # a lineup slot holds at most one; the bench holds the rest
+
+
+@dataclass(frozen=True)
+class RosterGrid:
+    """The roster laid out like the sheet's draft tracker: lineup slots by NFL team."""
+
+    teams: list[str]  # in the order you first drafted a player from each
+    rows: list[GridRow]
+    needs: list[str]  # lineup slots no pick fills yet
+
+
+def roster_grid(platform: Platform, roster: Iterable[PlayerInfo]) -> RosterGrid:
+    """Each pick, in draft order, takes the first open slot it can fill; FLX comes last."""
+    slots = lineup(platform)
+    starters: list[PlayerInfo | None] = [None] * len(slots)
+    bench: list[PlayerInfo] = []
+    teams: list[str] = []
+    for info in roster:
+        team = info.nfl_team or FREE_AGENT
+        if team not in teams:
+            teams.append(team)
+        open_slot = next(
+            (
+                i
+                for i, eligible in enumerate(slots)
+                if starters[i] is None and info.position in eligible
+            ),
+            None,
+        )
+        if open_slot is None:
+            bench.append(info)
+        else:
+            starters[open_slot] = info
+
+    labelled = list(zip(_SLOT_LABELS[platform], starters, strict=True))
+    rows = [GridRow(label, [] if info is None else [_spot(info)]) for label, info in labelled]
+    if bench:
+        rows.append(GridRow(BENCH, [_spot(info) for info in bench]))
+    return RosterGrid(
+        teams=teams, rows=rows, needs=[label for label, info in labelled if info is None]
+    )
+
+
+def _spot(info: PlayerInfo) -> RosterSpot:
+    return RosterSpot(info.name, info.position, info.nfl_team or FREE_AGENT)
 
 
 def suggest_picks(
