@@ -22,7 +22,8 @@ Fleaflicker, DraftKings and Underdog data, and an AI agent layer on top.
 
 ## Commands (run from `web/`)
 - Dev server: `npm run dev` (proxies `/best-ball` and `/healthz` to the API on port 8000)
-- Checks: `npm run lint` · `npm run typecheck` · `npm test` · `npm run build`
+- Checks: `npm run lint` · `npm run format:check` · `npm run typecheck` · `npm test` · `npm run build`
+- Format: `npm run format` (Prettier with `web/.prettierrc.json`: no semicolons, single quotes, width 100)
 
 ## Conventions
 - App factory: `create_app(settings)`; no module-level `app`, so importing reads no config.
