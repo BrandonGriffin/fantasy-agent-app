@@ -48,6 +48,7 @@ export interface Suggestion {
   can_wait: boolean
   ownership: number | null
   exposure: number
+  field_ownership: number | null
   on_bye: boolean
   wild_card_gain: number
   score: number
@@ -71,6 +72,7 @@ export interface SuggestionsResponse {
   unknown: string[]
   suggestions: Suggestion[]
   ownership_fetched_at: string | null
+  field_drafts: number
   wild_card: WildCardLineup
   roster: RosterGrid
   super_bowl_odds_fetched_at: string | null

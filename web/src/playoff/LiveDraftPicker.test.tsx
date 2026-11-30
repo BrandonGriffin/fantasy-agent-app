@@ -83,6 +83,7 @@ const SUGGESTIONS: SuggestionsResponse = {
   unknown: [],
   suggestions: [],
   ownership_fetched_at: '2026-12-01T20:01:00Z',
+  field_drafts: 0,
   wild_card: { filled: 0, slots: 6, bye_players: 0, bye_cap: 3 },
   roster: { teams: [], rows: [], needs: [] },
   super_bowl_odds_fetched_at: null,

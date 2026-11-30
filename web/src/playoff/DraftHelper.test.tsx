@@ -7,6 +7,7 @@ const RESPONSE: SuggestionsResponse = {
   fetched_at: '2026-12-01T18:00:00Z',
   unknown: [],
   ownership_fetched_at: null,
+  field_drafts: 4,
   wild_card: { filled: 4, slots: 6, bye_players: 2, bye_cap: 3 },
   roster: {
     teams: ['KC', 'PHI'],
@@ -31,6 +32,7 @@ const RESPONSE: SuggestionsResponse = {
       can_wait: false,
       ownership: 3.25,
       exposure: 0.25,
+      field_ownership: 0.75,
       on_bye: false,
       wild_card_gain: 1,
       score: 1.5,
@@ -56,6 +58,7 @@ const RESPONSE: SuggestionsResponse = {
       can_wait: true,
       ownership: null,
       exposure: 0,
+      field_ownership: 0,
       on_bye: true,
       wild_card_gain: 0,
       score: 0.92,
@@ -331,5 +334,41 @@ describe('DraftHelper', () => {
 
     await screen.findByRole('table', { name: 'Suggested picks' })
     expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).adjustments).toEqual({ KC: -3 })
+  })
+
+  it('shows how often each player went in the finished drafts you loaded', async () => {
+    stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    expect(within(table).getByRole('columnheader', { name: 'Field %' })).toBeInTheDocument()
+    const [, first] = within(table).getAllByRole('row')
+    expect(first).toHaveTextContent('3.3%75%')
+    expect(
+      screen.getByText(
+        'Field % is how often each player went in the 4 finished drafts you loaded.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('explains the empty field column before any loaded draft has finished', async () => {
+    stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        field_drafts: 0,
+        suggestions: RESPONSE.suggestions.map((s) => ({ ...s, field_ownership: null })),
+      }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    expect(
+      await screen.findByText('Field % fills in once a draft you loaded has finished.'),
+    ).toBeInTheDocument()
   })
 })

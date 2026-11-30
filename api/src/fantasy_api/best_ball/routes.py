@@ -9,7 +9,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 
 from fantasy_api.best_ball import combos
-from fantasy_api.best_ball.draft_store import DraftLoad, DraftStore
+from fantasy_api.best_ball.draft_store import DraftLoad, DraftStore, FieldOwnership
 from fantasy_api.best_ball.models import (
     DraftsResponse,
     EnteredContest,
@@ -323,6 +323,7 @@ async def playoff_suggestions(
     byes = _excluded_teams(body.byes)
     adjustments = _checked_adjustments(body.adjustments.items())
     ownership = store.latest_ownership()
+    field = store.field_ownership()
     try:
         combos.lineup(body.platform)
     except ValueError as err:
@@ -355,8 +356,9 @@ async def playoff_suggestions(
     return SuggestionsResponse(
         fetched_at=cached.fetched_at,
         unknown=[name for name in [*picks, *taken] if sheet.player_key(name) not in players],
-        suggestions=_with_ownership(ranked[: body.limit], sheet, body.platform, ownership),
+        suggestions=_with_ownership(ranked[: body.limit], sheet, body.platform, ownership, field),
         ownership_fetched_at=ownership.fetched_at if ownership else None,
+        field_drafts=field.drafts,
         wild_card=wild_card_lineup(body.platform, roster, byes, excluded),
         roster=roster_grid(body.platform, roster),
         super_bowl_odds_fetched_at=forecast_odds.fetched_at if forecast_odds else None,
@@ -379,8 +381,10 @@ def _with_ownership(
     sheet: PlayoffSheet,
     platform: Platform,
     snapshot: OwnershipSnapshot | None,
+    field: FieldOwnership,
 ) -> list[Suggestion]:
-    """Suggestions with DK own % (0 for players DK has no number for) and your exposure."""
+    """Suggestions with DK own % (0 for players DK has no number for), field ownership
+    from your finished drafts, and your exposure."""
     rosters = [team for team in sheet.rosters.teams if team.platform == platform]
     held = Counter(
         key for team in rosters for key in {sheet.player_key(p.name) for p in team.picks}
@@ -390,11 +394,18 @@ def _with_ownership(
         if snapshot is not None
         else None
     )
+    taken: dict[str, float] = {}
+    for name, share in field.by_name.items():
+        key = sheet.player_key(name)
+        taken[key] = max(share, taken.get(key, 0.0))
     return [
         replace(
             suggestion,
             ownership=None if owned is None else owned.get(sheet.player_key(suggestion.name), 0.0),
             exposure=held[sheet.player_key(suggestion.name)] / len(rosters) if rosters else 0.0,
+            field_ownership=(
+                taken.get(sheet.player_key(suggestion.name), 0.0) if field.drafts else None
+            ),
         )
         for suggestion in suggestions
     ]

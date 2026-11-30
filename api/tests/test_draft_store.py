@@ -8,6 +8,7 @@ import pytest
 from fantasy_api.best_ball.draft_store import (
     DraftLoad,
     DraftStore,
+    FieldOwnership,
     MemoryDraftStore,
     SqliteDraftStore,
 )
@@ -97,6 +98,53 @@ def test_draft_states_are_from_each_drafts_latest_load(
     store.record_load(load("100000101", LATER, [], {}, state="Completed"))
 
     assert store.draft_states() == {"100000101": "Completed", "100000102": "Live"}
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_field_ownership_is_the_share_of_finished_drafts_a_player_went_in(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    allen, nacua, kelce = pick(1, "Josh Allen"), pick(2, "Puka Nacua"), pick(3, "Travis Kelce")
+    store.record_load(load("100000101", EARLY, [allen, nacua], {}, state="Completed"))
+    store.record_load(load("100000102", EARLY, [allen, kelce], {}, state="Completed"))
+    store.record_load(load("100000103", EARLY, [kelce], {}, state="InProgress"))
+
+    field = store.field_ownership()
+
+    assert field.drafts == 2
+    assert field.by_name == {"Josh Allen": 1.0, "Puka Nacua": 0.5, "Travis Kelce": 0.5}
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_field_ownership_uses_each_drafts_latest_board(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    store.record_load(load("100000101", EARLY, [pick(1, "Josh Allen")], {}, state="Live"))
+    store.record_load(
+        load(
+            "100000101",
+            LATER,
+            [pick(1, "Josh Allen"), pick(2, "Puka Nacua")],
+            {},
+            state="Completed",
+        )
+    )
+
+    assert store.field_ownership() == FieldOwnership(
+        drafts=1, by_name={"Josh Allen": 1.0, "Puka Nacua": 1.0}
+    )
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_field_ownership_is_empty_before_a_draft_finishes(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    store.record_load(load("100000101", EARLY, [pick(1, "Josh Allen")], {}))
+
+    assert store.field_ownership() == FieldOwnership(drafts=0, by_name={})
 
 
 def test_sqlite_ownership_survives_reopening(tmp_path: Path) -> None:

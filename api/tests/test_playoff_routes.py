@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from fantasy_api import normalize
 from fantasy_api.best_ball.draft_store import DraftLoad, MemoryDraftStore
-from fantasy_api.best_ball.models import DraftedTeam, DraftPick, LiveDraft, Platform
+from fantasy_api.best_ball.models import DraftedTeam, DraftPick, LiveDraft, LivePick, Platform
 from fantasy_api.best_ball.odds import Forecast
 from fantasy_api.best_ball.playoff import PlayoffSheet
 from fantasy_api.best_ball.routes import draft_store, playoff_odds, playoff_sheet
@@ -304,6 +304,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "can_wait": False,
         "ownership": None,
         "exposure": 0.0,
+        "field_ownership": None,
         "on_bye": False,
         "wild_card_gain": 1,
         "score": 1.5,
@@ -609,6 +610,31 @@ def test_suggestions_show_dk_ownership_and_my_exposure() -> None:
     assert by_name["Jalen Hurts"]["exposure"] == 0.0
 
 
+def test_suggestions_show_how_often_players_went_in_your_finished_drafts() -> None:
+    store = MemoryDraftStore()
+    for contest_key, names in [("100000101", ["DeVonta Smith"]), ("100000102", [])]:
+        picks = [
+            LivePick(overall=1, round=1, name=name, nfl_team="PHI", drafter="user01", mine=False)
+            for name in names
+        ]
+        draft = LiveDraft(
+            state="Completed", next_pick_deadline=None, picks=picks, my_upcoming_picks=[]
+        )
+        store.record_load(
+            DraftLoad(contest_key=contest_key, fetched_at=FETCHED_AT, draft=draft, ownership={})
+        )
+
+    with client_with_sheet(FakeSheet([]), store) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": ONE_AWAY}
+        ).json()
+
+    assert body["field_drafts"] == 2
+    by_name = {s["name"]: s for s in body["suggestions"]}
+    assert by_name["DeVonta Smith"]["field_ownership"] == 0.5
+    assert by_name["Jalen Hurts"]["field_ownership"] == 0.0
+
+
 def test_suggestions_have_no_dk_ownership_before_a_draft_is_loaded() -> None:
     with client_with_sheet(FakeSheet([])) as client:
         body = client.post(
@@ -616,5 +642,7 @@ def test_suggestions_have_no_dk_ownership_before_a_draft_is_loaded() -> None:
         ).json()
 
     assert body["ownership_fetched_at"] is None
+    assert body["field_drafts"] == 0
+    assert body["suggestions"][0]["field_ownership"] is None
     assert body["suggestions"][0]["ownership"] is None
     assert body["suggestions"][0]["exposure"] == 0.0
