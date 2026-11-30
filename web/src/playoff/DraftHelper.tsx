@@ -1,14 +1,24 @@
-import { useState, type FormEvent } from 'react'
+import { Fragment, useState, type FormEvent } from 'react'
 import { ApiError, fetchSuggestions } from './api'
 import LiveDraftPicker from './LiveDraftPicker'
 import MyTeam from './MyTeam'
-import type { LiveDraftResponse, PairImpact, Platform, SuggestionsResponse } from './types'
+import type {
+  LiveDraftResponse,
+  PairImpact,
+  Platform,
+  RosterGrid,
+  Suggestion,
+  SuggestionsResponse,
+} from './types'
 
 const DRAFT_KEY = 'playoff-draft-in-progress'
 const REASONS_SHOWN = 3
 const DEFAULT_VALUE_WEIGHT = 1
 const MAX_VALUE_WEIGHT = 3
 const DEFAULT_ODDS_WEIGHT = 0.5
+const FORM_ID = 'draft-helper-form'
+const POSITIONS = ['All', 'QB', 'RB', 'WR', 'TE']
+const FLEX_POSITIONS = ['RB', 'WR', 'TE']
 
 interface Draft {
   platform: Platform
@@ -124,15 +134,36 @@ function pickNumber(text: string): number | undefined {
   return Number.isInteger(number) && number > 0 ? number : undefined
 }
 
+function slotFor(position: string, needs: readonly string[]): string {
+  if (position === 'QB') return 'QB'
+  if (needs.includes(position)) return position
+  if (FLEX_POSITIONS.includes(position) && needs.includes('FLX')) return 'FLX'
+  return '–'
+}
+
+function suggestionKey(suggestion: Suggestion): string {
+  return `${suggestion.name}-${suggestion.nfl_team}`
+}
+
 interface DraftHelperProps {
   excluded: readonly string[]
   byes?: readonly string[]
   adjustments?: Readonly<Record<string, number>>
+  onRoster?: (roster: RosterGrid) => void
 }
 
-function DraftHelper({ excluded, byes = [], adjustments = {} }: DraftHelperProps) {
+const IGNORE = () => {}
+
+function DraftHelper({
+  excluded,
+  byes = [],
+  adjustments = {},
+  onRoster = IGNORE,
+}: DraftHelperProps) {
   const [draft, setDraft] = useState<Draft>(loadDraft)
   const [result, setResult] = useState<Result>({ status: 'idle' })
+  const [position, setPosition] = useState('All')
+  const [open, setOpen] = useState<string | null>(null)
 
   function update(change: Partial<Draft>) {
     const next = { ...draft, ...change }
@@ -155,6 +186,8 @@ function DraftHelper({ excluded, byes = [], adjustments = {} }: DraftHelperProps
         later_pick: pickNumber(current.laterPick),
       })
       setResult({ status: 'loaded', data })
+      setOpen(null)
+      onRoster(data.roster)
     } catch (error) {
       const message = error instanceof ApiError ? error.message : 'Something went wrong'
       setResult({ status: 'error', message })
@@ -186,178 +219,266 @@ function DraftHelper({ excluded, byes = [], adjustments = {} }: DraftHelperProps
     void runSuggestions(next)
   }
 
+  function reasons(suggestion: Suggestion): string[] {
+    return [
+      ...(byes.length > 0 && suggestion.wild_card_gain > 0
+        ? [wildCardReason(suggestion.wild_card_gain)]
+        : []),
+      ...suggestion.impacts.slice(0, REASONS_SHOWN).map(reason),
+    ]
+  }
+
+  const shown =
+    result.status === 'loaded'
+      ? result.data.suggestions.filter(
+          (suggestion) => position === 'All' || suggestion.position === position,
+        )
+      : []
+
   return (
     <section className="draft-helper" aria-labelledby="draft-helper-heading">
-      <h3 id="draft-helper-heading">Draft helper</h3>
-      <LiveDraftPicker onLoad={loadFromDraftKings} />
-      {draft.fromDraftKings && (
-        <p className="draft-helper-source">
-          Picks filled from DraftKings.{' '}
-          <button type="button" onClick={() => update({ fromDraftKings: false })}>
-            Edit by hand
-          </button>
-        </p>
-      )}
-      <form className="draft-helper-form" onSubmit={suggest}>
-        <label>
-          Site
-          <select
-            disabled={draft.fromDraftKings}
-            value={draft.platform}
-            onChange={(event) => update({ platform: event.target.value as Platform })}
-          >
-            <option value="DraftKings">DraftKings</option>
-            <option value="Underdog">Underdog</option>
-          </select>
-        </label>
-        <label>
-          My picks (one per line)
-          <textarea
-            rows={6}
-            readOnly={draft.fromDraftKings}
-            value={draft.picks}
-            onChange={(event) => update({ picks: event.target.value })}
-          />
-        </label>
-        <label>
-          Taken by others (optional)
-          <textarea
-            rows={6}
-            readOnly={draft.fromDraftKings}
-            value={draft.taken}
-            onChange={(event) => update({ taken: event.target.value })}
-          />
-        </label>
-        <label>
-          {`Stack ↔ Value (${draft.valueWeight})`}
-          <input
-            type="range"
-            min={0}
-            max={MAX_VALUE_WEIGHT}
-            step={0.25}
-            value={draft.valueWeight}
-            onChange={(event) => update({ valueWeight: Number(event.target.value) })}
-          />
-        </label>
-        <label>
-          {`Matchup odds (${draft.oddsWeight})`}
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.25}
-            value={draft.oddsWeight}
-            onChange={(event) => update({ oddsWeight: Number(event.target.value) })}
-          />
-        </label>
-        <label>
-          My pick after this one (optional)
-          <input
-            type="number"
-            min={1}
-            inputMode="numeric"
-            value={draft.laterPick}
-            onChange={(event) => update({ laterPick: event.target.value })}
-          />
-        </label>
-        <button type="submit" disabled={result.status === 'loading'}>
-          Suggest picks
-        </button>
-      </form>
+      <h3 id="draft-helper-heading" className="visually-hidden">
+        Draft helper
+      </h3>
+      <div className="draft-layout">
+        <div className="draft-side">
+          <LiveDraftPicker onLoad={loadFromDraftKings} />
+          {draft.fromDraftKings && (
+            <p className="draft-helper-source">
+              Picks filled from DraftKings.{' '}
+              <button
+                type="button"
+                className="button-link"
+                onClick={() => update({ fromDraftKings: false })}
+              >
+                Edit by hand
+              </button>
+            </p>
+          )}
+          {result.status === 'loaded' && <MyTeam roster={result.data.roster} />}
+          <form id={FORM_ID} className="draft-helper-form" onSubmit={suggest}>
+            <details className="draft-helper-section" open={!draft.fromDraftKings}>
+              <summary>Picks</summary>
+              <label>
+                Site
+                <select
+                  disabled={draft.fromDraftKings}
+                  value={draft.platform}
+                  onChange={(event) => update({ platform: event.target.value as Platform })}
+                >
+                  <option value="DraftKings">DraftKings</option>
+                  <option value="Underdog">Underdog</option>
+                </select>
+              </label>
+              <label>
+                My picks (one per line)
+                <textarea
+                  rows={6}
+                  readOnly={draft.fromDraftKings}
+                  value={draft.picks}
+                  onChange={(event) => update({ picks: event.target.value })}
+                />
+              </label>
+              <label>
+                Taken by others (optional)
+                <textarea
+                  rows={4}
+                  readOnly={draft.fromDraftKings}
+                  value={draft.taken}
+                  onChange={(event) => update({ taken: event.target.value })}
+                />
+              </label>
+              <label>
+                My pick after this one (optional)
+                <input
+                  type="number"
+                  min={1}
+                  inputMode="numeric"
+                  value={draft.laterPick}
+                  onChange={(event) => update({ laterPick: event.target.value })}
+                />
+              </label>
+            </details>
+            <details className="draft-helper-section">
+              <summary>Weighting</summary>
+              <label>
+                Stack or value
+                <input
+                  type="range"
+                  min={0}
+                  max={MAX_VALUE_WEIGHT}
+                  step={0.25}
+                  value={draft.valueWeight}
+                  onChange={(event) => update({ valueWeight: Number(event.target.value) })}
+                />
+                <span className="range-ends">
+                  <span>more stacking</span>
+                  <span>best player</span>
+                </span>
+              </label>
+              <label>
+                Super Bowl matchup odds
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.25}
+                  value={draft.oddsWeight}
+                  onChange={(event) => update({ oddsWeight: Number(event.target.value) })}
+                />
+                <span className="range-ends">
+                  <span>ignore</span>
+                  <span>lean on them</span>
+                </span>
+              </label>
+            </details>
+          </form>
+        </div>
 
-      {result.status === 'error' && <p role="alert">{result.message}</p>}
-      {result.status === 'loaded' && (
-        <>
-          {result.data.unknown.length > 0 && (
-            <p className="draft-helper-unknown">
-              {`Not on the ADP tab: ${result.data.unknown.join(', ')}`}
-            </p>
-          )}
-          <MyTeam roster={result.data.roster} />
-          {byes.length > 0 && (
-            <p className="draft-helper-wild-card">
-              {`Wild Card lineup: ${result.data.wild_card.filled}/${result.data.wild_card.slots} filled · ${players(result.data.wild_card.bye_players)} on bye teams`}
-            </p>
-          )}
-          {byes.length > 0 && result.data.wild_card.bye_players > result.data.wild_card.bye_cap && (
-            <p role="alert" className="draft-helper-warning">
-              {`${players(result.data.wild_card.bye_players)} on bye teams (cap ${result.data.wild_card.bye_cap}): make sure you can fill a Wild Card lineup`}
-            </p>
-          )}
-          {draft.oddsWeight > 0 && (
-            <p className="draft-helper-ownership">
-              {result.data.super_bowl_odds_fetched_at
-                ? `Combos weighted by Super Bowl odds from ESPN at ${ownershipTime(result.data.super_bowl_odds_fetched_at)}.`
-                : 'Super Bowl odds unavailable, so combos are not weighted.'}
-            </p>
-          )}
-          <p className="draft-helper-ownership">
-            {result.data.ownership_fetched_at
-              ? `DK own % from the draft loaded at ${ownershipTime(result.data.ownership_fetched_at)}.`
-              : 'Load a DraftKings draft to see DK own %.'}
-          </p>
-          <p className="draft-helper-ownership">
-            {result.data.field_drafts > 0
-              ? `Field % is how often each player went in the ${drafts(result.data.field_drafts)} you loaded.`
-              : 'Field % fills in once a draft you loaded has finished.'}
-          </p>
-          <div className="combo-grid-scroll">
-            <table className="suggestions" aria-label="Suggested picks">
-              <thead>
-                <tr>
-                  <th scope="col">Player</th>
-                  <th scope="col">Pos</th>
-                  <th scope="col">Team</th>
-                  <th scope="col">ADP</th>
-                  <th scope="col">DK own %</th>
-                  <th scope="col">Field %</th>
-                  <th scope="col">My exp %</th>
-                  <th scope="col">Score</th>
-                  <th scope="col">Why</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.data.suggestions.map((suggestion) => (
-                  <tr key={`${suggestion.name}-${suggestion.nfl_team}`}>
-                    <th scope="row">
-                      {suggestion.name}
-                      {byes.length > 0 && suggestion.on_bye && (
-                        <span className="suggestion-bye">bye</span>
-                      )}
-                      {suggestion.can_wait && (
-                        <span className="suggestion-wait">
-                          {`likely there at pick ${draft.laterPick}`}
-                        </span>
-                      )}
-                    </th>
-                    <td>{suggestion.position}</td>
-                    <td>{suggestion.nfl_team}</td>
-                    <td>{suggestion.adp?.toFixed(1) ?? '–'}</td>
-                    <td>
-                      {suggestion.ownership === null ? '–' : `${suggestion.ownership.toFixed(1)}%`}
-                    </td>
-                    <td>
-                      {suggestion.field_ownership === null
-                        ? '–'
-                        : percent(suggestion.field_ownership)}
-                    </td>
-                    <td>{percent(suggestion.exposure)}</td>
-                    <td>{suggestion.score.toFixed(2)}</td>
-                    <td>
-                      {[
-                        ...(byes.length > 0 && suggestion.wild_card_gain > 0
-                          ? [wildCardReason(suggestion.wild_card_gain)]
-                          : []),
-                        ...suggestion.impacts.slice(0, REASONS_SHOWN).map(reason),
-                      ].join('; ')}
-                    </td>
-                  </tr>
+        <section className="draft-suggestions" aria-labelledby="suggestions-heading">
+          <div className="draft-suggestions-header">
+            <h3 id="suggestions-heading">
+              Suggested picks <a href="#combo-grid-heading">combo grid ↓</a>
+            </h3>
+            <div className="draft-suggestions-actions">
+              <div className="segmented" role="group" aria-label="Position">
+                {POSITIONS.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={position === name}
+                    onClick={() => setPosition(name)}
+                  >
+                    {name}
+                  </button>
                 ))}
-              </tbody>
-            </table>
+              </div>
+              <button
+                type="submit"
+                form={FORM_ID}
+                className="button-primary"
+                disabled={result.status === 'loading'}
+              >
+                Suggest picks
+              </button>
+            </div>
           </div>
-        </>
-      )}
+
+          {result.status === 'idle' && (
+            <p className="playoff-muted">
+              Load a DraftKings draft, or type your picks under Picks, then Suggest picks.
+            </p>
+          )}
+          {result.status === 'error' && <p role="alert">{result.message}</p>}
+          {result.status === 'loaded' && (
+            <>
+              {result.data.unknown.length > 0 && (
+                <p className="draft-helper-unknown">
+                  {`Not on the ADP tab: ${result.data.unknown.join(', ')}`}
+                </p>
+              )}
+              {byes.length > 0 && (
+                <p className="draft-helper-wild-card">
+                  {`Wild Card lineup: ${result.data.wild_card.filled}/${result.data.wild_card.slots} filled · ${players(result.data.wild_card.bye_players)} on bye teams`}
+                </p>
+              )}
+              {byes.length > 0 &&
+                result.data.wild_card.bye_players > result.data.wild_card.bye_cap && (
+                  <p role="alert" className="draft-helper-warning">
+                    {`${players(result.data.wild_card.bye_players)} on bye teams (cap ${result.data.wild_card.bye_cap}): make sure you can fill a Wild Card lineup`}
+                  </p>
+                )}
+              <div className="combo-grid-scroll">
+                <table className="suggestions" aria-label="Suggested picks">
+                  <thead>
+                    <tr>
+                      <th scope="col">Player</th>
+                      <th scope="col">Slot</th>
+                      <th scope="col">ADP</th>
+                      <th scope="col">Score</th>
+                      <th scope="col">DK own</th>
+                      <th scope="col">Field</th>
+                      <th scope="col">Mine</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((suggestion, index) => {
+                      const key = suggestionKey(suggestion)
+                      const isOpen = open === null ? index === 0 : open === key
+                      return (
+                        <Fragment key={key}>
+                          <tr className={index === 0 ? 'suggestion-top' : undefined}>
+                            <th scope="row">
+                              <button
+                                type="button"
+                                className="suggestion-name"
+                                aria-expanded={isOpen}
+                                onClick={() => setOpen(isOpen ? '' : key)}
+                              >
+                                {suggestion.name}
+                              </button>
+                              <span className="playoff-muted">
+                                {` ${suggestion.position}, ${suggestion.nfl_team}`}
+                              </span>
+                              {byes.length > 0 && suggestion.on_bye && (
+                                <span className="suggestion-bye">bye</span>
+                              )}
+                              {suggestion.can_wait && (
+                                <span className="suggestion-wait">
+                                  {`likely there at pick ${draft.laterPick}`}
+                                </span>
+                              )}
+                            </th>
+                            <td>{slotFor(suggestion.position, result.data.roster.needs)}</td>
+                            <td>{suggestion.adp?.toFixed(1) ?? '–'}</td>
+                            <td className="suggestion-score">{suggestion.score.toFixed(2)}</td>
+                            <td>
+                              {suggestion.ownership === null
+                                ? '–'
+                                : `${suggestion.ownership.toFixed(1)}%`}
+                            </td>
+                            <td>
+                              {suggestion.field_ownership === null
+                                ? '–'
+                                : percent(suggestion.field_ownership)}
+                            </td>
+                            <td>{percent(suggestion.exposure)}</td>
+                          </tr>
+                          {isOpen && (
+                            <tr className="suggestion-why">
+                              <td colSpan={7}>{reasons(suggestion).join('; ')}</td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <p className="playoff-muted suggestion-notes">
+                {[
+                  'Click a player to see which combos he gets you closer to.',
+                  draft.oddsWeight > 0
+                    ? result.data.super_bowl_odds_fetched_at
+                      ? `Combos weighted by Super Bowl odds from ESPN at ${ownershipTime(result.data.super_bowl_odds_fetched_at)}.`
+                      : 'Super Bowl odds unavailable, so combos are not weighted.'
+                    : null,
+                  result.data.ownership_fetched_at
+                    ? `DK own % from the draft loaded at ${ownershipTime(result.data.ownership_fetched_at)}.`
+                    : 'Load a DraftKings draft to see DK own %.',
+                  result.data.field_drafts > 0
+                    ? `Field % is how often each player went in the ${drafts(result.data.field_drafts)} you loaded.`
+                    : 'Field % fills in once a draft you loaded has finished.',
+                ]
+                  .filter((line) => line !== null)
+                  .map((line) => (
+                    <span key={line}>{line} </span>
+                  ))}
+              </p>
+            </>
+          )}
+        </section>
+      </div>
     </section>
   )
 }
