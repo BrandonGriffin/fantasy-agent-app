@@ -1,3 +1,4 @@
+import asyncio
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable
 from contextlib import suppress
@@ -20,6 +21,13 @@ from fantasy_api.best_ball.models import (
     Platform,
     SheetFill,
 )
+from fantasy_api.best_ball.odds import (
+    MAX_ADJUSTMENT,
+    Forecast,
+    PlayoffOddsResponse,
+    forecast,
+    odds_response,
+)
 from fantasy_api.best_ball.ownership import OwnershipSnapshot
 from fantasy_api.best_ball.playoff import (
     PlayoffCombosResponse,
@@ -34,6 +42,7 @@ from fantasy_api.cache import Cached, RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.sources import draftkings
 from fantasy_api.sources.draftkings_replay import ReplayTransport
+from fantasy_api.sources.espn import EspnError
 from fantasy_api.sources.google_sheet import SheetError
 
 router = APIRouter(prefix="/best-ball", tags=["best-ball"])
@@ -370,4 +379,82 @@ async def _read_playoff_sheet(
     except SheetError as err:
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, f"could not read the playoff sheet: {err}"
+        ) from err
+
+
+def playoff_odds(request: Request) -> RefreshableCache[Forecast]:
+    cache: RefreshableCache[Forecast] = request.app.state.playoff_odds
+    return cache
+
+
+@router.get("/playoff/odds")
+async def get_playoff_odds(
+    cache: Annotated[RefreshableCache[Forecast], Depends(playoff_odds)],
+    adjust: Annotated[
+        list[str] | None,
+        Query(
+            description="Points to add to a team's rating and lines, e.g. adjust=KC:-3 "
+            "for an injured quarterback. Re-simulates instead of using the cached odds."
+        ),
+    ] = None,
+) -> PlayoffOddsResponse:
+    """Each team's odds of the playoffs, the bye and the Super Bowl, and Super Bowl matchups."""
+
+    adjustments = _adjustments(adjust or [])
+    cached = await _read_forecast(cache.get)
+    if adjustments:
+        base = cached.value
+        adjusted = await asyncio.to_thread(
+            forecast, base.season, base.games, adjustments, runs=base.odds.runs
+        )
+        cached = Cached(adjusted, cached.fetched_at)
+    return odds_response(cached)
+
+
+@router.post("/playoff/odds/refresh")
+async def refresh_playoff_odds(
+    cache: Annotated[RefreshableCache[Forecast], Depends(playoff_odds)],
+) -> PlayoffOddsResponse:
+    """Fetch the schedule, scores and lines from ESPN again and re-simulate."""
+
+    return odds_response(await _read_forecast(cache.refresh))
+
+
+def _adjustments(raw: Iterable[str]) -> dict[str, float]:
+    adjustments: dict[str, float] = {}
+    for item in raw:
+        team, _, points = item.partition(":")
+        team = team.strip().upper()
+        try:
+            value = float(points)
+        except ValueError:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"adjust={item!r}: expected TEAM:points, e.g. KC:-3",
+            ) from None
+        if not -MAX_ADJUSTMENT <= value <= MAX_ADJUSTMENT:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"adjust={item!r}: keep adjustments within {MAX_ADJUSTMENT:g} points",
+            )
+        if team in adjustments:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, f"adjust: {team} is listed twice"
+            )
+        adjustments[team] = value
+    try:
+        combos.check_teams(adjustments)
+    except ValueError as err:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
+    return dict(sorted(adjustments.items()))
+
+
+async def _read_forecast(
+    read: Callable[[], Awaitable[Cached[Forecast]]],
+) -> Cached[Forecast]:
+    try:
+        return await read()
+    except EspnError as err:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"could not load the schedule from ESPN: {err}"
         ) from err

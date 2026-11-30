@@ -1,0 +1,161 @@
+{
+  "week": {
+    "number": 13
+  },
+  "events": [
+    {
+      "id": "401873096",
+      "date": "2026-12-04T01:15Z",
+      "name": "Kansas City Chiefs at Los Angeles Rams",
+      "shortName": "KC @ LAR",
+      "week": {
+        "number": 13
+      },
+      "competitions": [
+        {
+          "id": "401873096",
+          "neutralSite": false,
+          "venue": {
+            "fullName": "SoFi Stadium"
+          },
+          "competitors": [
+            {
+              "id": "14",
+              "homeAway": "home",
+              "score": "0",
+              "team": {
+                "id": "14",
+                "abbreviation": "LAR",
+                "displayName": "Los Angeles Rams"
+              }
+            },
+            {
+              "id": "12",
+              "homeAway": "away",
+              "score": "0",
+              "team": {
+                "id": "12",
+                "abbreviation": "KC",
+                "displayName": "Kansas City Chiefs"
+              }
+            }
+          ],
+          "odds": [
+            {
+              "provider": {
+                "id": "100",
+                "name": "DraftKings"
+              },
+              "details": "KC -2.5",
+              "overUnder": 43.5,
+              "spread": 2.5,
+              "awayTeamOdds": {
+                "favorite": true,
+                "underdog": false,
+                "team": {
+                  "id": "12",
+                  "abbreviation": "KC",
+                  "displayName": "Kansas City Chiefs"
+                }
+              },
+              "homeTeamOdds": {
+                "favorite": false,
+                "underdog": true,
+                "team": {
+                  "id": "14",
+                  "abbreviation": "LAR",
+                  "displayName": "Los Angeles Rams"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "status": {
+        "type": {
+          "id": "1",
+          "name": "STATUS_SCHEDULED",
+          "state": "pre",
+          "completed": false
+        }
+      }
+    },
+    {
+      "id": "401873108",
+      "date": "2026-12-08T01:15Z",
+      "name": "Dallas Cowboys at Seattle Seahawks",
+      "shortName": "DAL @ SEA",
+      "week": {
+        "number": 13
+      },
+      "competitions": [
+        {
+          "id": "401873108",
+          "neutralSite": false,
+          "venue": {
+            "fullName": "Lumen Field"
+          },
+          "competitors": [
+            {
+              "id": "26",
+              "homeAway": "home",
+              "score": "0",
+              "team": {
+                "id": "26",
+                "abbreviation": "SEA",
+                "displayName": "Seattle Seahawks"
+              }
+            },
+            {
+              "id": "6",
+              "homeAway": "away",
+              "score": "0",
+              "team": {
+                "id": "6",
+                "abbreviation": "DAL",
+                "displayName": "Dallas Cowboys"
+              }
+            }
+          ],
+          "odds": [
+            {
+              "provider": {
+                "id": "100",
+                "name": "DraftKings"
+              },
+              "details": "SEA -6.5",
+              "overUnder": 51.5,
+              "spread": -6.5,
+              "awayTeamOdds": {
+                "favorite": false,
+                "underdog": true,
+                "team": {
+                  "id": "6",
+                  "abbreviation": "DAL",
+                  "displayName": "Dallas Cowboys"
+                }
+              },
+              "homeTeamOdds": {
+                "favorite": true,
+                "underdog": false,
+                "team": {
+                  "id": "26",
+                  "abbreviation": "SEA",
+                  "displayName": "Seattle Seahawks"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "status": {
+        "type": {
+          "id": "1",
+          "name": "STATUS_SCHEDULED",
+          "state": "pre",
+          "completed": false
+        }
+      }
+    }
+  ]
+}

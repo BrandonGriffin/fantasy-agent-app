@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 
 from fantasy_api.best_ball.draft_store import draft_store
+from fantasy_api.best_ball.odds import playoff_odds_cache
 from fantasy_api.best_ball.playoff import playoff_sheet_cache
 from fantasy_api.best_ball.roster_fill import roster_filler
 from fantasy_api.best_ball.routes import router as best_ball_router
@@ -15,6 +16,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.playoff_sheet = playoff_sheet_cache(settings)
     app.state.draft_store = draft_store(settings)
     app.state.roster_filler = roster_filler(settings)
+    app.state.playoff_odds = playoff_odds_cache()
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
