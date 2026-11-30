@@ -429,4 +429,20 @@ describe('DraftHelper', () => {
 
     expect(await screen.findByText('Stacking KC')).toBeInTheDocument()
   })
+
+  it('puts my team above the suggested picks', async () => {
+    stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const team = await screen.findByRole('table', { name: 'My team' })
+    const suggestions = screen.getByRole('table', { name: 'Suggested picks' })
+    const section = screen.getByRole('region', { name: /Suggested picks/ })
+    expect(section).toContainElement(team)
+    expect(
+      team.compareDocumentPosition(suggestions) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
 })

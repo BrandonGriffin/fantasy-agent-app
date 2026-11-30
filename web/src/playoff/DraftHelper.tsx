@@ -255,7 +255,6 @@ function DraftHelper({
               </button>
             </p>
           )}
-          {result.status === 'loaded' && <MyTeam roster={result.data.roster} />}
           <form id={FORM_ID} className="draft-helper-form" onSubmit={suggest}>
             <details className="draft-helper-section" open={!draft.fromDraftKings}>
               <summary>Picks</summary>
@@ -336,6 +335,7 @@ function DraftHelper({
         </div>
 
         <section className="draft-suggestions" aria-labelledby="suggestions-heading">
+          {result.status === 'loaded' && <MyTeam roster={result.data.roster} />}
           <div className="draft-suggestions-header">
             <h3 id="suggestions-heading">
               Suggested picks <a href="#combo-grid-heading">combo grid ↓</a>
