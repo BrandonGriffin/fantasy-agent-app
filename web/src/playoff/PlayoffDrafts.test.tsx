@@ -267,4 +267,28 @@ describe('PlayoffDrafts', () => {
       await screen.findByText('Sheet row 44: Entry Fee: not a dollar amount'),
     ).toBeInTheDocument()
   })
+
+  it('remembers rating adjustments and asks for odds with them', async () => {
+    const fetch = stubApi(combosApi())
+
+    const { unmount } = render(<PlayoffDrafts />)
+    await screen.findByRole('table', { name: 'AFC QB, NFC partner' })
+    fireEvent.change(screen.getByLabelText('Team'), { target: { value: 'KC' } })
+    fireEvent.change(screen.getByLabelText('Points'), { target: { value: '-3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Adjust' }))
+
+    expect(JSON.parse(localStorage.getItem('playoff-odds-adjustments') ?? '{}')).toEqual({ KC: -3 })
+    unmount()
+    render(<PlayoffDrafts />)
+
+    await waitFor(() =>
+      expect(
+        fetch.mock.calls
+          .map(([input]) => new URL(input, 'http://localhost'))
+          .filter((url) => url.pathname === '/best-ball/playoff/odds')
+          .at(-1)
+          ?.searchParams.getAll('adjust'),
+      ).toEqual(['KC:-3']),
+    )
+  })
 })

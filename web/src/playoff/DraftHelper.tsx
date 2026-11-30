@@ -123,9 +123,10 @@ function pickNumber(text: string): number | undefined {
 interface DraftHelperProps {
   excluded: readonly string[]
   byes?: readonly string[]
+  adjustments?: Readonly<Record<string, number>>
 }
 
-function DraftHelper({ excluded, byes = [] }: DraftHelperProps) {
+function DraftHelper({ excluded, byes = [], adjustments = {} }: DraftHelperProps) {
   const [draft, setDraft] = useState<Draft>(loadDraft)
   const [result, setResult] = useState<Result>({ status: 'idle' })
 
@@ -146,6 +147,7 @@ function DraftHelper({ excluded, byes = [] }: DraftHelperProps) {
         byes: [...byes],
         value_weight: current.valueWeight,
         odds_weight: current.oddsWeight,
+        adjustments: { ...adjustments },
         later_pick: pickNumber(current.laterPick),
       })
       setResult({ status: 'loaded', data })

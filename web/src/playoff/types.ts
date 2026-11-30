@@ -62,6 +62,7 @@ export interface SuggestionsRequest {
   byes: string[]
   value_weight: number
   odds_weight: number
+  adjustments: Record<string, number>
   later_pick?: number
 }
 

@@ -43,8 +43,14 @@ export async function refreshPlayoffSheet(): Promise<void> {
   await request('/best-ball/playoff/refresh', { method: 'POST' })
 }
 
-export async function fetchPlayoffOdds(): Promise<PlayoffOdds> {
-  const response = await request('/best-ball/playoff/odds')
+export async function fetchPlayoffOdds(
+  adjustments: Readonly<Record<string, number>> = {},
+): Promise<PlayoffOdds> {
+  const params = new URLSearchParams(
+    Object.entries(adjustments).map(([team, points]) => ['adjust', `${team}:${points}`]),
+  )
+  const query = params.size > 0 ? `?${params}` : ''
+  const response = await request(`/best-ball/playoff/odds${query}`)
   return (await response.json()) as PlayoffOdds
 }
 

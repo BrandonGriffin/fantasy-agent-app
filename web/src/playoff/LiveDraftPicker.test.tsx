@@ -151,6 +151,7 @@ describe('LiveDraftPicker', () => {
       byes: [],
       value_weight: 1,
       odds_weight: 0.5,
+      adjustments: {},
       later_pick: 12,
     })
   })
