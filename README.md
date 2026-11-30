@@ -18,6 +18,27 @@ uv run uvicorn fantasy_api.main:create_app --factory --reload
 
 Health check: `curl localhost:8000/healthz` -> `{"status":"ok"}`
 
+## Weekly league sync (run from `api/`)
+
+Refreshes every regular-season league's standings from DraftKings, stores each newly finished
+week, and simulates advance odds for it. The Leaderboards page reads only what this stores. Run it
+once a week after Monday night's games:
+
+```bash
+uv run sync-leagues                # refresh from DraftKings, then store new weeks
+uv run sync-leagues --no-refresh   # use stored responses; only fetch what was never fetched
+```
+
+Needs `BEST_BALL_DB`, `DRAFTKINGS_COOKIE`, `DRAFTKINGS_USER_KEY` and `DRAFTKINGS_DRAFT_GROUP_IDS`
+in `api/.env`. A rejected cookie stops the sync before anything is replaced. A full run is about
+two requests per league plus one per new week, paced so DraftKings isn't hammered.
+
+To run it automatically every Tuesday at 8 AM on Windows:
+
+```powershell
+schtasks /Create /TN "Fantasy league sync" /SC WEEKLY /D TUE /ST 08:00 /TR "cmd /c cd /d E:\Developmentantasy-agent-apppi && uv run sync-leagues >> data\sync.log 2>&1"
+```
+
 ## Checks (run from `api/`, not the repo root)
 
 ```bash

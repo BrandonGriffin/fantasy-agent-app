@@ -9,6 +9,7 @@ writes here.
 import json
 import sqlite3
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -227,3 +228,116 @@ def signature(path: Path) -> tuple[int, int, int]:
         [(weeks,)] = db.execute("SELECT count(*) FROM weekly_scores")
         [(odds,)] = db.execute("SELECT count(*) FROM odds_history")
     return fetched, weeks, odds
+
+
+def save_responses(path: Path, responses: Sequence[tuple[str, str]], fetched_ms: int) -> None:
+    with closing(connect(path)) as db, db:
+        db.executemany(
+            "INSERT OR REPLACE INTO dk_responses (cache_key, body, fetched_at) VALUES (?, ?, ?)",
+            [(key, body, fetched_ms) for key, body in responses],
+        )
+
+
+def stored_response(path: Path, key: str) -> str | None:
+    with closing(connect(path)) as db:
+        row = db.execute("SELECT body FROM dk_responses WHERE cache_key = ?", (key,)).fetchone()
+    return None if row is None else str(row[0])
+
+
+def advancing_spots(path: Path, league_id: int) -> int | None:
+    with closing(connect(path)) as db:
+        row = db.execute(
+            "SELECT advancing_spots FROM leagues WHERE league_id = ?", (league_id,)
+        ).fetchone()
+    return None if row is None else int(row[0] or 2)
+
+
+def add_league(
+    path: Path, league_id: int, contest_name: str, season: int, size: int, spots: int
+) -> None:
+    with closing(connect(path)) as db, db:
+        db.execute(
+            "INSERT OR IGNORE INTO leagues"
+            " (league_id, contest_name, season, league_size, advancing_spots)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (league_id, contest_name, season, size, spots),
+        )
+
+
+def stored_weeks(path: Path, league_id: int) -> set[int]:
+    """The weekly contest IDs already stored for a league."""
+    with closing(connect(path)) as db:
+        rows = db.execute(
+            "SELECT DISTINCT weekly_contest_id FROM weekly_scores WHERE league_id = ?",
+            (league_id,),
+        ).fetchall()
+    return {int(row[0]) for row in rows}
+
+
+def add_week(
+    path: Path,
+    league_id: int,
+    weekly_contest_id: int,
+    rows: Sequence[tuple[int, str, str, float, int | None]],
+) -> None:
+    """One finalized week, all teams together or none: (week, entry key, user, points, rank)."""
+    with closing(connect(path)) as db, db:
+        db.executemany(
+            "INSERT OR IGNORE INTO weekly_scores"
+            " (league_id, weekly_contest_id, week_number, entry_key, user_name, points,"
+            " weekly_rank) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [(league_id, weekly_contest_id, *row) for row in rows],
+        )
+
+
+def synced_week_numbers(path: Path, league_id: int) -> list[int]:
+    with closing(connect(path)) as db:
+        rows = db.execute(
+            "SELECT DISTINCT week_number FROM weekly_scores WHERE league_id = ?"
+            " ORDER BY week_number",
+            (league_id,),
+        ).fetchall()
+    return [int(row[0]) for row in rows]
+
+
+def odds_weeks(path: Path, league_id: int) -> set[int]:
+    with closing(connect(path)) as db:
+        rows = db.execute(
+            "SELECT DISTINCT week_number FROM odds_history WHERE league_id = ?", (league_id,)
+        ).fetchall()
+    return {int(row[0]) for row in rows}
+
+
+def scores_through_week(path: Path, league_id: int, week: int) -> dict[str, list[float]]:
+    """Each team's weekly points up to and including `week`."""
+    scores: dict[str, list[float]] = defaultdict(list)
+    with closing(connect(path)) as db:
+        for user, points in db.execute(
+            "SELECT user_name, points FROM weekly_scores"
+            " WHERE league_id = ? AND week_number <= ? ORDER BY week_number",
+            (league_id, week),
+        ):
+            scores[user].append(points)
+    return dict(scores)
+
+
+def season_week_stats(path: Path, season: int, week: int) -> tuple[int, float, float]:
+    """(team-weeks, mean, population variance) of every stored week up to `week` this season."""
+    with closing(connect(path)) as db:
+        [(count, mean, square)] = db.execute(
+            "SELECT count(*), avg(points), avg(points * points) FROM weekly_scores"
+            " JOIN leagues USING (league_id) WHERE season = ? AND week_number <= ?",
+            (season, week),
+        ).fetchall()
+    if not count:
+        return 0, 0.0, 0.0
+    return int(count), float(mean), max(float(square) - float(mean) ** 2, 0.0)
+
+
+def add_week_odds(path: Path, league_id: int, week: int, odds: Mapping[str, float]) -> None:
+    with closing(connect(path)) as db, db:
+        db.executemany(
+            "INSERT OR IGNORE INTO odds_history (league_id, week_number, user_name, advance_odds)"
+            " VALUES (?, ?, ?, ?)",
+            [(league_id, week, user, value) for user, value in odds.items()],
+        )
