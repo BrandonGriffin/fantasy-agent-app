@@ -222,3 +222,35 @@
 .draft-helper-warning {
   font-weight: 600;
 }
+
+.my-team-grid {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.my-team-grid caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 0.25rem;
+}
+
+.my-team-grid th,
+.my-team-grid td {
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--rule);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.my-team-grid td:not(:empty) {
+  background: var(--low-bg);
+}
+
+.my-team-open th {
+  color: var(--gap-border);
+}
+
+.my-team-needs {
+  margin-top: -1rem;
+  font-weight: 600;
+}

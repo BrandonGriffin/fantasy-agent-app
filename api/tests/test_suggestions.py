@@ -10,8 +10,11 @@ from fantasy_api.best_ball.suggestions import (
     IDEAL_BONUS,
     WILD_CARD_BONUS,
     PairImpact,
+    RosterGrid,
+    RosterSpot,
     Suggestion,
     WildCardLineup,
+    roster_grid,
     suggest_picks,
     wild_card_lineup,
 )
@@ -278,3 +281,83 @@ def test_without_byes_wild_card_slots_are_reported_but_not_scored() -> None:
 def test_unknown_bye_teams_are_rejected() -> None:
     with pytest.raises(ValueError, match="XYZ"):
         suggest_picks(Platform.DRAFTKINGS, [], [], byes={"XYZ"})
+
+
+def names(grid: RosterGrid) -> list[tuple[str, list[str]]]:
+    return [(row.slot, [spot.name for spot in row.players]) for row in grid.rows]
+
+
+def test_the_roster_grid_puts_each_pick_in_a_lineup_slot_under_its_team() -> None:
+    grid = roster_grid(Platform.DRAFTKINGS, [BARKLEY, MAHOMES, KELCE, WORTHY, BROWN, SMITH])
+
+    assert grid.teams == ["PHI", "KC"]
+    assert names(grid) == [
+        ("QB", ["Patrick Mahomes"]),
+        ("RB", ["Saquon Barkley"]),
+        ("WR", ["Xavier Worthy"]),
+        ("WR", ["A.J. Brown"]),
+        ("TE", ["Travis Kelce"]),
+        ("FLX", ["DeVonta Smith"]),
+    ]
+    assert grid.rows[1].players == [RosterSpot("Saquon Barkley", "RB", "PHI")]
+    assert grid.needs == []
+
+
+def test_the_roster_grid_lists_open_slots_as_needs() -> None:
+    grid = roster_grid(Platform.DRAFTKINGS, [MAHOMES, WORTHY])
+
+    assert grid.needs == ["RB", "WR", "TE", "FLX"]
+
+
+def test_players_from_other_teams_in_the_same_conference_share_a_slot() -> None:
+    mccaffrey = player("Christian McCaffrey", "RB", "SF")
+    charbonnet = player("Zach Charbonnet", "RB", "SEA")
+
+    grid = roster_grid(Platform.DRAFTKINGS, [mccaffrey, charbonnet])
+
+    assert names(grid)[1] == ("RB", ["Christian McCaffrey", "Zach Charbonnet"])
+    assert grid.needs == ["QB", "WR", "WR", "TE", "FLX"]
+
+
+def test_a_player_who_could_play_in_the_same_super_bowl_takes_the_next_slot() -> None:
+    walker = player("Kenneth Walker", "RB", "SEA")
+    hunt = player("Kareem Hunt", "RB", "KC")
+
+    grid = roster_grid(Platform.DRAFTKINGS, [BARKLEY, PACHECO, walker, hunt])
+
+    assert names(grid)[1] == ("RB", ["Saquon Barkley", "Kenneth Walker"])
+    assert names(grid)[-1] == ("FLX", ["Isiah Pacheco", "Kareem Hunt"])
+
+
+def test_every_qb_goes_in_the_qb_slot() -> None:
+    allen = player("Josh Allen", "QB", "BUF")
+
+    grid = roster_grid(Platform.DRAFTKINGS, [MAHOMES, HURTS, allen])
+
+    assert names(grid)[0] == ("QB", ["Patrick Mahomes", "Jalen Hurts", "Josh Allen"])
+    assert names(grid)[-1] == ("FLX", [])
+
+
+def test_players_who_cannot_start_are_left_out() -> None:
+    grid = roster_grid(Platform.DRAFTKINGS, [KICKER])
+
+    assert grid.teams == []
+    assert all(row.players == [] for row in grid.rows)
+
+
+def test_underdog_receivers_fill_its_wr_te_slots() -> None:
+    grid = roster_grid(Platform.UNDERDOG, [KELCE, WORTHY, GOEDERT])
+
+    assert names(grid) == [
+        ("QB", []),
+        ("RB", []),
+        ("W/T", ["Travis Kelce"]),
+        ("W/T", ["Xavier Worthy"]),
+        ("FLX", ["Dallas Goedert"]),
+    ]
+
+
+def test_a_player_without_a_team_is_listed_as_a_free_agent() -> None:
+    grid = roster_grid(Platform.DRAFTKINGS, [FREE_AGENT])
+
+    assert grid.teams == ["FA"]

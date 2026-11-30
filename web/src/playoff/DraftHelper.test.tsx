@@ -8,6 +8,18 @@ const RESPONSE: SuggestionsResponse = {
   unknown: [],
   ownership_fetched_at: null,
   wild_card: { filled: 4, slots: 6, bye_players: 2, bye_cap: 3 },
+  roster: {
+    teams: ['KC', 'PHI'],
+    rows: [
+      { slot: 'QB', players: [{ name: 'Patrick Mahomes', position: 'QB', nfl_team: 'KC' }] },
+      { slot: 'RB', players: [{ name: 'Saquon Barkley', position: 'RB', nfl_team: 'PHI' }] },
+      { slot: 'WR', players: [] },
+      { slot: 'WR', players: [] },
+      { slot: 'TE', players: [{ name: 'Travis Kelce', position: 'TE', nfl_team: 'KC' }] },
+      { slot: 'FLX', players: [] },
+    ],
+    needs: ['WR', 'WR', 'FLX'],
+  },
   suggestions: [
     {
       name: 'DeVonta Smith',
@@ -231,5 +243,35 @@ describe('DraftHelper', () => {
     const table = await screen.findByRole('table', { name: 'Suggested picks' })
     expect(screen.queryByText(/Wild Card lineup/)).not.toBeInTheDocument()
     expect(table).not.toHaveTextContent('Wild Card starter')
+  })
+
+  it('lays out my team by lineup slot and NFL team, with the slots still open', async () => {
+    stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes\nSaquon Barkley')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'My team' })
+    const [header, qb, rb] = within(table).getAllByRole('row')
+    const cells = (row: HTMLElement) =>
+      Array.from(row.querySelectorAll('th, td'), (cell) => cell.textContent)
+    expect(cells(header)).toEqual(['Slot', 'KC', 'PHI'])
+    expect(cells(qb)).toEqual(['QB', 'Patrick Mahomes', ''])
+    expect(cells(rb)).toEqual(['RB', '', 'Saquon Barkley'])
+    expect(screen.getByText('Needs: WR, WR, FLX')).toBeInTheDocument()
+  })
+
+  it('shows no team table before any pick is on the ADP tab', async () => {
+    stubSuggestions(async () =>
+      Response.json({ ...RESPONSE, roster: { teams: [], rows: [], needs: [] } }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Someone Unknown')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    await screen.findByRole('table', { name: 'Suggested picks' })
+    expect(screen.queryByRole('table', { name: 'My team' })).not.toBeInTheDocument()
   })
 })

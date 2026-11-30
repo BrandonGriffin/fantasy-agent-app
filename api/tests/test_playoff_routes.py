@@ -390,6 +390,21 @@ def test_suggestions_without_byes_still_report_the_wild_card_lineup() -> None:
     assert body["wild_card"] == {"filled": 5, "slots": 6, "bye_players": 0, "bye_cap": 3}
 
 
+def test_suggestions_lay_out_the_roster_being_drafted() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": ["Patrick Mahomes", "Saquon Barkley"]},
+        ).json()
+
+    assert body["roster"]["teams"] == ["KC", "PHI"]
+    assert body["roster"]["rows"][0] == {
+        "slot": "QB",
+        "players": [{"name": "Patrick Mahomes", "position": "QB", "nfl_team": "KC"}],
+    }
+    assert body["roster"]["needs"] == ["WR", "WR", "TE", "FLX"]
+
+
 def test_suggestions_reject_unknown_bye_teams() -> None:
     with client_with_sheet(FakeSheet([])) as client:
         response = client.post(

@@ -69,6 +69,24 @@ export interface SuggestionsResponse {
   suggestions: Suggestion[]
   ownership_fetched_at: string | null
   wild_card: WildCardLineup
+  roster: RosterGrid
+}
+
+export interface RosterSpot {
+  name: string
+  position: string
+  nfl_team: string
+}
+
+export interface GridRow {
+  slot: string
+  players: RosterSpot[]
+}
+
+export interface RosterGrid {
+  teams: string[]
+  rows: GridRow[]
+  needs: string[]
 }
 
 export interface WildCardLineup {

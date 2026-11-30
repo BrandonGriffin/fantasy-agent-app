@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ApiError, fetchSuggestions } from './api'
 import LiveDraftPicker from './LiveDraftPicker'
+import MyTeam from './MyTeam'
 import type { LiveDraftResponse, PairImpact, Platform, SuggestionsResponse } from './types'
 
 const DRAFT_KEY = 'playoff-draft-in-progress'
@@ -238,6 +239,7 @@ function DraftHelper({ excluded, byes = [] }: DraftHelperProps) {
               {`Not on the ADP tab: ${result.data.unknown.join(', ')}`}
             </p>
           )}
+          <MyTeam roster={result.data.roster} />
           {byes.length > 0 && (
             <p className="draft-helper-wild-card">
               {`Wild Card lineup: ${result.data.wild_card.filled}/${result.data.wild_card.slots} filled · ${players(result.data.wild_card.bye_players)} on bye teams`}
