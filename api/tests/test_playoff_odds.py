@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from fantasy_api.best_ball.combos import AFC, NFC
 from fantasy_api.best_ball.odds import (
+    AdjustedForecasts,
     Forecast,
     apply_adjustments,
     forecast,
@@ -192,3 +193,31 @@ def test_an_espn_failure_is_a_bad_gateway() -> None:
 
     assert response.status_code == 502
     assert "503" in response.json()["detail"]
+
+
+@pytest.mark.anyio
+async def test_adjusted_forecasts_reuse_a_re_simulation_for_the_same_adjustments() -> None:
+    base = Cached(forecast(2026, GAMES, runs=100), FETCHED_AT)
+    forecasts = AdjustedForecasts()
+
+    first = await forecasts.get(base, {"KC": -3.0})
+    again = await forecasts.get(base, {"KC": -3.0})
+    other = await forecasts.get(base, {"KC": 3.0})
+
+    assert again.value is first.value
+    assert other.value is not first.value
+    assert first.value.adjustments == {"KC": -3.0}
+    assert first.fetched_at == FETCHED_AT
+    assert await forecasts.get(base, {}) is base
+
+
+@pytest.mark.anyio
+async def test_adjusted_forecasts_keep_only_the_most_recent_few() -> None:
+    base = Cached(forecast(2026, GAMES, runs=50), FETCHED_AT)
+    forecasts = AdjustedForecasts(size=2)
+
+    oldest = await forecasts.get(base, {"KC": 1.0})
+    await forecasts.get(base, {"KC": 2.0})
+    await forecasts.get(base, {"KC": 3.0})
+
+    assert (await forecasts.get(base, {"KC": 1.0})).value is not oldest.value

@@ -119,4 +119,47 @@ describe('PlayoffOdds', () => {
     )
     expect(screen.getByRole('button', { name: 'Use odds' })).toBeDisabled()
   })
+
+  it('asks for odds with your adjustments and shows them beside the team', async () => {
+    const fetch = stubOdds(async () =>
+      Response.json({
+        ...ODDS,
+        adjustments: { BUF: -3 },
+        teams: ODDS.teams.map((row) => (row.team === 'BUF' ? { ...row, adjustment: -3 } : row)),
+      }),
+    )
+
+    render(<PlayoffOdds onUse={() => {}} adjustments={{ BUF: -3 }} />)
+
+    const afc = await screen.findByRole('table', { name: 'AFC playoff odds' })
+    expect(
+      within(afc)
+        .getAllByRole('rowheader')
+        .map((cell) => cell.textContent),
+    ).toContain('BUF -3')
+    expect(fetch.mock.calls[0][0]).toBe('/best-ball/playoff/odds?adjust=BUF%3A-3')
+  })
+
+  it('adds, replaces and removes adjustments', async () => {
+    stubOdds(async () => Response.json(ODDS))
+    const onAdjust = vi.fn()
+
+    render(<PlayoffOdds onUse={() => {}} adjustments={{ KC: 2 }} onAdjust={onAdjust} />)
+    fireEvent.change(screen.getByLabelText('Team'), { target: { value: 'BUF' } })
+    fireEvent.change(screen.getByLabelText('Points'), { target: { value: '-3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Adjust' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove KC adjustment' }))
+
+    expect(onAdjust).toHaveBeenNthCalledWith(1, { KC: 2, BUF: -3 })
+    expect(onAdjust).toHaveBeenNthCalledWith(2, {})
+  })
+
+  it('holds Use odds until the odds match your adjustments', async () => {
+    stubOdds(async () => Response.json(ODDS))
+
+    render(<PlayoffOdds onUse={() => {}} adjustments={{ BUF: -3 }} />)
+
+    expect(await screen.findByText('Re-simulating with your adjustments…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Use odds' })).toBeDisabled()
+  })
 })

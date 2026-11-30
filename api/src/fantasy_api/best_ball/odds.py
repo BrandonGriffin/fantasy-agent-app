@@ -136,6 +136,35 @@ def odds_response(cached: Cached[Forecast]) -> PlayoffOddsResponse:
     )
 
 
+class AdjustedForecasts:
+    """Forecasts re-simulated with personal adjustments, kept for the schedule they ran on.
+
+    Re-simulating takes a couple of seconds, and the same adjustments come back on every
+    suggestion while drafting, so the last few are kept. A refreshed schedule has a new
+    fetched_at, which leaves the old ones unused until they're pushed out.
+    """
+
+    def __init__(self, *, size: int = 8) -> None:
+        self._size = size
+        self._forecasts: dict[tuple[datetime, tuple[tuple[str, float], ...]], Forecast] = {}
+
+    async def get(
+        self, base: Cached[Forecast], adjustments: Mapping[str, float]
+    ) -> Cached[Forecast]:
+        if not adjustments:
+            return base
+        key = (base.fetched_at, tuple(sorted(adjustments.items())))
+        if key not in self._forecasts:
+            schedule = base.value
+            adjusted = await asyncio.to_thread(
+                forecast, schedule.season, schedule.games, adjustments, runs=schedule.odds.runs
+            )
+            if len(self._forecasts) >= self._size:
+                del self._forecasts[next(iter(self._forecasts))]
+            self._forecasts[key] = adjusted
+        return Cached(self._forecasts[key], base.fetched_at)
+
+
 def playoff_odds_cache(
     *,
     today: Callable[[], date] = date.today,
