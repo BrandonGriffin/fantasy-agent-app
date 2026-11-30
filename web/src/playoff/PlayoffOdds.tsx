@@ -3,9 +3,8 @@ import { ApiError, fetchPlayoffOdds, refreshPlayoffOdds } from './api'
 import { AFC, NFC } from './teams'
 import type { PlayoffOdds as Odds, TeamOdds } from './types'
 
-const EXCLUDE_BELOW = 0.15
-const BYE_ABOVE = 0.5
 const MAX_ADJUSTMENT = 14
+const CUTOFFS_KEY = 'playoff-odds-cutoffs'
 
 export type Adjustments = Readonly<Record<string, number>>
 
@@ -14,18 +13,59 @@ export interface OddsToggles {
   byes: string[]
 }
 
+interface Cutoffs {
+  missBelow: number
+  byeAbove: number
+}
+
+const DEFAULT_CUTOFFS: Cutoffs = { missBelow: 15, byeAbove: 50 }
+
+function isPercent(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+}
+
+function loadCutoffs(): Cutoffs {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(CUTOFFS_KEY) ?? '{}')
+    if (typeof saved !== 'object' || saved === null) return DEFAULT_CUTOFFS
+    const { missBelow, byeAbove } = saved as Record<string, unknown>
+    return {
+      missBelow: isPercent(missBelow) ? missBelow : DEFAULT_CUTOFFS.missBelow,
+      byeAbove: isPercent(byeAbove) ? byeAbove : DEFAULT_CUTOFFS.byeAbove,
+    }
+  } catch {
+    return DEFAULT_CUTOFFS
+  }
+}
+
+function saveCutoffs(cutoffs: Cutoffs) {
+  try {
+    localStorage.setItem(CUTOFFS_KEY, JSON.stringify(cutoffs))
+  } catch {
+    // Storage can be unavailable (private windows); the cutoffs just won't be remembered.
+  }
+}
+
+function missesPlayoffs(team: TeamOdds, cutoffs: Cutoffs): boolean {
+  return team.playoffs < cutoffs.missBelow / 100
+}
+
+function getsBye(team: TeamOdds, cutoffs: Cutoffs): boolean {
+  return team.bye > cutoffs.byeAbove / 100
+}
+
 type Load =
   { status: 'loading' } | { status: 'loaded'; data: Odds } | { status: 'error'; message: string }
 
-function toggles(odds: Odds): OddsToggles {
+function toggles(odds: Odds, cutoffs: Cutoffs): OddsToggles {
   const teams = (keep: (team: TeamOdds) => boolean) =>
     odds.teams
       .filter(keep)
       .map((team) => team.team)
       .sort()
   return {
-    excluded: teams((team) => team.playoffs < EXCLUDE_BELOW),
-    byes: teams((team) => team.bye > BYE_ABOVE),
+    excluded: teams((team) => missesPlayoffs(team, cutoffs)),
+    byes: teams((team) => getsBye(team, cutoffs)),
   }
 }
 
@@ -57,13 +97,19 @@ function without(adjustments: Adjustments, team: string): Adjustments {
   return Object.fromEntries(Object.entries(adjustments).filter(([name]) => name !== team))
 }
 
-function rowClass(team: TeamOdds): string | undefined {
-  if (team.playoffs < EXCLUDE_BELOW) return 'odds-out'
-  if (team.bye > BYE_ABOVE) return 'odds-bye'
+function rowClass(team: TeamOdds, cutoffs: Cutoffs): string | undefined {
+  if (missesPlayoffs(team, cutoffs)) return 'odds-out'
+  if (getsBye(team, cutoffs)) return 'odds-bye'
   return undefined
 }
 
-function OddsTable({ conference, teams }: { conference: string; teams: TeamOdds[] }) {
+interface OddsTableProps {
+  conference: string
+  teams: TeamOdds[]
+  cutoffs: Cutoffs
+}
+
+function OddsTable({ conference, teams, cutoffs }: OddsTableProps) {
   return (
     <table className="odds-table" aria-label={`${conference} playoff odds`}>
       <thead>
@@ -78,7 +124,7 @@ function OddsTable({ conference, teams }: { conference: string; teams: TeamOdds[
       </thead>
       <tbody>
         {teams.map((team) => (
-          <tr key={team.team} className={rowClass(team)}>
+          <tr key={team.team} className={rowClass(team, cutoffs)}>
             <th scope="row">
               {team.team}
               {team.adjustment !== 0 && (
@@ -94,6 +140,34 @@ function OddsTable({ conference, teams }: { conference: string; teams: TeamOdds[
         ))}
       </tbody>
     </table>
+  )
+}
+
+interface CutoffInputProps {
+  label: string
+  value: number
+  onChange: (value: number) => void
+}
+
+function CutoffInput({ label, value, onChange }: CutoffInputProps) {
+  const [draft, setDraft] = useState(String(value))
+
+  return (
+    <label>
+      {label}
+      <input
+        type="number"
+        min={0}
+        max={100}
+        step={1}
+        value={draft}
+        onChange={(event) => {
+          setDraft(event.target.value)
+          const next = Number(event.target.value)
+          if (event.target.value.trim() !== '' && isPercent(next)) onChange(next)
+        }}
+      />
+    </label>
   )
 }
 
@@ -179,6 +253,7 @@ function PlayoffOdds({
 }: PlayoffOddsProps) {
   const [load, setLoad] = useState<Load>({ status: 'loading' })
   const [refreshing, setRefreshing] = useState(false)
+  const [cutoffs, setCutoffs] = useState<Cutoffs>(loadCutoffs)
   const adjustKey = JSON.stringify(adjustments)
 
   useEffect(() => {
@@ -209,6 +284,11 @@ function PlayoffOdds({
     }
   }
 
+  function changeCutoffs(next: Cutoffs) {
+    setCutoffs(next)
+    saveCutoffs(next)
+  }
+
   const stale = load.status === 'loaded' && keyOf(load.data.adjustments) !== keyOf(adjustments)
 
   return (
@@ -219,7 +299,7 @@ function PlayoffOdds({
           type="button"
           disabled={load.status !== 'loaded' || stale}
           onClick={() => {
-            if (load.status === 'loaded') onUse(toggles(load.data))
+            if (load.status === 'loaded') onUse(toggles(load.data, cutoffs))
           }}
         >
           Use odds
@@ -233,9 +313,20 @@ function PlayoffOdds({
           </span>
         )}
       </div>
+      <div className="odds-cutoffs">
+        <CutoffInput
+          label="Missing playoffs under %"
+          value={cutoffs.missBelow}
+          onChange={(missBelow) => changeCutoffs({ ...cutoffs, missBelow })}
+        />
+        <CutoffInput
+          label="Bye over %"
+          value={cutoffs.byeAbove}
+          onChange={(byeAbove) => changeCutoffs({ ...cutoffs, byeAbove })}
+        />
+      </div>
       <p className="playoff-odds-rule">
-        Use odds sets teams under 15% to make the playoffs as missing them, and teams over 50% to
-        get the bye as bye teams. You can still change any toggle after.
+        {`Use odds sets teams under ${cutoffs.missBelow}% to make the playoffs as missing them, and teams over ${cutoffs.byeAbove}% to get the bye as bye teams. You can still change any toggle after.`}
       </p>
       <AdjustmentsEditor adjustments={adjustments} onAdjust={onAdjust} />
       {load.status === 'loading' && <p>Loading playoff odds…</p>}
@@ -250,6 +341,7 @@ function PlayoffOdds({
                 key={conference}
                 conference={conference}
                 teams={load.data.teams.filter((team) => team.conference === conference)}
+                cutoffs={cutoffs}
               />
             ))}
           </div>
