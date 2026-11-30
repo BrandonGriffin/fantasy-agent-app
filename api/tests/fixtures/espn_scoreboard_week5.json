@@ -1,0 +1,151 @@
+{
+  "week": {
+    "number": 5
+  },
+  "events": [
+    {
+      "id": "401872981",
+      "date": "2026-10-11T13:30Z",
+      "name": "Philadelphia Eagles at Jacksonville Jaguars",
+      "shortName": "PHI VS JAX",
+      "week": {
+        "number": 5
+      },
+      "competitions": [
+        {
+          "id": "401872981",
+          "neutralSite": true,
+          "venue": {
+            "fullName": "Tottenham Hotspur Stadium"
+          },
+          "competitors": [
+            {
+              "id": "30",
+              "homeAway": "home",
+              "score": "19",
+              "team": {
+                "id": "30",
+                "abbreviation": "JAX",
+                "displayName": "Jacksonville Jaguars"
+              }
+            },
+            {
+              "id": "21",
+              "homeAway": "away",
+              "score": "17",
+              "team": {
+                "id": "21",
+                "abbreviation": "PHI",
+                "displayName": "Philadelphia Eagles"
+              }
+            }
+          ]
+        }
+      ],
+      "status": {
+        "type": {
+          "id": "3",
+          "name": "STATUS_FINAL",
+          "state": "post",
+          "completed": true
+        }
+      }
+    },
+    {
+      "id": "401872990",
+      "date": "2026-10-11T17:00Z",
+      "name": "Chicago Bears at Green Bay Packers",
+      "shortName": "CHI @ GB",
+      "week": {
+        "number": 5
+      },
+      "competitions": [
+        {
+          "id": "401872990",
+          "neutralSite": false,
+          "venue": {
+            "fullName": "Lambeau Field"
+          },
+          "competitors": [
+            {
+              "id": "9",
+              "homeAway": "home",
+              "score": "31",
+              "team": {
+                "id": "9",
+                "abbreviation": "GB",
+                "displayName": "Green Bay Packers"
+              }
+            },
+            {
+              "id": "3",
+              "homeAway": "away",
+              "score": "7",
+              "team": {
+                "id": "3",
+                "abbreviation": "CHI",
+                "displayName": "Chicago Bears"
+              }
+            }
+          ]
+        }
+      ],
+      "status": {
+        "type": {
+          "id": "3",
+          "name": "STATUS_FINAL",
+          "state": "post",
+          "completed": true
+        }
+      }
+    },
+    {
+      "id": "401872988",
+      "date": "2026-10-11T17:00Z",
+      "name": "New York Giants at Washington Commanders",
+      "shortName": "NYG @ WSH",
+      "week": {
+        "number": 5
+      },
+      "competitions": [
+        {
+          "id": "401872988",
+          "neutralSite": false,
+          "venue": {
+            "fullName": "Northwest Stadium"
+          },
+          "competitors": [
+            {
+              "id": "28",
+              "homeAway": "home",
+              "score": "27",
+              "team": {
+                "id": "28",
+                "abbreviation": "WSH",
+                "displayName": "Washington Commanders"
+              }
+            },
+            {
+              "id": "19",
+              "homeAway": "away",
+              "score": "27",
+              "team": {
+                "id": "19",
+                "abbreviation": "NYG",
+                "displayName": "New York Giants"
+              }
+            }
+          ]
+        }
+      ],
+      "status": {
+        "type": {
+          "id": "3",
+          "name": "STATUS_FINAL",
+          "state": "post",
+          "completed": true
+        }
+      }
+    }
+  ]
+}

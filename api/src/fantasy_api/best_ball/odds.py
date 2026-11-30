@@ -1,0 +1,151 @@
+"""This season's playoff odds: ESPN's schedule and lines run through the seeding simulator.
+
+Fetching 18 weeks from ESPN and simulating 10,000 seasons takes a few seconds, so the
+unadjusted forecast is cached until someone refreshes it. Personal adjustments (points
+added to or taken from a team's rating, say for an injured quarterback) are re-simulated
+on each request from the cached schedule rather than cached, since any mix of teams and
+points is possible.
+
+An adjustment moves a team's Vegas lines by the same points as its rating: the market
+already prices in public news, so an adjustment is your disagreement with it.
+"""
+
+import asyncio
+import random
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime
+from typing import Literal
+
+import httpx
+from pydantic import BaseModel, ConfigDict
+
+from fantasy_api.best_ball.combos import AFC
+from fantasy_api.best_ball.seeding import Game, SeasonOdds, fit_ratings, simulate
+from fantasy_api.cache import Cached, RefreshableCache
+from fantasy_api.sources import espn
+
+RUNS = 10_000
+MAX_ADJUSTMENT = 14.0
+_SEED = 28  # fixed, so the same schedule and lines always give the same odds
+
+
+@dataclass(frozen=True)
+class Forecast:
+    season: int
+    games: list[Game]
+    ratings: dict[str, float]  # fit from scores, before any adjustment
+    odds: SeasonOdds
+    adjustments: dict[str, float] = field(default_factory=dict)
+
+
+class TeamOddsRow(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    team: str
+    conference: Literal["AFC", "NFC"]
+    rating: float  # points better than an average team on a neutral field
+    adjustment: float
+    playoffs: float
+    division: float
+    bye: float
+    super_bowl: float
+    champion: float
+
+
+class MatchupOdds(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    afc: str
+    nfc: str
+    odds: float
+
+
+class PlayoffOddsResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    fetched_at: datetime
+    season: int
+    runs: int
+    games_left: int
+    adjustments: dict[str, float]
+    teams: list[TeamOddsRow]  # AFC then NFC, each by playoff odds
+    super_bowls: list[MatchupOdds]  # most likely first
+
+
+def apply_adjustments(
+    games: Sequence[Game], ratings: Mapping[str, float], adjustments: Mapping[str, float]
+) -> tuple[list[Game], dict[str, float]]:
+    moved_games = [
+        game
+        if game.spread is None
+        else replace(
+            game,
+            spread=game.spread + adjustments.get(game.home, 0.0) - adjustments.get(game.away, 0.0),
+        )
+        for game in games
+    ]
+    moved_ratings = {team: rating + adjustments.get(team, 0.0) for team, rating in ratings.items()}
+    return moved_games, moved_ratings
+
+
+def forecast(
+    season: int,
+    games: list[Game],
+    adjustments: Mapping[str, float] | None = None,
+    *,
+    runs: int = RUNS,
+) -> Forecast:
+    adjustments = dict(adjustments or {})
+    ratings = fit_ratings(games)
+    moved_games, moved_ratings = apply_adjustments(games, ratings, adjustments)
+    odds = simulate(moved_games, runs, random.Random(_SEED), moved_ratings)
+    return Forecast(season, games, ratings, odds, adjustments)
+
+
+def odds_response(cached: Cached[Forecast]) -> PlayoffOddsResponse:
+    result = cached.value
+    rows = [
+        TeamOddsRow(
+            team=team,
+            conference="AFC" if team in AFC else "NFC",
+            rating=result.ratings[team],
+            adjustment=result.adjustments.get(team, 0.0),
+            playoffs=odds.playoffs,
+            division=odds.division,
+            bye=odds.bye,
+            super_bowl=odds.super_bowl,
+            champion=odds.champion,
+        )
+        for team, odds in result.odds.teams.items()
+    ]
+    rows.sort(key=lambda row: (row.conference, -row.playoffs, -row.bye, row.team))
+    matchups = [
+        MatchupOdds(afc=afc, nfc=nfc, odds=odds)
+        for (afc, nfc), odds in result.odds.super_bowls.items()
+    ]
+    matchups.sort(key=lambda matchup: (-matchup.odds, matchup.afc, matchup.nfc))
+    return PlayoffOddsResponse(
+        fetched_at=cached.fetched_at,
+        season=result.season,
+        runs=result.odds.runs,
+        games_left=sum(not game.played for game in result.games),
+        adjustments=result.adjustments,
+        teams=rows,
+        super_bowls=matchups,
+    )
+
+
+def playoff_odds_cache(
+    *,
+    today: Callable[[], date] = date.today,
+    new_client: Callable[[], httpx.AsyncClient] = espn.espn_client,
+    runs: int = RUNS,
+) -> RefreshableCache[Forecast]:
+    async def load() -> Forecast:
+        season = espn.season_for(today())
+        async with new_client() as client:
+            games = await espn.fetch_season(client, season)
+        return await asyncio.to_thread(forecast, season, games, runs=runs)
+
+    return RefreshableCache(load)

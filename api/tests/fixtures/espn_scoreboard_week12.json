@@ -1,0 +1,180 @@
+{
+  "week": {
+    "number": 12
+  },
+  "events": [
+    {
+      "id": "401873079",
+      "date": "2026-11-26T01:00Z",
+      "name": "Green Bay Packers at Los Angeles Rams",
+      "shortName": "GB @ LAR",
+      "week": {
+        "number": 12
+      },
+      "competitions": [
+        {
+          "id": "401873079",
+          "neutralSite": false,
+          "venue": {
+            "fullName": "SoFi Stadium"
+          },
+          "competitors": [
+            {
+              "id": "14",
+              "homeAway": "home",
+              "score": "26",
+              "team": {
+                "id": "14",
+                "abbreviation": "LAR",
+                "displayName": "Los Angeles Rams"
+              }
+            },
+            {
+              "id": "9",
+              "homeAway": "away",
+              "score": "13",
+              "team": {
+                "id": "9",
+                "abbreviation": "GB",
+                "displayName": "Green Bay Packers"
+              }
+            }
+          ]
+        }
+      ],
+      "status": {
+        "type": {
+          "id": "3",
+          "name": "STATUS_FINAL",
+          "state": "post",
+          "completed": true
+        }
+      }
+    },
+    {
+      "id": "401873081",
+      "date": "2026-11-26T18:00Z",
+      "name": "Chicago Bears at Detroit Lions",
+      "shortName": "CHI @ DET",
+      "week": {
+        "number": 12
+      },
+      "competitions": [
+        {
+          "id": "401873081",
+          "neutralSite": false,
+          "venue": {
+            "fullName": "Ford Field"
+          },
+          "competitors": [
+            {
+              "id": "8",
+              "homeAway": "home",
+              "score": "35",
+              "team": {
+                "id": "8",
+                "abbreviation": "DET",
+                "displayName": "Detroit Lions"
+              }
+            },
+            {
+              "id": "3",
+              "homeAway": "away",
+              "score": "39",
+              "team": {
+                "id": "3",
+                "abbreviation": "CHI",
+                "displayName": "Chicago Bears"
+              }
+            }
+          ]
+        }
+      ],
+      "status": {
+        "type": {
+          "id": "3",
+          "name": "STATUS_FINAL",
+          "state": "post",
+          "completed": true
+        }
+      }
+    },
+    {
+      "id": "401873094",
+      "date": "2026-12-01T01:15Z",
+      "name": "Carolina Panthers at Tampa Bay Buccaneers",
+      "shortName": "CAR @ TB",
+      "week": {
+        "number": 12
+      },
+      "competitions": [
+        {
+          "id": "401873094",
+          "neutralSite": false,
+          "venue": {
+            "fullName": "Raymond James Stadium"
+          },
+          "competitors": [
+            {
+              "id": "27",
+              "homeAway": "home",
+              "score": "0",
+              "team": {
+                "id": "27",
+                "abbreviation": "TB",
+                "displayName": "Tampa Bay Buccaneers"
+              }
+            },
+            {
+              "id": "29",
+              "homeAway": "away",
+              "score": "0",
+              "team": {
+                "id": "29",
+                "abbreviation": "CAR",
+                "displayName": "Carolina Panthers"
+              }
+            }
+          ],
+          "odds": [
+            {
+              "provider": {
+                "id": "100",
+                "name": "DraftKings"
+              },
+              "details": "TB -3.5",
+              "overUnder": 43.5,
+              "spread": -3.5,
+              "awayTeamOdds": {
+                "favorite": false,
+                "underdog": true,
+                "team": {
+                  "id": "29",
+                  "abbreviation": "CAR",
+                  "displayName": "Carolina Panthers"
+                }
+              },
+              "homeTeamOdds": {
+                "favorite": true,
+                "underdog": false,
+                "team": {
+                  "id": "27",
+                  "abbreviation": "TB",
+                  "displayName": "Tampa Bay Buccaneers"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "status": {
+        "type": {
+          "id": "1",
+          "name": "STATUS_SCHEDULED",
+          "state": "pre",
+          "completed": false
+        }
+      }
+    }
+  ]
+}

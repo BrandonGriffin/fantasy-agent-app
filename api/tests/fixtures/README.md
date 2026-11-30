@@ -78,3 +78,20 @@ them. Field names DraftKings may send that the old types left out are missing he
 
 Uses the same `fixture-me` / `userNN` names and fake `1000001NN` / `2000001NN` / `3000000NN`
 IDs as the other DraftKings fixtures.
+
+## espn_scoreboard_week*.json
+
+Real responses from ESPN's public NFL scoreboard
+(`site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=2&week=N&dates=2026`),
+captured on 2026-11-30 and trimmed to a few games each, keeping only the fields around what the
+parser reads (week, status, home/away, scores, neutral site, the first odds entry).
+
+| File | Covers |
+|---|---|
+| `espn_scoreboard_week5.json` | Finals: a tie (WSH 27, NYG 27), a neutral-site game in London (PHI at JAX) |
+| `espn_scoreboard_week12.json` | Two finals and a game not played yet, with its line (TB -3.5 at home) |
+| `espn_scoreboard_week13.json` | Games not played yet: a home underdog (KC -2.5 at LAR) and a home favorite (SEA -6.5) |
+
+ESPN spells Washington `WSH`, and its `spread` is the home team's line (negative when the
+home team is favored). Scheduled games show scores of `"0"`. Nothing personal to sanitize;
+sportsbook links and logos were dropped.
