@@ -1,0 +1,406 @@
+import { useEffect, useState } from 'react'
+import { ApiError } from '../playoff/api'
+import { fetchDashboard, fetchTopWeeks } from './api'
+import LeagueCard from './LeagueCard'
+import {
+  DEFAULT_LOOKBACK,
+  LOOKBACKS,
+  SORT_LABELS,
+  STATUSES,
+  STATUS_LABELS,
+  changeClass,
+  expectedByWeek,
+  formatOdds,
+  formatOddsChange,
+  formatSigned,
+  latestWeek,
+  onesToWatch,
+  ordinal,
+  shortName,
+  sortCards,
+  summarize,
+  tournaments,
+  type SortMode,
+} from './stats'
+import type { LeaderboardDashboard, TopWeekScore } from './types'
+import './Leaderboards.css'
+
+const PAGE_SIZE = 24
+const ALL = 'All'
+const VIEW_KEY = 'leaderboards-view'
+const SORTS = Object.keys(SORT_LABELS) as SortMode[]
+
+type Load =
+  | { status: 'loading' }
+  | { status: 'loaded'; data: LeaderboardDashboard }
+  | { status: 'error'; message: string }
+
+interface View {
+  tournament: string
+  sort: SortMode
+  lookback: number
+}
+
+const DEFAULT_VIEW: View = { tournament: ALL, sort: 'odds', lookback: DEFAULT_LOOKBACK }
+
+function loadView(): View {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}')
+    if (typeof saved !== 'object' || saved === null) return DEFAULT_VIEW
+    const { tournament, sort, lookback } = saved as Partial<Record<keyof View, unknown>>
+    return {
+      tournament: typeof tournament === 'string' ? tournament : ALL,
+      sort: SORTS.includes(sort as SortMode) ? (sort as SortMode) : DEFAULT_VIEW.sort,
+      lookback: LOOKBACKS.includes(lookback as number) ? (lookback as number) : DEFAULT_LOOKBACK,
+    }
+  } catch {
+    return DEFAULT_VIEW
+  }
+}
+
+function saveView(view: View) {
+  try {
+    localStorage.setItem(VIEW_KEY, JSON.stringify(view))
+  } catch {
+    // Storage can be unavailable (private windows); the view just won't be remembered.
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof ApiError ? error.message : 'Something went wrong loading the leaderboards'
+}
+
+function savedAt(iso: string): string {
+  return new Date(iso).toLocaleString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+interface BarsProps {
+  label: string
+  bars: { key: string; label: string; value: number; shown: string; highlight: boolean }[]
+  max: number
+}
+
+function Bars({ label, bars, max }: BarsProps) {
+  return (
+    <div className="lb-bars" role="img" aria-label={label}>
+      {bars.map((bar) => (
+        <div key={bar.key} className="lb-bar" title={`${bar.label}: ${bar.shown}`}>
+          <span className="lb-bar-value">{bar.shown}</span>
+          <span
+            className={`lb-bar-fill${bar.highlight ? ' lb-bar-highlight' : ''}`}
+            style={{ height: `${max > 0 ? (bar.value / max) * 100 : 0}%` }}
+          />
+          <span className="lb-bar-label">{bar.label}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function TopWeeks() {
+  const [mine, setMine] = useState(false)
+  const [scores, setScores] = useState<TopWeekScore[] | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+
+  useEffect(() => {
+    let ignore = false
+    fetchTopWeeks(mine).then(
+      (data) => {
+        if (!ignore) {
+          setScores(data.scores)
+          setFailed(null)
+        }
+      },
+      (error: unknown) => {
+        if (!ignore) setFailed(errorMessage(error))
+      },
+    )
+    return () => {
+      ignore = true
+    }
+  }, [mine])
+
+  return (
+    <section className="lb-section" aria-labelledby="top-weeks-heading">
+      <div className="lb-section-header">
+        <h3 id="top-weeks-heading">Top single weeks</h3>
+        <div className="segmented" role="group" aria-label="Whose weeks">
+          <button type="button" aria-pressed={!mine} onClick={() => setMine(false)}>
+            Everyone
+          </button>
+          <button type="button" aria-pressed={mine} onClick={() => setMine(true)}>
+            Mine
+          </button>
+        </div>
+      </div>
+      {failed && <p role="alert">{failed}</p>}
+      {scores && (
+        <div className="lb-scroll">
+          <table className="lb-table" aria-label="Top single weeks">
+            <thead>
+              <tr>
+                <th scope="col">Team</th>
+                <th scope="col">Points</th>
+                <th scope="col">Week</th>
+                <th scope="col">Wk rank</th>
+                <th scope="col">Tournament</th>
+              </tr>
+            </thead>
+            <tbody>
+              {scores.map((score) => (
+                <tr
+                  key={`${score.league_id}-${score.week}-${score.username}-${score.points}`}
+                  className={score.mine && !mine ? 'lb-mine' : undefined}
+                >
+                  <th scope="row">{score.mine ? 'You' : score.username}</th>
+                  <td>{score.points.toFixed(2)}</td>
+                  <td>{score.week}</td>
+                  <td>
+                    {score.weekly_rank === null
+                      ? '–'
+                      : `${score.weekly_rank}/${score.league_size ?? '?'}`}
+                  </td>
+                  <td>{shortName(score.contest_name)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function LeaderboardsPage() {
+  const [load, setLoad] = useState<Load>({ status: 'loading' })
+  const [view, setView] = useState<View>(loadView)
+  const [shown, setShown] = useState(PAGE_SIZE)
+
+  useEffect(() => {
+    let ignore = false
+    fetchDashboard().then(
+      (data) => {
+        if (!ignore) setLoad({ status: 'loaded', data })
+      },
+      (error: unknown) => {
+        if (!ignore) setLoad({ status: 'error', message: errorMessage(error) })
+      },
+    )
+    return () => {
+      ignore = true
+    }
+  }, [])
+
+  function change(next: Partial<View>) {
+    const updated = { ...view, ...next }
+    setView(updated)
+    saveView(updated)
+    setShown(PAGE_SIZE)
+  }
+
+  if (load.status === 'loading') return <p>Loading leaderboards…</p>
+  if (load.status === 'error') return <p role="alert">{load.message}</p>
+
+  const all = load.data.leagues
+  const groups = tournaments(all)
+  const tournament = groups.some((group) => group.name === view.tournament) ? view.tournament : ALL
+  const cards = tournament === ALL ? all : all.filter((card) => card.contest_name === tournament)
+  const summary = summarize(cards)
+  const sorted = sortCards(cards, view.sort, view.lookback)
+  const trend = expectedByWeek(cards)
+  const watch = onesToWatch(cards, view.lookback)
+  const week = latestWeek(cards)
+  const peak = Math.max(0, ...trend.map((point) => point.expected))
+
+  return (
+    <section className="leaderboards" aria-labelledby="leaderboards-heading">
+      <div className="lb-title">
+        <h2 id="leaderboards-heading">
+          Leaderboards {week !== null && <span className="playoff-muted">{`week ${week}`}</span>}
+        </h2>
+        <p className="playoff-muted">
+          {`${all.length} leagues. `}
+          {load.data.fetched_at
+            ? `Saved standings from ${savedAt(load.data.fetched_at)}.`
+            : 'Standings have not been pulled from DraftKings yet.'}
+        </p>
+      </div>
+
+      <div className="lb-controls">
+        <label>
+          Tournament
+          <select
+            value={tournament}
+            onChange={(event) => change({ tournament: event.target.value })}
+          >
+            <option
+              value={ALL}
+            >{`All tournaments (${all.filter((card) => card.rank <= card.advancing_spots).length}/${all.length} advancing)`}</option>
+            {groups.map((group) => (
+              <option key={group.name} value={group.name}>
+                {`${shortName(group.name)} (${group.advancing}/${group.entries})`}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="lb-control">
+          <span id="sort-label">Sort</span>
+          <div className="segmented" role="group" aria-labelledby="sort-label">
+            {SORTS.map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={view.sort === mode}
+                onClick={() => change({ sort: mode })}
+              >
+                {SORT_LABELS[mode]}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="lb-control">
+          <span id="lookback-label">Lookback</span>
+          <div className="segmented" role="group" aria-labelledby="lookback-label">
+            {LOOKBACKS.map((weeks) => (
+              <button
+                key={weeks}
+                type="button"
+                aria-pressed={view.lookback === weeks}
+                onClick={() => change({ lookback: weeks })}
+              >
+                {`${weeks} wk`}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <dl className="lb-tiles">
+        <div>
+          <dt>Advancing now</dt>
+          <dd className="lb-tile-value">
+            {summary.advancing}
+            <span className="playoff-muted">{` of ${summary.leagues}`}</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Expected to advance</dt>
+          <dd className="lb-tile-value">{summary.expected.toFixed(1)}</dd>
+          {summary.expectedChange !== null && (
+            <dd className={changeClass(summary.expectedChange, 1)}>
+              {`${formatSigned(summary.expectedChange)} since last week`}
+            </dd>
+          )}
+        </div>
+        <div>
+          <dt>{week === null ? 'Won the week' : `Won week ${week}`}</dt>
+          <dd className="lb-tile-value">{summary.wonLatestWeek}</dd>
+        </div>
+        <div>
+          <dt>Status</dt>
+          <dd className="lb-statuses">
+            {STATUSES.map((status) => (
+              <span key={status} className={`lb-status status-${status}`}>
+                {`${STATUS_LABELS[status]} ${summary.statusCounts[status]}`}
+              </span>
+            ))}
+          </dd>
+        </div>
+      </dl>
+
+      <div className="lb-charts">
+        <section className="lb-section" aria-labelledby="trend-heading">
+          <h3 id="trend-heading">Expected advancers by week</h3>
+          <Bars
+            label={`Expected advancers by week: ${trend.map((point) => `week ${point.week} ${point.expected.toFixed(1)}`).join(', ')}`}
+            max={Math.max(peak, 1)}
+            bars={trend.map((point, index) => ({
+              key: String(point.week),
+              label: String(point.week),
+              value: point.expected,
+              shown:
+                index === 0 || index === trend.length - 1 || point.expected === peak
+                  ? point.expected.toFixed(1)
+                  : '',
+              highlight: index === trend.length - 1,
+            }))}
+          />
+        </section>
+        <section className="lb-section" aria-labelledby="places-heading">
+          <h3 id="places-heading">Where you stand</h3>
+          <Bars
+            label={`Leagues by place: ${summary.placeCounts.map((count, index) => `${ordinal(index + 1)} ${count}`).join(', ')}`}
+            max={Math.max(1, ...summary.placeCounts)}
+            bars={summary.placeCounts.map((count, index) => ({
+              key: String(index + 1),
+              label: ordinal(index + 1),
+              value: count,
+              shown: String(count),
+              highlight: index < 2,
+            }))}
+          />
+          {summary.scoreStats && (
+            <p className="playoff-muted">
+              {`1st place: high ${summary.scoreStats[0].max.toFixed(1)}, average ${summary.scoreStats[0].average.toFixed(1)}, low ${summary.scoreStats[0].low.toFixed(1)}. 2nd: high ${summary.scoreStats[1].max.toFixed(1)}, average ${summary.scoreStats[1].average.toFixed(1)}, low ${summary.scoreStats[1].low.toFixed(1)}.`}
+            </p>
+          )}
+        </section>
+      </div>
+
+      <section className="lb-section" aria-labelledby="watch-heading">
+        <h3 id="watch-heading">Ones to watch</h3>
+        <p className="playoff-muted">{`Outside the cut and gaining on it over the last ${view.lookback} weeks.`}</p>
+        {watch.length === 0 ? (
+          <p>None right now.</p>
+        ) : (
+          <ol className="lb-watch">
+            {watch.map(({ card, gained, change: oddsChange }) => (
+              <li key={card.league_id}>
+                <a href={card.link} target="_blank" rel="noopener noreferrer">
+                  {shortName(card.contest_name)}
+                </a>
+                <span>
+                  {`${ordinal(card.rank)}, behind ${Math.abs(card.margin).toFixed(1)}, gained `}
+                  <span className="positive">{formatSigned(gained)}</span>
+                  {`, ${formatOdds(card.advance_odds ?? 0)} `}
+                  {oddsChange && (
+                    <span className={changeClass(oddsChange.change)}>
+                      {formatOddsChange(oddsChange.change)}
+                    </span>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <section className="lb-section" aria-labelledby="cards-heading">
+        <h3 id="cards-heading">
+          Leagues{' '}
+          <span className="playoff-muted">{`by ${SORT_LABELS[view.sort].toLowerCase()}`}</span>
+        </h3>
+        <div className="lb-cards">
+          {sorted.slice(0, shown).map((card) => (
+            <LeagueCard key={card.league_id} card={card} lookback={view.lookback} />
+          ))}
+        </div>
+        {shown < sorted.length && (
+          <button type="button" className="lb-more" onClick={() => setShown(shown + PAGE_SIZE)}>
+            {`Show ${Math.min(PAGE_SIZE, sorted.length - shown)} more of ${sorted.length - shown}`}
+          </button>
+        )}
+      </section>
+
+      <TopWeeks />
+    </section>
+  )
+}
+
+export default LeaderboardsPage

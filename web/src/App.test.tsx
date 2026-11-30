@@ -53,4 +53,24 @@ describe('App', () => {
 
     expect(await screen.findByText('API unreachable')).toBeInTheDocument()
   })
+
+  it('switches between the playoff drafts and leaderboards pages', async () => {
+    stubFetch(() => new Promise(() => {}))
+    window.location.hash = '#/leaderboards'
+
+    render(<App />)
+
+    expect(screen.getByRole('link', { name: 'Leaderboards' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    expect(screen.getByText('Loading leaderboards…')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Playoff drafts' })).not.toBeInTheDocument()
+
+    window.location.hash = '#/playoff'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+
+    expect(await screen.findByRole('heading', { name: 'Playoff drafts' })).toBeInTheDocument()
+    expect(screen.getByText('Loading leaderboards…')).not.toBeVisible()
+  })
 })

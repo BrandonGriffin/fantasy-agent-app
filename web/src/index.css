@@ -102,6 +102,25 @@ input[type='checkbox'] {
   font-size: 1.4rem;
 }
 
+.app-nav {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 1.25rem;
+}
+
+.app-nav a {
+  padding: 0.25rem 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.app-nav a[aria-current='page'] {
+  border-bottom-color: var(--accent);
+  color: CanvasText;
+  font-weight: 600;
+}
+
 .api-status {
   margin: 0;
   font-size: 0.85rem;
