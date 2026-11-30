@@ -97,47 +97,93 @@ function without(adjustments: Adjustments, team: string): Adjustments {
   return Object.fromEntries(Object.entries(adjustments).filter(([name]) => name !== team))
 }
 
-function rowClass(team: TeamOdds, cutoffs: Cutoffs): string | undefined {
-  if (missesPlayoffs(team, cutoffs)) return 'odds-out'
-  if (getsBye(team, cutoffs)) return 'odds-bye'
+export type TeamStatus = 'in' | 'bye' | 'out'
+
+const STATUSES: ReadonlyArray<readonly [TeamStatus, string]> = [
+  ['in', 'In'],
+  ['bye', 'Bye'],
+  ['out', 'Out'],
+]
+
+interface TeamRow {
+  team: string
+  odds: TeamOdds | null
+}
+
+function strongestFirst(teams: readonly string[], odds: Odds | null): TeamRow[] {
+  const found = new Map((odds?.teams ?? []).map((team) => [team.team, team]))
+  return teams
+    .map((team) => ({ team, odds: found.get(team) ?? null }))
+    .sort(
+      (one, other) =>
+        (other.odds?.super_bowl ?? 0) - (one.odds?.super_bowl ?? 0) ||
+        (other.odds?.playoffs ?? 0) - (one.odds?.playoffs ?? 0),
+    )
+}
+
+function rowClass(status: TeamStatus): string | undefined {
+  if (status === 'out') return 'odds-out'
+  if (status === 'bye') return 'odds-bye'
   return undefined
 }
 
 interface OddsTableProps {
   conference: string
-  teams: TeamOdds[]
-  cutoffs: Cutoffs
+  rows: TeamRow[]
+  statusOf: (team: string) => TeamStatus
+  onStatus: (team: string, status: TeamStatus) => void
 }
 
-function OddsTable({ conference, teams, cutoffs }: OddsTableProps) {
+function OddsTable({ conference, rows, statusOf, onStatus }: OddsTableProps) {
+  const count = (status: TeamStatus) => rows.filter((row) => statusOf(row.team) === status).length
+  const shown = (share: number | undefined) => (share === undefined ? '–' : percent(share))
+
   return (
     <table className="odds-table" aria-label={`${conference} playoff odds`}>
+      <caption>
+        {conference}{' '}
+        <span className="playoff-muted">{`${count('in')} in, ${count('bye')} bye, ${count('out')} out`}</span>
+      </caption>
       <thead>
         <tr>
           <th scope="col">Team</th>
           <th scope="col">Playoffs</th>
-          <th scope="col">Division</th>
           <th scope="col">Bye</th>
           <th scope="col">Super Bowl</th>
-          <th scope="col">Win</th>
+          <th scope="col">Adj</th>
+          <th scope="col">Status</th>
         </tr>
       </thead>
       <tbody>
-        {teams.map((team) => (
-          <tr key={team.team} className={rowClass(team, cutoffs)}>
-            <th scope="row">
-              {team.team}
-              {team.adjustment !== 0 && (
-                <span className="odds-adjustment">{` ${signed(team.adjustment)}`}</span>
-              )}
-            </th>
-            <td>{percent(team.playoffs)}</td>
-            <td>{percent(team.division)}</td>
-            <td>{percent(team.bye)}</td>
-            <td>{percent(team.super_bowl)}</td>
-            <td>{percent(team.champion)}</td>
-          </tr>
-        ))}
+        {rows.map(({ team, odds }) => {
+          const status = statusOf(team)
+          return (
+            <tr key={team} className={rowClass(status)}>
+              <th scope="row">{team}</th>
+              <td>{shown(odds?.playoffs)}</td>
+              <td>{shown(odds?.bye)}</td>
+              <td>{shown(odds?.super_bowl)}</td>
+              <td className="odds-adjustment">
+                {odds && odds.adjustment !== 0 ? signed(odds.adjustment) : ''}
+              </td>
+              <td>
+                <div className="team-status" role="group" aria-label={`${team} status`}>
+                  {STATUSES.map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={`team-status-${value}`}
+                      aria-pressed={status === value}
+                      onClick={() => onStatus(team, value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </td>
+            </tr>
+          )
+        })}
       </tbody>
     </table>
   )
@@ -242,14 +288,24 @@ interface PlayoffOddsProps {
   onUse: (toggles: OddsToggles) => void
   adjustments?: Adjustments
   onAdjust?: (adjustments: Adjustments) => void
+  excluded?: readonly string[]
+  byes?: readonly string[]
+  onStatus?: (team: string, status: TeamStatus) => void
+  onOdds?: (odds: Odds) => void
 }
 
 const NO_ADJUSTMENTS: Adjustments = {}
+const NO_TEAMS: readonly string[] = []
+const IGNORE = () => {}
 
 function PlayoffOdds({
   onUse,
   adjustments = NO_ADJUSTMENTS,
-  onAdjust = () => {},
+  onAdjust = IGNORE,
+  excluded = NO_TEAMS,
+  byes = NO_TEAMS,
+  onStatus = IGNORE,
+  onOdds = IGNORE,
 }: PlayoffOddsProps) {
   const [load, setLoad] = useState<Load>({ status: 'loading' })
   const [refreshing, setRefreshing] = useState(false)
@@ -260,7 +316,9 @@ function PlayoffOdds({
     let ignore = false
     fetchPlayoffOdds(JSON.parse(adjustKey) as Adjustments).then(
       (data) => {
-        if (!ignore) setLoad({ status: 'loaded', data })
+        if (ignore) return
+        setLoad({ status: 'loaded', data })
+        onOdds(data)
       },
       (error: unknown) => {
         if (!ignore) setLoad({ status: 'error', message: errorMessage(error) })
@@ -269,14 +327,16 @@ function PlayoffOdds({
     return () => {
       ignore = true
     }
-  }, [adjustKey])
+  }, [adjustKey, onOdds])
 
   async function refresh() {
     setRefreshing(true)
     try {
       const fresh = await refreshPlayoffOdds()
       const adjusted = Object.keys(adjustments).length > 0
-      setLoad({ status: 'loaded', data: adjusted ? await fetchPlayoffOdds(adjustments) : fresh })
+      const data = adjusted ? await fetchPlayoffOdds(adjustments) : fresh
+      setLoad({ status: 'loaded', data })
+      onOdds(data)
     } catch (error) {
       setLoad({ status: 'error', message: errorMessage(error) })
     } finally {
@@ -289,14 +349,37 @@ function PlayoffOdds({
     saveCutoffs(next)
   }
 
+  function statusOf(team: string): TeamStatus {
+    if (excluded.includes(team)) return 'out'
+    if (byes.includes(team)) return 'bye'
+    return 'in'
+  }
+
   const stale = load.status === 'loaded' && keyOf(load.data.adjustments) !== keyOf(adjustments)
+  const odds = load.status === 'loaded' ? load.data : null
 
   return (
     <section className="playoff-odds" aria-labelledby="playoff-odds-heading">
       <h3 id="playoff-odds-heading">Playoff odds</h3>
-      <div className="playoff-toolbar">
+      {odds && (
+        <p className="playoff-muted">
+          {`ESPN read at ${formatTime(odds.fetched_at)}, ${odds.games_left} games left, ${odds.runs.toLocaleString()} simulated seasons.`}
+        </p>
+      )}
+      <div className="odds-cutoffs">
+        <CutoffInput
+          label="Out if playoff odds under %"
+          value={cutoffs.missBelow}
+          onChange={(missBelow) => changeCutoffs({ ...cutoffs, missBelow })}
+        />
+        <CutoffInput
+          label="Bye if bye odds over %"
+          value={cutoffs.byeAbove}
+          onChange={(byeAbove) => changeCutoffs({ ...cutoffs, byeAbove })}
+        />
         <button
           type="button"
+          className="button-primary"
           disabled={load.status !== 'loaded' || stale}
           onClick={() => {
             if (load.status === 'loaded') onUse(toggles(load.data, cutoffs))
@@ -307,46 +390,28 @@ function PlayoffOdds({
         <button type="button" onClick={refresh} disabled={refreshing}>
           Refresh odds
         </button>
-        {load.status === 'loaded' && (
-          <span>
-            {`ESPN read at ${formatTime(load.data.fetched_at)} · ${load.data.games_left} games left · ${load.data.runs.toLocaleString()} simulated seasons`}
-          </span>
-        )}
       </div>
-      <div className="odds-cutoffs">
-        <CutoffInput
-          label="Missing playoffs under %"
-          value={cutoffs.missBelow}
-          onChange={(missBelow) => changeCutoffs({ ...cutoffs, missBelow })}
-        />
-        <CutoffInput
-          label="Bye over %"
-          value={cutoffs.byeAbove}
-          onChange={(byeAbove) => changeCutoffs({ ...cutoffs, byeAbove })}
-        />
-      </div>
-      <p className="playoff-odds-rule">
-        {`Use odds sets teams under ${cutoffs.missBelow}% to make the playoffs as missing them, and teams over ${cutoffs.byeAbove}% to get the bye as bye teams. You can still change any toggle after.`}
+      <p className="playoff-muted">
+        {`Use odds marks teams under ${cutoffs.missBelow}% to make the playoffs as out and teams over ${cutoffs.byeAbove}% to get the bye as byes. Change any team after with its In, Bye and Out buttons.`}
       </p>
-      <AdjustmentsEditor adjustments={adjustments} onAdjust={onAdjust} />
       {load.status === 'loading' && <p>Loading playoff odds…</p>}
       {stale && <p>Re-simulating with your adjustments…</p>}
       {load.status === 'error' && <p role="alert">{load.message}</p>}
-      {load.status === 'loaded' && (
-        <details className="playoff-odds-teams">
-          <summary>Odds by team</summary>
-          <div className="playoff-odds-tables">
-            {(['AFC', 'NFC'] as const).map((conference) => (
-              <OddsTable
-                key={conference}
-                conference={conference}
-                teams={load.data.teams.filter((team) => team.conference === conference)}
-                cutoffs={cutoffs}
-              />
-            ))}
-          </div>
-        </details>
-      )}
+      <div className="playoff-odds-tables">
+        <OddsTable
+          conference="AFC"
+          rows={strongestFirst(AFC, odds)}
+          statusOf={statusOf}
+          onStatus={onStatus}
+        />
+        <OddsTable
+          conference="NFC"
+          rows={strongestFirst(NFC, odds)}
+          statusOf={statusOf}
+          onStatus={onStatus}
+        />
+      </div>
+      <AdjustmentsEditor adjustments={adjustments} onAdjust={onAdjust} />
     </section>
   )
 }

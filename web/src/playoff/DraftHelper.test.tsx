@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import DraftHelper from './DraftHelper'
 import type { SuggestionsResponse } from './types'
@@ -119,16 +119,19 @@ describe('DraftHelper', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
 
     const table = await screen.findByRole('table', { name: 'Suggested picks' })
-    const [, first, second] = within(table).getAllByRole('row')
+    const [, first, why, second] = within(table).getAllByRole('row')
     expect(first).toHaveTextContent('DeVonta Smith')
     expect(first).toHaveTextContent('40.5')
     expect(first).toHaveTextContent('3.3%')
     expect(first).toHaveTextContent('25%')
     expect(screen.getByText('Load a DraftKings draft to see DK own %.')).toBeInTheDocument()
-    expect(first).toHaveTextContent('Completes KC → PHI (gap)')
+    expect(why).toHaveTextContent('Completes KC → PHI (gap)')
     expect(second).toHaveTextContent('Jalen Hurts')
-    expect(second).toHaveTextContent('Both QBs for KC → PHI')
-    expect(second).toHaveTextContent('PHI → KC: 2 → 1 away')
+    fireEvent.click(within(table).getByRole('button', { name: 'Jalen Hurts' }))
+    expect(within(table).getByText(/Both QBs for KC → PHI/)).toHaveTextContent(
+      'PHI → KC: 2 → 1 away',
+    )
+    expect(within(table).queryByText(/Completes KC → PHI/)).not.toBeInTheDocument()
 
     const [url, init] = fetch.mock.calls[0]
     expect(url).toBe('/best-ball/playoff/suggestions')
@@ -153,13 +156,13 @@ describe('DraftHelper', () => {
     fireEvent.change(screen.getByLabelText('My pick after this one (optional)'), {
       target: { value: '30' },
     })
-    fireEvent.change(screen.getByLabelText('Stack ↔ Value (1)'), {
+    fireEvent.change(screen.getByLabelText(/Stack or value/), {
       target: { value: '2.5' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
 
     const table = await screen.findByRole('table', { name: 'Suggested picks' })
-    const [, first, second] = within(table).getAllByRole('row')
+    const [, first, , second] = within(table).getAllByRole('row')
     expect(first).not.toHaveTextContent('likely there')
     expect(second).toHaveTextContent('likely there at pick 30')
     const body = JSON.parse(String(fetch.mock.calls[0][1]?.body))
@@ -220,8 +223,8 @@ describe('DraftHelper', () => {
       screen.getByText('Wild Card lineup: 4/6 filled · 2 players on bye teams'),
     ).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    const [, first, second] = within(table).getAllByRole('row')
-    expect(first).toHaveTextContent('+1 Wild Card starter')
+    const [, , why, second] = within(table).getAllByRole('row')
+    expect(why).toHaveTextContent('+1 Wild Card starter')
     expect(second).toHaveTextContent('bye')
   })
 
@@ -292,9 +295,12 @@ describe('DraftHelper', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
 
     const table = await screen.findByRole('table', { name: 'Suggested picks' })
-    const [, first, second] = within(table).getAllByRole('row')
-    expect(first).toHaveTextContent('Completes KC → PHI (gap) · 18% SB')
-    expect(second).toHaveTextContent('PHI → KC: 2 → 1 away · <1% SB')
+    const [, , why] = within(table).getAllByRole('row')
+    expect(why).toHaveTextContent('Completes KC → PHI (gap) · 18% SB')
+    fireEvent.click(within(table).getByRole('button', { name: 'Jalen Hurts' }))
+    expect(within(table).getByText(/Both QBs for KC → PHI/)).toHaveTextContent(
+      'PHI → KC: 2 → 1 away · <1% SB',
+    )
     expect(screen.getByText(/Combos weighted by Super Bowl odds from ESPN at/)).toBeInTheDocument()
   })
 
@@ -304,7 +310,7 @@ describe('DraftHelper', () => {
     )
 
     render(<DraftHelper excluded={[]} />)
-    fireEvent.change(screen.getByLabelText('Matchup odds (0.5)'), { target: { value: '0' } })
+    fireEvent.change(screen.getByLabelText(/Super Bowl matchup odds/), { target: { value: '0' } })
     fillDraft('Patrick Mahomes')
     fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
 
@@ -344,7 +350,7 @@ describe('DraftHelper', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
 
     const table = await screen.findByRole('table', { name: 'Suggested picks' })
-    expect(within(table).getByRole('columnheader', { name: 'Field %' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'Field' })).toBeInTheDocument()
     const [, first] = within(table).getAllByRole('row')
     expect(first).toHaveTextContent('3.3%75%')
     expect(
@@ -370,5 +376,57 @@ describe('DraftHelper', () => {
     expect(
       await screen.findByText('Field % fills in once a draft you loaded has finished.'),
     ).toBeInTheDocument()
+  })
+
+  it('shows which open slot each suggestion would fill', async () => {
+    stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const [, smith, , hurts] = within(table).getAllByRole('row')
+    expect(within(smith).getAllByRole('cell')[0]).toHaveTextContent('WR')
+    expect(within(hurts).getAllByRole('cell')[0]).toHaveTextContent('QB')
+  })
+
+  it('filters the suggestions by position', async () => {
+    stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const positions = screen.getByRole('group', { name: 'Position' })
+    fireEvent.click(within(positions).getByRole('button', { name: 'QB' }))
+
+    expect(within(positions).getByRole('button', { name: 'QB' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(table).toHaveTextContent('Jalen Hurts')
+    expect(table).not.toHaveTextContent('DeVonta Smith')
+  })
+
+  it('tells the page about the roster once suggestions load', async () => {
+    stubSuggestions(async () => Response.json(RESPONSE))
+    const onRoster = vi.fn()
+
+    render(<DraftHelper excluded={[]} onRoster={onRoster} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    await waitFor(() => expect(onRoster).toHaveBeenCalledWith(RESPONSE.roster))
+  })
+
+  it('marks the stack team in my team', async () => {
+    stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    expect(await screen.findByText('Stacking KC')).toBeInTheDocument()
   })
 })

@@ -58,14 +58,14 @@ describe('PlayoffOdds', () => {
 
     render(<PlayoffOdds onUse={() => {}} />)
 
-    const afc = await screen.findByRole('table', { name: 'AFC playoff odds' })
+    await screen.findByText(/94 games left/)
+    const afc = screen.getByRole('table', { name: 'AFC playoff odds' })
     const [header, buf, pit, , nyj] = within(afc).getAllByRole('row')
-    expect(header).toHaveTextContent('TeamPlayoffsDivisionByeSuper BowlWin')
-    expect(buf).toHaveTextContent('BUF100%50%82%40%20%')
-    expect(pit).toHaveTextContent('<1%')
+    expect(header).toHaveTextContent('TeamPlayoffsByeSuper BowlAdjStatus')
+    expect(buf).toHaveTextContent('BUF100%82%40%')
+    expect(pit).toHaveTextContent('PIT87%<1%')
     expect(nyj).toHaveTextContent('NYJ<1%')
     expect(screen.getByRole('table', { name: 'NFC playoff odds' })).toHaveTextContent('SF')
-    expect(screen.getByText(/94 games left/)).toBeInTheDocument()
   })
 
   it('pre-fills teams under 15% as missing the playoffs and teams over 50% as byes', async () => {
@@ -73,7 +73,7 @@ describe('PlayoffOdds', () => {
     const onUse = vi.fn()
 
     render(<PlayoffOdds onUse={onUse} />)
-    await screen.findByRole('table', { name: 'AFC playoff odds' })
+    await screen.findByText(/94 games left/)
     fireEvent.click(screen.getByRole('button', { name: 'Use odds' }))
 
     expect(onUse).toHaveBeenCalledWith({
@@ -120,7 +120,7 @@ describe('PlayoffOdds', () => {
     expect(screen.getByRole('button', { name: 'Use odds' })).toBeDisabled()
   })
 
-  it('asks for odds with your adjustments and shows them beside the team', async () => {
+  it('asks for odds with your adjustments and shows them in the team row', async () => {
     const fetch = stubOdds(async () =>
       Response.json({
         ...ODDS,
@@ -131,12 +131,12 @@ describe('PlayoffOdds', () => {
 
     render(<PlayoffOdds onUse={() => {}} adjustments={{ BUF: -3 }} />)
 
-    const afc = await screen.findByRole('table', { name: 'AFC playoff odds' })
-    expect(
-      within(afc)
-        .getAllByRole('rowheader')
-        .map((cell) => cell.textContent),
-    ).toContain('BUF -3')
+    await screen.findByText(/94 games left/)
+    const afc = screen.getByRole('table', { name: 'AFC playoff odds' })
+    const buf = within(afc)
+      .getAllByRole('row')
+      .find((row) => within(row).queryByRole('rowheader', { name: 'BUF' }))
+    expect(buf).toHaveTextContent('BUF100%82%40%-3')
     expect(fetch.mock.calls[0][0]).toBe('/best-ball/playoff/odds?adjust=BUF%3A-3')
   })
 
@@ -168,9 +168,11 @@ describe('PlayoffOdds', () => {
     const onUse = vi.fn()
 
     render(<PlayoffOdds onUse={onUse} />)
-    await screen.findByRole('table', { name: 'AFC playoff odds' })
-    fireEvent.change(screen.getByLabelText('Missing playoffs under %'), { target: { value: '5' } })
-    fireEvent.change(screen.getByLabelText('Bye over %'), { target: { value: '85' } })
+    await screen.findByText(/94 games left/)
+    fireEvent.change(screen.getByLabelText('Out if playoff odds under %'), {
+      target: { value: '5' },
+    })
+    fireEvent.change(screen.getByLabelText('Bye if bye odds over %'), { target: { value: '85' } })
     fireEvent.click(screen.getByRole('button', { name: 'Use odds' }))
 
     expect(onUse).toHaveBeenCalledWith({ excluded: ['ARI', 'NYJ'], byes: ['SF'] })
@@ -187,10 +189,10 @@ describe('PlayoffOdds', () => {
     const onUse = vi.fn()
 
     render(<PlayoffOdds onUse={onUse} />)
-    await screen.findByRole('table', { name: 'AFC playoff odds' })
+    await screen.findByText(/94 games left/)
     fireEvent.click(screen.getByRole('button', { name: 'Use odds' }))
 
-    expect(screen.getByLabelText('Missing playoffs under %')).toHaveValue(5)
+    expect(screen.getByLabelText('Out if playoff odds under %')).toHaveValue(5)
     expect(onUse).toHaveBeenCalledWith({ excluded: ['ARI', 'NYJ'], byes: ['SF'] })
   })
 
@@ -199,13 +201,48 @@ describe('PlayoffOdds', () => {
     const onUse = vi.fn()
 
     render(<PlayoffOdds onUse={onUse} />)
-    await screen.findByRole('table', { name: 'AFC playoff odds' })
-    fireEvent.change(screen.getByLabelText('Bye over %'), { target: { value: '150' } })
+    await screen.findByText(/94 games left/)
+    fireEvent.change(screen.getByLabelText('Bye if bye odds over %'), { target: { value: '150' } })
     fireEvent.click(screen.getByRole('button', { name: 'Use odds' }))
 
     expect(onUse).toHaveBeenCalledWith({
       excluded: ['ARI', 'ATL', 'LV', 'NYJ'],
       byes: ['BUF', 'SF'],
     })
+  })
+
+  it('lists every team before the odds load so you can still set them', () => {
+    stubOdds(() => new Promise(() => {}))
+
+    render(<PlayoffOdds onUse={() => {}} excluded={['NYJ']} byes={['BUF']} />)
+
+    const afc = screen.getByRole('table', { name: 'AFC playoff odds' })
+    expect(within(afc).getAllByRole('rowheader')).toHaveLength(16)
+    expect(within(afc).getByText('14 in, 1 bye, 1 out')).toBeInTheDocument()
+    const nyj = screen.getByRole('group', { name: 'NYJ status' })
+    expect(within(nyj).getByRole('button', { name: 'Out' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('sets a team in, on a bye or out', async () => {
+    stubOdds(async () => Response.json(ODDS))
+    const onStatus = vi.fn()
+
+    render(<PlayoffOdds onUse={() => {}} onStatus={onStatus} />)
+    await screen.findByText(/94 games left/)
+    const pit = screen.getByRole('group', { name: 'PIT status' })
+    fireEvent.click(within(pit).getByRole('button', { name: 'Bye' }))
+    fireEvent.click(within(pit).getByRole('button', { name: 'Out' }))
+
+    expect(onStatus).toHaveBeenNthCalledWith(1, 'PIT', 'bye')
+    expect(onStatus).toHaveBeenNthCalledWith(2, 'PIT', 'out')
+  })
+
+  it('hands the loaded odds to the page', async () => {
+    stubOdds(async () => Response.json(ODDS))
+    const onOdds = vi.fn()
+
+    render(<PlayoffOdds onUse={() => {}} onOdds={onOdds} />)
+
+    await waitFor(() => expect(onOdds).toHaveBeenCalledWith(ODDS))
   })
 })

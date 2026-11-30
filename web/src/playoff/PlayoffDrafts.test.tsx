@@ -53,7 +53,36 @@ function stubApi(route: Route) {
   return fetch
 }
 
-function combosApi(body: PlayoffCombos = COMBOS): Route {
+const MATCHUP_ODDS: PlayoffOdds = {
+  ...ODDS,
+  teams: [
+    ...ODDS.teams,
+    { ...ODDS.teams[0], team: 'KC', super_bowl: 0.2 },
+    { ...ODDS.teams[2], team: 'PHI', super_bowl: 0.1 },
+  ].map((row) => (row.team === 'BUF' ? { ...row, super_bowl: 0.4 } : row)),
+  super_bowls: [
+    { afc: 'BUF', nfc: 'SF', odds: 0.18 },
+    { afc: 'KC', nfc: 'SF', odds: 0.06 },
+    { afc: 'KC', nfc: 'PHI', odds: 0.03 },
+    { afc: 'BUF', nfc: 'PHI', odds: 0.02 },
+  ],
+}
+
+function openSetup() {
+  fireEvent.click(screen.getByRole('tab', { name: 'Season setup' }))
+}
+
+function openDraft() {
+  fireEvent.click(screen.getByRole('tab', { name: 'Draft' }))
+}
+
+function statusButton(team: string, status: 'In' | 'Bye' | 'Out') {
+  return within(screen.getByRole('group', { name: `${team} status` })).getByRole('button', {
+    name: status,
+  })
+}
+
+function combosApi(body: PlayoffCombos = COMBOS, odds: PlayoffOdds = ODDS): Route {
   return async (url, init) => {
     if (url.pathname === '/best-ball/playoff/refresh' && init?.method === 'POST') {
       return Response.json({
@@ -63,7 +92,7 @@ function combosApi(body: PlayoffCombos = COMBOS): Route {
         skipped: [],
       })
     }
-    if (url.pathname === '/best-ball/playoff/odds') return Response.json(ODDS)
+    if (url.pathname === '/best-ball/playoff/odds') return Response.json(odds)
     if (url.pathname === '/best-ball/playoff/combos') {
       return Response.json({
         ...body,
@@ -128,16 +157,14 @@ describe('PlayoffDrafts', () => {
 
     const { unmount } = render(<PlayoffDrafts />)
     await screen.findByRole('table', { name: 'AFC QB, NFC partner' })
-    const excluded = screen.getByRole('group', { name: 'Teams expected to miss the playoffs' })
-    fireEvent.click(within(excluded).getByRole('button', { name: 'NYJ' }))
+    openSetup()
+    fireEvent.click(statusButton('NYJ', 'Out'))
 
     await waitFor(() =>
       expect(comboUrls(fetch).at(-1)?.searchParams.getAll('exclude')).toEqual(['NYJ']),
     )
-    expect(within(excluded).getByRole('button', { name: 'NYJ' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    expect(statusButton('NYJ', 'Out')).toHaveAttribute('aria-pressed', 'true')
+    openDraft()
     const afc = screen.getByRole('table', { name: 'AFC QB, NFC partner' })
     expect(within(afc).queryByRole('rowheader', { name: 'NYJ' })).not.toBeInTheDocument()
     expect(within(afc).getAllByRole('rowheader')).toHaveLength(15)
@@ -155,30 +182,17 @@ describe('PlayoffDrafts', () => {
 
     const { unmount } = render(<PlayoffDrafts />)
     await screen.findByRole('table', { name: 'AFC QB, NFC partner' })
-    const byes = screen.getByRole('group', {
-      name: 'Teams expected to get the round-1 bye',
-    })
-    fireEvent.click(within(byes).getByRole('button', { name: 'KC' }))
+    openSetup()
+    fireEvent.click(statusButton('KC', 'Bye'))
 
-    expect(within(byes).getByRole('button', { name: 'KC' })).toHaveAttribute('aria-pressed', 'true')
-    const excluded = screen.getByRole('group', {
-      name: 'Teams expected to miss the playoffs',
-    })
-    expect(within(excluded).getByRole('button', { name: 'KC' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    )
+    expect(statusButton('KC', 'Bye')).toHaveAttribute('aria-pressed', 'true')
+    expect(statusButton('KC', 'Out')).toHaveAttribute('aria-pressed', 'false')
+    expect(JSON.parse(localStorage.getItem('playoff-bye-teams') ?? '[]')).toEqual(['KC'])
 
     unmount()
     render(<PlayoffDrafts />)
 
-    const again = await screen.findByRole('group', {
-      name: 'Teams expected to get the round-1 bye',
-    })
-    expect(within(again).getByRole('button', { name: 'KC' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    expect(statusButton('KC', 'Bye')).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('shows the API error detail', async () => {
@@ -219,20 +233,13 @@ describe('PlayoffDrafts', () => {
 
     render(<PlayoffDrafts />)
     await screen.findByRole('table', { name: 'AFC QB, NFC partner' })
+    openSetup()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Use odds' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'Use odds' }))
 
-    const missing = screen.getByRole('group', { name: /miss the playoffs/ })
-    const byes = screen.getByRole('group', { name: /round-1 bye/ })
-    expect(within(missing).getByRole('button', { name: 'NYJ' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
-    expect(within(missing).getByRole('button', { name: 'CAR' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    )
-    expect(within(byes).getByRole('button', { name: 'SF' })).toHaveAttribute('aria-pressed', 'true')
+    expect(statusButton('NYJ', 'Out')).toHaveAttribute('aria-pressed', 'true')
+    expect(statusButton('CAR', 'In')).toHaveAttribute('aria-pressed', 'true')
+    expect(statusButton('SF', 'Bye')).toHaveAttribute('aria-pressed', 'true')
     expect(JSON.parse(localStorage.getItem('playoff-excluded-teams') ?? '[]')).toEqual(['NYJ'])
     expect(JSON.parse(localStorage.getItem('playoff-bye-teams') ?? '[]')).toEqual(['BUF', 'SF'])
     await waitFor(() =>
@@ -273,6 +280,7 @@ describe('PlayoffDrafts', () => {
 
     const { unmount } = render(<PlayoffDrafts />)
     await screen.findByRole('table', { name: 'AFC QB, NFC partner' })
+    openSetup()
     fireEvent.change(screen.getByLabelText('Team'), { target: { value: 'KC' } })
     fireEvent.change(screen.getByLabelText('Points'), { target: { value: '-3' } })
     fireEvent.click(screen.getByRole('button', { name: 'Adjust' }))
@@ -290,5 +298,57 @@ describe('PlayoffDrafts', () => {
           ?.searchParams.getAll('adjust'),
       ).toEqual(['KC:-3']),
     )
+  })
+
+  it('opens on the Draft tab and remembers the tab you picked', async () => {
+    stubApi(combosApi())
+
+    const { unmount } = render(<PlayoffDrafts />)
+    expect(screen.getByRole('tab', { name: 'Draft' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('table', { name: 'AFC QB, NFC partner' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Use odds' })).not.toBeInTheDocument()
+    openSetup()
+    expect(screen.getByRole('button', { name: 'Use odds' })).toBeVisible()
+
+    unmount()
+    render(<PlayoffDrafts />)
+
+    expect(screen.getByRole('tab', { name: 'Season setup' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+  })
+
+  it('orders the grid by Super Bowl odds and shades gaps by matchup odds', async () => {
+    stubApi(combosApi(COMBOS, MATCHUP_ODDS))
+
+    render(<PlayoffDrafts />)
+
+    const afc = await screen.findByRole('table', { name: 'AFC QB, NFC partner' })
+    await waitFor(() =>
+      expect(
+        within(afc)
+          .getAllByRole('rowheader')
+          .slice(0, 3)
+          .map((cell) => cell.textContent),
+      ).toEqual(['BUF', 'KC', 'BAL']),
+    )
+    const likeliest = screen.getByLabelText('BUF QB with SF: gap, 18% Super Bowl')
+    const weaker = screen.getByLabelText('KC QB with SF: gap, 6% Super Bowl')
+    expect(likeliest.style.getPropertyValue('--gap-strength')).toBe('1')
+    expect(Number(weaker.style.getPropertyValue('--gap-strength'))).toBeCloseTo(1 / 3)
+  })
+
+  it('lists the likeliest Super Bowls you have no roster for', async () => {
+    stubApi(combosApi(COMBOS, MATCHUP_ODDS))
+
+    render(<PlayoffDrafts />)
+
+    const gaps = await screen.findByRole('complementary', { name: 'Biggest gaps' })
+    expect(
+      within(gaps)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['BUF vs SF 18%', 'KC vs SF 6%', 'BUF vs PHI 2%'])
   })
 })

@@ -2,9 +2,122 @@
   color-scheme: light dark;
   font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
   line-height: 1.5;
+  --rule: light-dark(#d0d7de, #3d444d);
+  --rule-soft: light-dark(#e6eaef, #2c3138);
+  --muted: light-dark(#59636e, #a8a8a8);
+  --accent: light-dark(#2f7d3a, #4fae5c);
+  --accent-fg: light-dark(#ffffff, #0b1a0d);
+  --button-bg: light-dark(#f6f8fa, #2a2a2a);
+  --button-border: light-dark(#c9d1d9, #555555);
+  --field-bg: light-dark(#ffffff, #1e1e1e);
+  --link: light-dark(#0969da, #9cc4ff);
+  --danger: light-dark(#cf222e, #e5534b);
 }
 
 body {
   margin: 0;
-  padding: 1rem;
+}
+
+a {
+  color: var(--link);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--button-border);
+  border-radius: 4px;
+  background: var(--button-bg);
+  color: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+input,
+select,
+textarea {
+  padding: 0.25rem 0.4rem;
+  border: 1px solid var(--button-border);
+  border-radius: 4px;
+  background: var(--field-bg);
+  color: inherit;
+}
+
+input[type='range'],
+input[type='checkbox'] {
+  padding: 0;
+  border: 0;
+  accent-color: var(--accent);
+}
+
+.button-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+.button-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.app-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem 2rem;
+  max-width: 80rem;
+  margin: 0 auto;
+  padding: 0.75rem 1.5rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.app-header h1 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+
+.api-status {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.api-connected {
+  color: var(--accent);
+}
+
+.api-unreachable {
+  color: var(--danger);
+}
+
+main {
+  max-width: 80rem;
+  margin: 0 auto;
+  padding: 1rem 1.5rem 2.5rem;
 }

@@ -32,11 +32,15 @@ function App() {
   }, [])
 
   return (
-    <main>
-      <h1>Fantasy Agent</h1>
-      <p>{STATUS_TEXT[status]}</p>
-      <PlayoffDrafts />
-    </main>
+    <>
+      <header className="app-header">
+        <h1>Fantasy Agent</h1>
+        <p className={`api-status api-${status}`}>{STATUS_TEXT[status]}</p>
+      </header>
+      <main>
+        <PlayoffDrafts />
+      </main>
+    </>
   )
 }
 

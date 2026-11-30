@@ -1,3 +1,4 @@
+import { stackTeams } from './roster'
 import type { RosterGrid } from './types'
 
 interface MyTeamProps {
@@ -6,6 +7,7 @@ interface MyTeamProps {
 
 function MyTeam({ roster }: MyTeamProps) {
   if (roster.teams.length === 0) return null
+  const stack = stackTeams(roster)
   return (
     <div className="my-team">
       <div className="combo-grid-scroll">
@@ -15,7 +17,11 @@ function MyTeam({ roster }: MyTeamProps) {
             <tr>
               <th scope="col">Slot</th>
               {roster.teams.map((team) => (
-                <th key={team} scope="col">
+                <th
+                  key={team}
+                  scope="col"
+                  className={stack.includes(team) ? 'combo-stack' : undefined}
+                >
                   {team}
                 </th>
               ))}
@@ -41,6 +47,7 @@ function MyTeam({ roster }: MyTeamProps) {
       <p className="my-team-needs">
         {roster.needs.length ? `Needs: ${roster.needs.join(', ')}` : 'Lineup filled'}
       </p>
+      {stack.length > 0 && <p className="playoff-muted">{`Stacking ${stack.join(', ')}`}</p>}
     </div>
   )
 }

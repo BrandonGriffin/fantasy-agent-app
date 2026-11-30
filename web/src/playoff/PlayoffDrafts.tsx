@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react'
 import { ApiError, fetchPlayoffCombos, refreshPlayoffSheet } from './api'
-import ComboGrid from './ComboGrid'
+import ComboGrid, { type MatchupOdds } from './ComboGrid'
 import DraftHelper from './DraftHelper'
-import PlayoffOdds, { type Adjustments, type OddsToggles } from './PlayoffOdds'
+import PlayoffOdds, { type Adjustments, type OddsToggles, type TeamStatus } from './PlayoffOdds'
+import { stackTeams } from './roster'
 import { AFC, NFC } from './teams'
-import type { PlayoffCombos } from './types'
+import type { PlayoffCombos, PlayoffOdds as Odds } from './types'
 import './PlayoffDrafts.css'
 
 const EXCLUDED_KEY = 'playoff-excluded-teams'
 const BYES_KEY = 'playoff-bye-teams'
 const ADJUSTMENTS_KEY = 'playoff-odds-adjustments'
+const TAB_KEY = 'playoff-tab'
+const GAPS_SHOWN = 6
 const ALL_TEAMS: ReadonlySet<string> = new Set([...AFC, ...NFC])
 
 type Load =
@@ -69,32 +72,56 @@ function formatTime(iso: string): string {
   })
 }
 
-interface TeamTogglesProps {
-  label: string
-  teams: readonly string[]
-  selected: readonly string[]
-  onToggle: (team: string) => void
+type Tab = 'draft' | 'setup'
+
+function loadTab(): Tab {
+  try {
+    return localStorage.getItem(TAB_KEY) === 'setup' ? 'setup' : 'draft'
+  } catch {
+    return 'draft'
+  }
 }
 
-function toggled(teams: readonly string[], team: string): string[] {
-  return teams.includes(team) ? teams.filter((other) => other !== team) : [...teams, team].sort()
+function saveTab(tab: Tab) {
+  try {
+    localStorage.setItem(TAB_KEY, tab)
+  } catch {
+    // Storage can be unavailable (private windows); the tab just won't be remembered.
+  }
 }
 
-function TeamToggles({ label, teams, selected, onToggle }: TeamTogglesProps) {
+function withTeam(teams: string[], team: string, included: boolean): string[] {
+  if (teams.includes(team) === included) return teams
+  return included ? [...teams, team].sort() : teams.filter((other) => other !== team)
+}
+
+function oddsPercent(share: number): string {
+  if (share > 0 && share < 0.005) return '<1%'
+  return `${Math.round(share * 100)}%`
+}
+
+interface BiggestGapsProps {
+  gaps: { afc: string; nfc: string; odds: number }[]
+}
+
+function BiggestGaps({ gaps }: BiggestGapsProps) {
   return (
-    <div className="team-toggles" role="group" aria-label={label}>
-      <span className="team-toggles-label">{label}</span>
-      {teams.map((team) => (
-        <button
-          key={team}
-          type="button"
-          aria-pressed={selected.includes(team)}
-          onClick={() => onToggle(team)}
-        >
-          {team}
-        </button>
-      ))}
-    </div>
+    <aside className="combo-gaps" aria-labelledby="combo-gaps-heading">
+      <h4 id="combo-gaps-heading">Biggest gaps</h4>
+      <p className="playoff-muted">Likeliest Super Bowls you don't have a roster for yet.</p>
+      {gaps.length === 0 ? (
+        <p>None: you have every likely matchup.</p>
+      ) : (
+        <ol>
+          {gaps.map((gap) => (
+            <li key={`${gap.afc}-${gap.nfc}`}>
+              {`${gap.afc} vs ${gap.nfc} `}
+              <span className="playoff-muted">{oddsPercent(gap.odds)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </aside>
   )
 }
 
@@ -105,6 +132,9 @@ function PlayoffDrafts() {
   const [load, setLoad] = useState<Load>({ status: 'loading' })
   const [reloads, setReloads] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
+  const [tab, setTab] = useState<Tab>(loadTab)
+  const [odds, setOdds] = useState<Odds | null>(null)
+  const [stack, setStack] = useState<string[]>([])
 
   useEffect(() => {
     let ignore = false
@@ -121,16 +151,22 @@ function PlayoffDrafts() {
     }
   }, [excluded, reloads])
 
-  function toggleExcluded(team: string) {
-    const next = toggled(excluded, team)
-    setExcluded(next)
-    saveTeams(EXCLUDED_KEY, next)
+  function showTab(next: Tab) {
+    setTab(next)
+    saveTab(next)
   }
 
-  function toggleBye(team: string) {
-    const next = toggled(byes, team)
-    setByes(next)
-    saveTeams(BYES_KEY, next)
+  function setStatus(team: string, status: TeamStatus) {
+    const nextExcluded = withTeam(excluded, team, status === 'out')
+    const nextByes = withTeam(byes, team, status === 'bye')
+    if (nextExcluded !== excluded) {
+      setExcluded(nextExcluded)
+      saveTeams(EXCLUDED_KEY, nextExcluded)
+    }
+    if (nextByes !== byes) {
+      setByes(nextByes)
+      saveTeams(BYES_KEY, nextByes)
+    }
   }
 
   function adjust(next: Adjustments) {
@@ -157,68 +193,163 @@ function PlayoffDrafts() {
     }
   }
 
-  const afc = AFC.filter((team) => !excluded.includes(team))
-  const nfc = NFC.filter((team) => !excluded.includes(team))
+  const strength = new Map(odds?.teams.map((team) => [team.team, team.super_bowl]) ?? [])
+  const strongestFirst = (teams: readonly string[]) =>
+    teams
+      .filter((team) => !excluded.includes(team))
+      .sort((one, other) => (strength.get(other) ?? 0) - (strength.get(one) ?? 0))
+  const afc = strongestFirst(AFC)
+  const nfc = strongestFirst(NFC)
   const possible = afc.length * nfc.length * 2
+
+  const matchups = new Map(odds?.super_bowls.map((game) => [`${game.afc}-${game.nfc}`, game.odds]))
+  const afcQbOdds: MatchupOdds = (main, secondary) =>
+    odds ? (matchups.get(`${main}-${secondary}`) ?? 0) : undefined
+  const nfcQbOdds: MatchupOdds = (main, secondary) =>
+    odds ? (matchups.get(`${secondary}-${main}`) ?? 0) : undefined
+
+  const covered = new Set(
+    load.status === 'loaded'
+      ? load.data.combos.map((combo) => `${combo.main}-${combo.secondary}`)
+      : [],
+  )
+  const gaps = (odds?.super_bowls ?? [])
+    .filter(
+      (game) =>
+        game.odds > 0 &&
+        afc.includes(game.afc) &&
+        nfc.includes(game.nfc) &&
+        !covered.has(`${game.afc}-${game.nfc}`) &&
+        !covered.has(`${game.nfc}-${game.afc}`),
+    )
+    .sort((one, other) => other.odds - one.odds)
+    .slice(0, GAPS_SHOWN)
 
   return (
     <section className="playoff-drafts" aria-labelledby="playoff-drafts-heading">
       <h2 id="playoff-drafts-heading">Playoff drafts</h2>
 
-      <div className="playoff-toolbar">
-        <button type="button" onClick={rereadSheet} disabled={refreshing}>
-          Re-read sheet
-        </button>
-        {load.status === 'loaded' && <span>Sheet read at {formatTime(load.data.fetched_at)}</span>}
+      <div className="playoff-tabs-bar">
+        <div className="playoff-tabs" role="tablist" aria-label="Playoff drafts">
+          <button
+            type="button"
+            role="tab"
+            id="playoff-tab-draft"
+            aria-selected={tab === 'draft'}
+            aria-controls="playoff-panel-draft"
+            onClick={() => showTab('draft')}
+          >
+            Draft
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="playoff-tab-setup"
+            aria-selected={tab === 'setup'}
+            aria-controls="playoff-panel-setup"
+            onClick={() => showTab('setup')}
+          >
+            Season setup
+          </button>
+        </div>
+        <div className="playoff-freshness">
+          {load.status === 'loaded' && (
+            <span>
+              {`Sheet read at ${formatTime(load.data.fetched_at)}`}
+              {odds && `, ESPN odds at ${formatTime(odds.fetched_at)}`}
+            </span>
+          )}
+          <button type="button" onClick={rereadSheet} disabled={refreshing}>
+            Re-read sheet
+          </button>
+        </div>
       </div>
 
-      <PlayoffOdds onUse={applyOdds} adjustments={adjustments} onAdjust={adjust} />
+      <div
+        role="tabpanel"
+        id="playoff-panel-draft"
+        aria-labelledby="playoff-tab-draft"
+        hidden={tab !== 'draft'}
+      >
+        <DraftHelper
+          excluded={excluded}
+          byes={byes}
+          adjustments={adjustments}
+          onRoster={(roster) => setStack(stackTeams(roster))}
+        />
 
-      <fieldset className="playoff-excluded">
-        <legend>Teams expected to miss the playoffs</legend>
-        <TeamToggles label="AFC" teams={AFC} selected={excluded} onToggle={toggleExcluded} />
-        <TeamToggles label="NFC" teams={NFC} selected={excluded} onToggle={toggleExcluded} />
-      </fieldset>
-
-      <fieldset className="playoff-excluded">
-        <legend>Teams expected to get the round-1 bye</legend>
-        <TeamToggles label="AFC" teams={AFC} selected={byes} onToggle={toggleBye} />
-        <TeamToggles label="NFC" teams={NFC} selected={byes} onToggle={toggleBye} />
-      </fieldset>
-
-      <DraftHelper excluded={excluded} byes={byes} adjustments={adjustments} />
-
-      {load.status === 'loading' && <p>Loading combos…</p>}
-      {load.status === 'error' && <p role="alert">{load.message}</p>}
-      {load.status === 'loaded' && (
-        <>
-          <p className="playoff-summary">
-            {`${load.data.combos.length} of ${possible} combos covered, ${possible - load.data.combos.length} gaps. ★ marks rosters with both QBs.`}
-          </p>
-          <ComboGrid
-            title="AFC QB, NFC partner"
-            mains={afc}
-            secondaries={nfc}
-            combos={load.data.combos}
-          />
-          <ComboGrid
-            title="NFC QB, AFC partner"
-            mains={nfc}
-            secondaries={afc}
-            combos={load.data.combos}
-          />
-          {load.data.skipped.length > 0 && (
-            <section aria-labelledby="playoff-skipped-heading">
-              <h3 id="playoff-skipped-heading">Sheet rows skipped</h3>
-              <ul>
-                {load.data.skipped.map((block) => (
-                  <li key={block.block}>{`Sheet row ${block.sheet_row}: ${block.reason}`}</li>
-                ))}
-              </ul>
-            </section>
+        <section className="combo-section" aria-labelledby="combo-grid-heading">
+          <h3 id="combo-grid-heading">
+            Combo grid
+            {load.status === 'loaded' && (
+              <span className="playoff-muted">
+                {` ${load.data.combos.length} of ${possible} combos covered, ${possible - load.data.combos.length} gaps`}
+              </span>
+            )}
+          </h3>
+          {load.status === 'loading' && <p>Loading combos…</p>}
+          {load.status === 'error' && <p role="alert">{load.message}</p>}
+          {load.status === 'loaded' && (
+            <>
+              <div className="combo-grids">
+                <ComboGrid
+                  title="AFC QB, NFC partner"
+                  mains={afc}
+                  secondaries={nfc}
+                  combos={load.data.combos}
+                  matchupOdds={afcQbOdds}
+                  stack={stack}
+                />
+                <ComboGrid
+                  title="NFC QB, AFC partner"
+                  mains={nfc}
+                  secondaries={afc}
+                  combos={load.data.combos}
+                  matchupOdds={nfcQbOdds}
+                  stack={stack}
+                />
+                {odds && <BiggestGaps gaps={gaps} />}
+              </div>
+              <p className="playoff-muted">
+                {[
+                  'Green is rosters you have, darker for more. Red is a gap',
+                  odds ? ', deeper red for a likelier Super Bowl.' : '.',
+                  ' ★ marks rosters with both QBs.',
+                  stack.length > 0 ? ' Gold teams are your stack in this draft.' : '',
+                  odds ? ' Teams run strongest to weakest by Super Bowl odds.' : '',
+                ].join('')}
+              </p>
+              {load.data.skipped.length > 0 && (
+                <section aria-labelledby="playoff-skipped-heading">
+                  <h4 id="playoff-skipped-heading">Sheet rows skipped</h4>
+                  <ul>
+                    {load.data.skipped.map((block) => (
+                      <li key={block.block}>{`Sheet row ${block.sheet_row}: ${block.reason}`}</li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </>
           )}
-        </>
-      )}
+        </section>
+      </div>
+
+      <div
+        role="tabpanel"
+        id="playoff-panel-setup"
+        aria-labelledby="playoff-tab-setup"
+        hidden={tab !== 'setup'}
+      >
+        <PlayoffOdds
+          onUse={applyOdds}
+          adjustments={adjustments}
+          onAdjust={adjust}
+          excluded={excluded}
+          byes={byes}
+          onStatus={setStatus}
+          onOdds={setOdds}
+        />
+      </div>
     </section>
   )
 }
