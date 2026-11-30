@@ -34,10 +34,9 @@ def load(
     fetched_at: datetime,
     picks: list[LivePick],
     ownership: dict[str, float],
+    state: str = "InProgress",
 ) -> DraftLoad:
-    draft = LiveDraft(
-        state="InProgress", next_pick_deadline=None, picks=picks, my_upcoming_picks=[]
-    )
+    draft = LiveDraft(state=state, next_pick_deadline=None, picks=picks, my_upcoming_picks=[])
     return DraftLoad(
         contest_key=contest_key, fetched_at=fetched_at, draft=draft, ownership=ownership
     )
@@ -86,6 +85,18 @@ def test_a_load_without_ownership_keeps_the_previous_snapshot(
     snapshot = store.latest_ownership()
     assert snapshot is not None
     assert snapshot.contest_key == "100000101"
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_draft_states_are_from_each_drafts_latest_load(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    store.record_load(load("100000101", EARLY, [], {}))
+    store.record_load(load("100000102", EARLY, [], {}, state="Live"))
+    store.record_load(load("100000101", LATER, [], {}, state="Completed"))
+
+    assert store.draft_states() == {"100000101": "Completed", "100000102": "Live"}
 
 
 def test_sqlite_ownership_survives_reopening(tmp_path: Path) -> None:

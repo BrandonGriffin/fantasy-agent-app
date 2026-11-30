@@ -105,6 +105,7 @@ export interface EnteredDraft {
   tournament_name: string | null
   draft_group_id: number
   in_sheet: boolean
+  state: string | null
 }
 
 export interface DraftsResponse {
