@@ -1,0 +1,61 @@
+export type CardStatus = 'safe' | 'at_risk' | 'within_reach' | 'out'
+
+export interface OddsPoint {
+  week: number
+  odds: number
+}
+
+export interface LeagueWeek {
+  week: number
+  points: number | null
+  rank: number | null
+  cutoff_points: number | null
+  league_average: number | null
+}
+
+export interface LeagueCard {
+  league_id: number
+  contest_name: string
+  link: string
+  league_size: number
+  advancing_spots: number
+  weeks_total: number | null
+  weeks_remaining: number | null
+  rank: number
+  points: number
+  cutoff_rank: number
+  cutoff_points: number
+  margin: number
+  top_score: number
+  second_score: number
+  status: CardStatus
+  advance_odds: number | null
+  odds_history: OddsPoint[]
+  weeks: LeagueWeek[]
+  minutes_remaining: number | null
+  default_minutes_remaining: number | null
+  watched_opponents: string[]
+}
+
+export interface LeaderboardDashboard {
+  season: number
+  fetched_at: string | null
+  simulations: number
+  leagues: LeagueCard[]
+  missing: number[]
+}
+
+export interface TopWeekScore {
+  username: string
+  points: number
+  week: number
+  weekly_rank: number | null
+  league_id: number
+  contest_name: string
+  league_size: number | null
+  mine: boolean
+}
+
+export interface TopWeeksResponse {
+  scores: TopWeekScore[]
+}
