@@ -1,0 +1,131 @@
+import asyncio
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict
+
+from fantasy_api.best_ball import league_store
+from fantasy_api.best_ball.advance_odds import SIMULATIONS
+from fantasy_api.best_ball.leaderboard_dashboard import LeaderboardDashboard, build_dashboard
+from fantasy_api.best_ball.routes import get_settings
+from fantasy_api.config import Settings
+
+router = APIRouter(prefix="/best-ball/leaderboards", tags=["best-ball"])
+
+DashboardKey = tuple[tuple[int, int, int], str, tuple[str, ...]]
+
+
+class DashboardCache:
+    """The latest dashboard, rebuilt only when the stored data changes (a refresh or a sync)."""
+
+    def __init__(self, runs: int = SIMULATIONS) -> None:
+        self._runs = runs
+        self._entry: tuple[DashboardKey, LeaderboardDashboard] | None = None
+        self._lock = asyncio.Lock()
+
+    async def get(self, path: Path, username: str, watched: Sequence[str]) -> LeaderboardDashboard:
+        key = (await asyncio.to_thread(league_store.signature, path), username, tuple(watched))
+        async with self._lock:
+            if self._entry is not None and self._entry[0] == key:
+                return self._entry[1]
+            dashboard = await asyncio.to_thread(self._build, path, username, watched)
+            self._entry = (key, dashboard)
+            return dashboard
+
+    def _build(self, path: Path, username: str, watched: Sequence[str]) -> LeaderboardDashboard:
+        season = league_store.load_season(path, username)
+        if season is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                "No leagues stored yet: run the sync script to fill BEST_BALL_DB",
+            )
+        return build_dashboard(season, username, watched, runs=self._runs)
+
+
+class TopWeekScore(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    username: str
+    points: float
+    week: int
+    weekly_rank: int | None
+    league_id: int
+    contest_name: str
+    league_size: int | None
+    mine: bool
+
+
+class TopWeeksResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    scores: list[TopWeekScore]
+
+
+def dashboard_cache(request: Request) -> DashboardCache:
+    cache: DashboardCache = request.app.state.leaderboard_dashboard
+    return cache
+
+
+def _league_db(settings: Settings) -> Path:
+    if settings.best_ball_db is None or not settings.best_ball_db.is_file():
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "No best-ball league data: set BEST_BALL_DB to the league database",
+        )
+    return settings.best_ball_db
+
+
+def _username(settings: Settings) -> str:
+    if settings.draftkings_username is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "DraftKings is not configured: set DRAFTKINGS_USERNAME",
+        )
+    return settings.draftkings_username
+
+
+@router.get("/dashboard")
+async def dashboard(
+    settings: Annotated[Settings, Depends(get_settings)],
+    cache: Annotated[DashboardCache, Depends(dashboard_cache)],
+) -> LeaderboardDashboard:
+    """A card for every regular-season league, read from the stored data. Never calls DraftKings."""
+    return await cache.get(
+        _league_db(settings), _username(settings), settings.draftkings_watched_usernames
+    )
+
+
+@router.get("/top-weeks")
+async def top_weeks(
+    settings: Annotated[Settings, Depends(get_settings)],
+    contest: Annotated[str | None, Query(description="Only this tournament's leagues.")] = None,
+    mine: Annotated[bool, Query(description="Only my teams' weeks.")] = False,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> TopWeeksResponse:
+    """The best single weeks this season, across every team in every stored league."""
+    path = _league_db(settings)
+    username = _username(settings)
+    rows = await asyncio.to_thread(
+        league_store.top_weeks,
+        path,
+        limit=limit,
+        contest_name=contest,
+        username=username if mine else None,
+    )
+    return TopWeeksResponse(
+        scores=[
+            TopWeekScore(
+                username=row.username,
+                points=row.points,
+                week=row.week,
+                weekly_rank=row.weekly_rank,
+                league_id=row.league_id,
+                contest_name=row.contest_name,
+                league_size=row.league_size,
+                mine=row.username == username,
+            )
+            for row in rows
+        ]
+    )
