@@ -1,0 +1,229 @@
+"""Best-ball league data kept in SQLite (BEST_BALL_DB).
+
+The schema is the old app's bestball.db, so a copy of that file works as is: the league list,
+every team's score for each finalized week, the advance odds as they stood after each week, and
+the DraftKings responses the dashboard reads. Reading never calls DraftKings; only the sync script
+writes here.
+"""
+
+import json
+import sqlite3
+from collections import defaultdict
+from contextlib import closing
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS leagues (
+    league_id       INTEGER PRIMARY KEY,
+    contest_name    TEXT NOT NULL,
+    season          INTEGER NOT NULL,
+    league_size     INTEGER,
+    advancing_spots INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS weekly_scores (
+    league_id         INTEGER NOT NULL REFERENCES leagues(league_id),
+    weekly_contest_id INTEGER NOT NULL,
+    week_number       INTEGER NOT NULL,
+    entry_key         TEXT NOT NULL,
+    user_name         TEXT NOT NULL,
+    points            REAL NOT NULL,
+    weekly_rank       INTEGER,
+    PRIMARY KEY (league_id, week_number, entry_key)
+);
+
+CREATE INDEX IF NOT EXISTS weekly_scores_contest ON weekly_scores (league_id, weekly_contest_id);
+
+CREATE TABLE IF NOT EXISTS odds_history (
+    league_id    INTEGER NOT NULL REFERENCES leagues(league_id),
+    week_number  INTEGER NOT NULL,
+    user_name    TEXT NOT NULL,
+    advance_odds REAL NOT NULL,
+    PRIMARY KEY (league_id, week_number, user_name)
+);
+
+CREATE TABLE IF NOT EXISTS dk_responses (
+    cache_key  TEXT PRIMARY KEY,
+    body       TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL
+);
+"""
+
+LIVE_CONTESTS_KEY = "live-contests"
+
+
+def league_key(league_id: int) -> str:
+    return f"league-{league_id}"
+
+
+def contests_key(league_id: int) -> str:
+    return f"contests-{league_id}"
+
+
+@dataclass(frozen=True)
+class Standing:
+    username: str
+    points: float
+    rank: int
+    contest_key: str
+
+
+@dataclass(frozen=True)
+class WeekScore:
+    week: int
+    points: float
+    rank: int | None
+
+
+@dataclass(frozen=True)
+class StoredLeague:
+    league_id: int
+    contest_name: str
+    league_size: int
+    advancing_spots: int
+    standings: list[Standing]  # by rank; empty when DraftKings' standings were never saved
+    weeks_total: int | None  # weeks in the format, from the saved weeks list
+    weeks_finalized: int | None
+    time_remaining: int | None  # player minutes left in the live week, from the live contests list
+    default_time_remaining: int | None
+    scores: dict[str, list[WeekScore]] = field(default_factory=dict)  # username -> weeks, in order
+    my_odds: list[tuple[int, float]] = field(default_factory=list)  # (week, odds), oldest first
+
+
+@dataclass(frozen=True)
+class SeasonData:
+    season: int
+    fetched_at: datetime | None  # when the live contests list was last pulled from DraftKings
+    leagues: list[StoredLeague]
+
+
+@dataclass(frozen=True)
+class TopWeek:
+    username: str
+    points: float
+    week: int
+    weekly_rank: int | None
+    league_id: int
+    contest_name: str
+    league_size: int | None
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(path)
+
+
+def create_schema(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(connect(path)) as db, db:
+        db.execute("PRAGMA journal_mode = WAL")
+        db.executescript(SCHEMA)
+
+
+def load_season(path: Path, username: str) -> SeasonData | None:
+    """Everything the dashboard shows for the latest season, or None before any league is stored."""
+    with closing(connect(path)) as db:
+        [(season,)] = db.execute("SELECT max(season) FROM leagues").fetchall()
+        if season is None:
+            return None
+        rows = db.execute(
+            "SELECT league_id, contest_name, league_size, advancing_spots FROM leagues"
+            " WHERE season = ? ORDER BY league_id",
+            (season,),
+        ).fetchall()
+        responses = {
+            key: (json.loads(body), fetched_at)
+            for key, body, fetched_at in db.execute(
+                "SELECT cache_key, body, fetched_at FROM dk_responses"
+            )
+        }
+        scores: dict[int, dict[str, list[WeekScore]]] = defaultdict(lambda: defaultdict(list))
+        for league_id, user, week, points, rank in db.execute(
+            "SELECT league_id, user_name, week_number, points, weekly_rank FROM weekly_scores"
+            " JOIN leagues USING (league_id) WHERE season = ? ORDER BY week_number",
+            (season,),
+        ):
+            scores[league_id][user].append(WeekScore(week=week, points=points, rank=rank))
+        odds: dict[int, list[tuple[int, float]]] = defaultdict(list)
+        for league_id, week, value in db.execute(
+            "SELECT league_id, week_number, advance_odds FROM odds_history"
+            " WHERE user_name = ? ORDER BY week_number",
+            (username,),
+        ):
+            odds[league_id].append((week, value))
+
+    live, live_fetched = responses.get(LIVE_CONTESTS_KEY, ([], None))
+    live_by_id = {contest["ContestId"]: contest for contest in live or []}
+    leagues = [
+        _league(row, responses, live_by_id, dict(scores[row[0]]), odds[row[0]]) for row in rows
+    ]
+    fetched_at = datetime.fromtimestamp(live_fetched / 1000, UTC) if live_fetched else None
+    return SeasonData(season=season, fetched_at=fetched_at, leagues=leagues)
+
+
+def _league(
+    row: tuple[int, str, int | None, int | None],
+    responses: dict[str, tuple[Any, int]],
+    live_by_id: dict[int, dict[str, Any]],
+    scores: dict[str, list[WeekScore]],
+    my_odds: list[tuple[int, float]],
+) -> StoredLeague:
+    league_id, contest_name, league_size, advancing_spots = row
+    leaderboard = responses.get(league_key(league_id), ({}, 0))[0] or {}
+    standings = sorted(
+        (
+            Standing(
+                username=team["UserName"],
+                points=float(team["FantasyPoints"]),
+                rank=int(team["Rank"]),
+                contest_key=str(team["MegaContestKey"]),
+            )
+            for team in leaderboard.get("Leaderboard") or []
+        ),
+        key=lambda standing: standing.rank,
+    )
+    weeks = responses.get(contests_key(league_id), ({}, 0))[0] or {}
+    contests = weeks.get("Contests")
+    live = live_by_id.get(league_id, {})
+    return StoredLeague(
+        league_id=league_id,
+        contest_name=contest_name,
+        league_size=league_size or len(standings),
+        advancing_spots=advancing_spots or 2,
+        standings=standings,
+        weeks_total=len(contests) if contests else None,
+        weeks_finalized=weeks.get("FinalizedContestsCount"),
+        time_remaining=live.get("TimeRemaining"),
+        default_time_remaining=live.get("DefaultTimeRemaining"),
+        scores=scores,
+        my_odds=my_odds,
+    )
+
+
+def top_weeks(
+    path: Path, *, limit: int, contest_name: str | None, username: str | None
+) -> list[TopWeek]:
+    """The best single weeks of the latest season, across every team in every stored league."""
+    with closing(connect(path)) as db:
+        rows = db.execute(
+            "SELECT ws.user_name, ws.points, ws.week_number, ws.weekly_rank, ws.league_id,"
+            " l.contest_name, l.league_size"
+            " FROM weekly_scores ws JOIN leagues l USING (league_id)"
+            " WHERE l.season = (SELECT max(season) FROM leagues)"
+            " AND (:contest IS NULL OR l.contest_name = :contest)"
+            " AND (:user IS NULL OR ws.user_name = :user)"
+            " ORDER BY ws.points DESC LIMIT :limit",
+            {"contest": contest_name, "user": username, "limit": limit},
+        ).fetchall()
+    return [TopWeek(*row) for row in rows]
+
+
+def signature(path: Path) -> tuple[int, int, int]:
+    """Changes whenever a refresh or sync writes, so a cached dashboard knows it is stale."""
+    with closing(connect(path)) as db:
+        [(fetched,)] = db.execute("SELECT coalesce(max(fetched_at), 0) FROM dk_responses")
+        [(weeks,)] = db.execute("SELECT count(*) FROM weekly_scores")
+        [(odds,)] = db.execute("SELECT count(*) FROM odds_history")
+    return fetched, weeks, odds
