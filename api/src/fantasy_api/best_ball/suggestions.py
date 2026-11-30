@@ -49,7 +49,6 @@ BYE_CAP = 3
 BYE_OVER_CAP_DISCOUNT = 0.8
 
 _STARTERS = frozenset({"QB", "RB", "WR", "TE", RECEIVER})
-BENCH = "Bench"
 FREE_AGENT = "FA"
 _SLOT_LABELS = {
     Platform.DRAFTKINGS: ("QB", "RB", "WR", "WR", "TE", "FLX"),
@@ -127,7 +126,7 @@ class RosterSpot:
 @dataclass(frozen=True)
 class GridRow:
     slot: str
-    players: list[RosterSpot]  # a lineup slot holds at most one; the bench holds the rest
+    players: list[RosterSpot]  # alternatives from one conference, or overflow in FLX
 
 
 @dataclass(frozen=True)
@@ -140,35 +139,48 @@ class RosterGrid:
 
 
 def roster_grid(platform: Platform, roster: Iterable[PlayerInfo]) -> RosterGrid:
-    """Each pick, in draft order, takes the first open slot it can fill; FLX comes last."""
+    """Each pick, in draft order, in the lineup slot it would fill in a Super Bowl.
+
+    Only one team from each conference reaches the Super Bowl, so players from different
+    teams in the same conference can share a slot: at most one of them plays that week. A
+    pick takes the first slot for its position whose players are all such alternatives,
+    and FLX when there is none. QBs always go in the QB slot.
+    """
     slots = lineup(platform)
-    starters: list[PlayerInfo | None] = [None] * len(slots)
-    bench: list[PlayerInfo] = []
+    labels = _SLOT_LABELS[platform]
+    flex = labels.index("FLX")
+    filled: list[list[PlayerInfo]] = [[] for _ in slots]
     teams: list[str] = []
     for info in roster:
+        eligible = [i for i, positions in enumerate(slots) if info.position in positions]
+        if not eligible:
+            continue
         team = info.nfl_team or FREE_AGENT
         if team not in teams:
             teams.append(team)
-        open_slot = next(
-            (
-                i
-                for i, eligible in enumerate(slots)
-                if starters[i] is None and info.position in eligible
-            ),
-            None,
-        )
-        if open_slot is None:
-            bench.append(info)
+        if info.position == "QB":
+            slot = eligible[0]
         else:
-            starters[open_slot] = info
+            slot = next(
+                (i for i in eligible if all(_alternatives(info, other) for other in filled[i])),
+                flex,
+            )
+        filled[slot].append(info)
 
-    labelled = list(zip(_SLOT_LABELS[platform], starters, strict=True))
-    rows = [GridRow(label, [] if info is None else [_spot(info)]) for label, info in labelled]
-    if bench:
-        rows.append(GridRow(BENCH, [_spot(info) for info in bench]))
     return RosterGrid(
-        teams=teams, rows=rows, needs=[label for label, info in labelled if info is None]
+        teams=teams,
+        rows=[
+            GridRow(label, [_spot(info) for info in players])
+            for label, players in zip(labels, filled, strict=True)
+        ],
+        needs=[label for label, players in zip(labels, filled, strict=True) if not players],
     )
+
+
+def _alternatives(one: PlayerInfo, other: PlayerInfo) -> bool:
+    """Whether at most one of the two can play in any Super Bowl."""
+    teams = {one.nfl_team, other.nfl_team}
+    return len(teams) == 2 and (teams <= AFC or teams <= NFC)
 
 
 def _spot(info: PlayerInfo) -> RosterSpot:

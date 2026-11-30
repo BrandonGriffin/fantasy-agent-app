@@ -309,13 +309,40 @@ def test_the_roster_grid_lists_open_slots_as_needs() -> None:
     assert grid.needs == ["RB", "WR", "TE", "FLX"]
 
 
-def test_picks_past_the_starting_lineup_go_to_the_bench() -> None:
-    grid = roster_grid(
-        Platform.DRAFTKINGS, [BARKLEY, PACHECO, player("Kenneth Walker", "RB", "SEA")]
-    )
+def test_players_from_other_teams_in_the_same_conference_share_a_slot() -> None:
+    mccaffrey = player("Christian McCaffrey", "RB", "SF")
+    charbonnet = player("Zach Charbonnet", "RB", "SEA")
 
-    assert names(grid)[-2:] == [("FLX", ["Isiah Pacheco"]), ("Bench", ["Kenneth Walker"])]
-    assert "Bench" not in grid.needs
+    grid = roster_grid(Platform.DRAFTKINGS, [mccaffrey, charbonnet])
+
+    assert names(grid)[1] == ("RB", ["Christian McCaffrey", "Zach Charbonnet"])
+    assert grid.needs == ["QB", "WR", "WR", "TE", "FLX"]
+
+
+def test_a_player_who_could_play_in_the_same_super_bowl_takes_the_next_slot() -> None:
+    walker = player("Kenneth Walker", "RB", "SEA")
+    hunt = player("Kareem Hunt", "RB", "KC")
+
+    grid = roster_grid(Platform.DRAFTKINGS, [BARKLEY, PACHECO, walker, hunt])
+
+    assert names(grid)[1] == ("RB", ["Saquon Barkley", "Kenneth Walker"])
+    assert names(grid)[-1] == ("FLX", ["Isiah Pacheco", "Kareem Hunt"])
+
+
+def test_every_qb_goes_in_the_qb_slot() -> None:
+    allen = player("Josh Allen", "QB", "BUF")
+
+    grid = roster_grid(Platform.DRAFTKINGS, [MAHOMES, HURTS, allen])
+
+    assert names(grid)[0] == ("QB", ["Patrick Mahomes", "Jalen Hurts", "Josh Allen"])
+    assert names(grid)[-1] == ("FLX", [])
+
+
+def test_players_who_cannot_start_are_left_out() -> None:
+    grid = roster_grid(Platform.DRAFTKINGS, [KICKER])
+
+    assert grid.teams == []
+    assert all(row.players == [] for row in grid.rows)
 
 
 def test_underdog_receivers_fill_its_wr_te_slots() -> None:
