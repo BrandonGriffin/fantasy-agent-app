@@ -5,6 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from fantasy_api.best_ball.draft_store import draft_store
 from fantasy_api.best_ball.leaderboard_routes import DashboardCache
 from fantasy_api.best_ball.leaderboard_routes import router as leaderboard_router
+from fantasy_api.best_ball.lineup_sim import PlayoffSamplesCache
 from fantasy_api.best_ball.odds import AdjustedForecasts, playoff_odds_cache
 from fantasy_api.best_ball.playoff import playoff_sheet_cache
 from fantasy_api.best_ball.roster_fill import roster_filler
@@ -23,6 +24,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.roster_filler = roster_filler(settings)
     app.state.playoff_odds = playoff_odds_cache()
     app.state.adjusted_odds = AdjustedForecasts()
+    app.state.playoff_samples = PlayoffSamplesCache()
     app.state.leaderboard_dashboard = DashboardCache()
 
     @app.get("/healthz")

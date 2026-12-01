@@ -23,6 +23,7 @@ const RESPONSE: SuggestionsResponse = {
     needs: ['WR', 'WR', 'FLX'],
   },
   super_bowl_odds_fetched_at: '2026-12-01T18:05:00Z',
+  simulation_runs: null,
   suggestions: [
     {
       name: 'DeVonta Smith',
@@ -37,6 +38,7 @@ const RESPONSE: SuggestionsResponse = {
       on_bye: false,
       wild_card_gain: 1,
       capped: null,
+      simulation: null,
       score: 1.5,
       impacts: [
         {
@@ -64,6 +66,7 @@ const RESPONSE: SuggestionsResponse = {
       on_bye: true,
       wild_card_gain: 0,
       capped: null,
+      simulation: null,
       score: 0.92,
       impacts: [
         {
@@ -149,6 +152,7 @@ describe('DraftHelper', () => {
       odds_weight: 0.5,
       adjustments: {},
       position_limits: DEFAULT_LIMITS.Underdog,
+      simulate: true,
     })
   })
 
@@ -349,6 +353,63 @@ describe('DraftHelper', () => {
     await screen.findByRole('table', { name: 'Suggested picks' })
     expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).odds_weight).toBe(0)
     expect(screen.queryByText(/Super Bowl odds/)).not.toBeInTheDocument()
+  })
+
+  it('shows how often each player would be in the lineup and the points he adds', async () => {
+    const [smith, hurts] = RESPONSE.suggestions
+    stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        simulation_runs: 2000,
+        suggestions: [
+          { ...smith, simulation: { points: 12.34, counted: 0.62, games: 2.4 } },
+          hurts,
+        ],
+      }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const [header, first, why, second] = within(table).getAllByRole('row')
+    expect(header).toHaveTextContent('Lineup')
+    expect(first).toHaveTextContent('62%')
+    expect(first).toHaveTextContent('12.3')
+    expect(why).toHaveTextContent('In your lineup 62% of playoff weeks · 2.4 games · +12.3 pts')
+    expect(within(second).getAllByText('–').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText(/2,000 simulated playoffs/)).toBeInTheDocument()
+  })
+
+  it('turns the lineup simulation off and remembers it', async () => {
+    const fetch = stubSuggestions(async () => Response.json(RESPONSE))
+
+    const { unmount } = render(<DraftHelper excluded={[]} />)
+    fireEvent.click(screen.getByLabelText('Simulate playoff lineups'))
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).simulate).toBe(false)
+    expect(within(table).queryByText('Lineup')).not.toBeInTheDocument()
+    expect(screen.queryByText(/simulated/)).not.toBeInTheDocument()
+    unmount()
+
+    render(<DraftHelper excluded={[]} />)
+    expect(screen.getByLabelText('Simulate playoff lineups')).not.toBeChecked()
+  })
+
+  it('says when lineups could not be simulated', async () => {
+    stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    expect(
+      await screen.findByText('Playoff odds unavailable, so lineups were not simulated.'),
+    ).toBeInTheDocument()
   })
 
   it('says when the Super Bowl odds could not be read', async () => {

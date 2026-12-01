@@ -25,6 +25,10 @@ Position limits give each position a min and max. A player is capped, still list
 flagged with the reason, when his position is at its max, or when the picks left are only
 enough to reach the other positions' mins. A draft is twice as many rounds as the lineup has
 starters.
+
+With simulation on, the top suggestions also get a lineup simulation (see lineup_sim), and
+the points a player would add, relative to the most any of them would, count
+SIMULATION_WEIGHT times, halved like the rest of his score if he can wait.
 """
 
 from collections import Counter
@@ -43,6 +47,7 @@ from fantasy_api.best_ball.combos import (
     positions_by_team,
     unfilled_slots,
 )
+from fantasy_api.best_ball.lineup_sim import PlayerSim
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.sources.google_sheet import PlayerInfo
 
@@ -52,6 +57,7 @@ CAN_WAIT_DISCOUNT = 0.5
 WILD_CARD_BONUS = 0.25
 BYE_CAP = 3
 BYE_OVER_CAP_DISCOUNT = 0.8
+SIMULATION_WEIGHT = 1.0
 
 _STARTERS = frozenset({"QB", "RB", "WR", "TE", RECEIVER})
 FREE_AGENT = "FA"
@@ -90,6 +96,7 @@ class Suggestion:
     on_bye: bool = False  # his team is expected to get the round-1 bye
     wild_card_gain: int = 0  # Wild Card lineup slots he would fill
     capped: str | None = None  # why a position limit says not to take him, if one does
+    simulation: PlayerSim | None = None  # None when simulation is off or he wasn't simulated
 
 
 @dataclass(frozen=True)
@@ -311,6 +318,29 @@ def suggest_picks(
 
     suggestions.sort(key=_rank)
     return suggestions
+
+
+def with_simulation(
+    ranked: Iterable[Suggestion], simulations: Mapping[str, PlayerSim]
+) -> list[Suggestion]:
+    """The suggestions re-ranked with their lineup simulations, keyed by player name.
+
+    Players without one keep their score, so simulating the top of the ranking never lets a
+    player below it pass one in it.
+    """
+    best = max((simulation.points for simulation in simulations.values()), default=0.0)
+    scored = []
+    for suggestion in ranked:
+        simulation = simulations.get(suggestion.name)
+        if simulation is None:
+            scored.append(suggestion)
+            continue
+        bonus = SIMULATION_WEIGHT * max(simulation.points, 0.0) / best if best > 0 else 0.0
+        if suggestion.can_wait:
+            bonus *= CAN_WAIT_DISCOUNT
+        scored.append(replace(suggestion, score=suggestion.score + bonus, simulation=simulation))
+    scored.sort(key=_rank)
+    return scored
 
 
 def _matchup(main: str, secondary: str) -> tuple[str, str]:
