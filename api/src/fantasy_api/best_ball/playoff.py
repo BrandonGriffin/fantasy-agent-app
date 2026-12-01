@@ -81,11 +81,7 @@ class SuggestionsRequest(BaseModel):
     taken: list[str] = Field(default=[], description="Players other drafters have taken.")
     exclude: list[str] = Field(default=[], description="Teams expected to miss the playoffs.")
     byes: list[str] = Field(default=[], description="Teams expected to get the round-1 bye.")
-    limit: int | None = Field(
-        default=25,
-        ge=1,
-        description="Uncapped suggestions to return; null returns every available player.",
-    )
+    limit: int = Field(default=25, ge=1, le=200)
     value_weight: float = Field(
         default=1.0,
         ge=0,

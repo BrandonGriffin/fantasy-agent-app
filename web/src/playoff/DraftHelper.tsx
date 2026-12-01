@@ -38,7 +38,6 @@ interface Draft {
   laterPick: string
   simulationWeight: number
   bonuses: Bonuses
-  showAll: boolean
 }
 
 const EMPTY_DRAFT: Draft = {
@@ -51,7 +50,6 @@ const EMPTY_DRAFT: Draft = {
   laterPick: '',
   simulationWeight: DEFAULT_SIMULATION_WEIGHT,
   bonuses: DEFAULT_BONUSES,
-  showAll: false,
 }
 
 const DEFAULT_WEIGHTS = {
@@ -82,7 +80,6 @@ function loadDraft(): Draft {
       simulationWeight,
       simulate,
       bonuses,
-      showAll,
     } = saved as Partial<Record<keyof Draft | 'simulate', unknown>>
     return {
       platform: platform === 'Underdog' ? 'Underdog' : 'DraftKings',
@@ -107,7 +104,6 @@ function loadDraft(): Draft {
             ? 0
             : DEFAULT_SIMULATION_WEIGHT,
       bonuses: loadBonuses(bonuses),
-      showAll: showAll === true,
     }
   } catch {
     return EMPTY_DRAFT
@@ -261,7 +257,6 @@ function DraftHelper({
         wild_card_bonus: current.bonuses.wildCardBonus,
         can_wait_factor: current.bonuses.canWaitFactor,
         bye_over_cap_factor: current.bonuses.byeOverCapFactor,
-        ...(current.showAll ? { limit: null } : {}),
       })
       setResult({ status: 'loaded', data })
       setOpen(null)
@@ -270,13 +265,6 @@ function DraftHelper({
       const message = error instanceof ApiError ? error.message : 'Something went wrong'
       setResult({ status: 'error', message })
     }
-  }
-
-  function showAll(all: boolean) {
-    const next = { ...draft, showAll: all }
-    setDraft(next)
-    saveDraft(next)
-    if (result.status === 'loaded') void runSuggestions(next)
   }
 
   function suggest(event: FormEvent<HTMLFormElement>) {
@@ -478,14 +466,6 @@ function DraftHelper({
                     {name}
                   </button>
                 ))}
-              </div>
-              <div className="segmented" role="group" aria-label="How many">
-                <button type="button" aria-pressed={!draft.showAll} onClick={() => showAll(false)}>
-                  Top 25
-                </button>
-                <button type="button" aria-pressed={draft.showAll} onClick={() => showAll(true)}>
-                  All
-                </button>
               </div>
               <button
                 type="submit"

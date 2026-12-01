@@ -43,19 +43,26 @@ interface View {
   tournament: string
   sort: SortMode
   lookback: number
+  showAll: boolean
 }
 
-const DEFAULT_VIEW: View = { tournament: ALL, sort: 'odds', lookback: DEFAULT_LOOKBACK }
+const DEFAULT_VIEW: View = {
+  tournament: ALL,
+  sort: 'odds',
+  lookback: DEFAULT_LOOKBACK,
+  showAll: false,
+}
 
 function loadView(): View {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}')
     if (typeof saved !== 'object' || saved === null) return DEFAULT_VIEW
-    const { tournament, sort, lookback } = saved as Partial<Record<keyof View, unknown>>
+    const { tournament, sort, lookback, showAll } = saved as Partial<Record<keyof View, unknown>>
     return {
       tournament: typeof tournament === 'string' ? tournament : ALL,
       sort: SORTS.includes(sort as SortMode) ? (sort as SortMode) : DEFAULT_VIEW.sort,
       lookback: LOOKBACKS.includes(lookback as number) ? (lookback as number) : DEFAULT_LOOKBACK,
+      showAll: showAll === true,
     }
   } catch {
     return DEFAULT_VIEW
@@ -419,6 +426,25 @@ function LeaderboardsPage() {
             ))}
           </div>
         </div>
+        <div className="lb-control">
+          <span id="show-label">Show</span>
+          <div className="segmented" role="group" aria-labelledby="show-label">
+            <button
+              type="button"
+              aria-pressed={!view.showAll}
+              onClick={() => change({ showAll: false })}
+            >
+              {`Top ${PAGE_SIZE}`}
+            </button>
+            <button
+              type="button"
+              aria-pressed={view.showAll}
+              onClick={() => change({ showAll: true })}
+            >
+              All
+            </button>
+          </div>
+        </div>
       </div>
 
       <ByTournament groups={groups} />
@@ -534,11 +560,11 @@ function LeaderboardsPage() {
           <span className="playoff-muted">{`by ${SORT_LABELS[view.sort].toLowerCase()}`}</span>
         </h3>
         <div className="lb-cards">
-          {sorted.slice(0, shown).map((card) => (
+          {(view.showAll ? sorted : sorted.slice(0, shown)).map((card) => (
             <LeagueCard key={card.league_id} card={card} lookback={view.lookback} />
           ))}
         </div>
-        {shown < sorted.length && (
+        {!view.showAll && shown < sorted.length && (
           <button type="button" className="lb-more" onClick={() => setShown(shown + PAGE_SIZE)}>
             {`Show ${Math.min(PAGE_SIZE, sorted.length - shown)} more of ${sorted.length - shown}`}
           </button>
