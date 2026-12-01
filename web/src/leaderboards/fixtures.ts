@@ -41,6 +41,7 @@ export function card(overrides: Partial<LeagueCard> = {}): LeagueCard {
     weeks: weeks([100, 120, 140], [110, 100, 110], [105, 105, 105], [6, 3, 1]),
     minutes_remaining: null,
     default_minutes_remaining: null,
+    prize_won: 0,
     watched_opponents: [],
     ...overrides,
   }

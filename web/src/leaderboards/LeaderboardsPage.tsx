@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { type SyntheticEvent, useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../playoff/api'
 import { fetchDashboard, fetchSyncStatus, fetchTopWeeks, startSync } from './api'
 import LeagueCard from './LeagueCard'
@@ -10,6 +10,7 @@ import {
   STATUS_LABELS,
   changeClass,
   expectedByWeek,
+  formatMoney,
   formatOdds,
   formatOddsChange,
   formatSigned,
@@ -19,6 +20,7 @@ import {
   shortName,
   sortCards,
   summarize,
+  type Tournament,
   tournaments,
   type SortMode,
 } from './stats'
@@ -29,6 +31,7 @@ const PAGE_SIZE = 24
 export const SYNC_POLL_MS = 3000
 const ALL = 'All'
 const VIEW_KEY = 'leaderboards-view'
+const BY_TOURNAMENT_KEY = 'leaderboards-by-tournament-open'
 const SORTS = Object.keys(SORT_LABELS) as SortMode[]
 
 type Load =
@@ -65,6 +68,70 @@ function saveView(view: View) {
   } catch {
     // Storage can be unavailable (private windows); the view just won't be remembered.
   }
+}
+
+function loadOpen(): boolean {
+  try {
+    return localStorage.getItem(BY_TOURNAMENT_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function saveOpen(open: boolean) {
+  try {
+    localStorage.setItem(BY_TOURNAMENT_KEY, String(open))
+  } catch {
+    // Storage can be unavailable (private windows); the panel just won't stay open.
+  }
+}
+
+function ByTournament({ groups }: { groups: Tournament[] }) {
+  const [open, setOpen] = useState(loadOpen)
+  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
+
+  function toggle(event: SyntheticEvent<HTMLDetailsElement>) {
+    const next = event.currentTarget.open
+    setOpen(next)
+    saveOpen(next)
+  }
+
+  async function copyAdvancing() {
+    try {
+      await navigator.clipboard.writeText(groups.map((group) => group.advancing).join('\n'))
+      setCopy('copied')
+    } catch {
+      setCopy('failed')
+    }
+    window.setTimeout(() => setCopy('idle'), 2000)
+  }
+
+  return (
+    <details className="lb-by-tournament" open={open} onToggle={toggle}>
+      <summary>Advancing by tournament</summary>
+      <button type="button" onClick={copyAdvancing}>
+        {copy === 'copied' ? 'Copied' : copy === 'failed' ? "Couldn't copy" : 'Copy advancing'}
+      </button>
+      <table className="lb-table" aria-label="Advancing by tournament">
+        <thead>
+          <tr>
+            <th scope="col">Tournament</th>
+            <th scope="col">Advancing</th>
+            <th scope="col">Entries</th>
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map((group) => (
+            <tr key={group.name}>
+              <th scope="row">{group.label}</th>
+              <td>{group.advancing}</td>
+              <td>{group.entries}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  )
 }
 
 function errorMessage(error: unknown): string {
@@ -317,7 +384,7 @@ function LeaderboardsPage() {
             >{`All tournaments (${all.filter((card) => card.rank <= card.advancing_spots).length}/${all.length} advancing)`}</option>
             {groups.map((group) => (
               <option key={group.name} value={group.name}>
-                {`${shortName(group.name)} (${group.advancing}/${group.entries})`}
+                {`${group.label} (${group.advancing}/${group.entries})`}
               </option>
             ))}
           </select>
@@ -354,6 +421,8 @@ function LeaderboardsPage() {
         </div>
       </div>
 
+      <ByTournament groups={groups} />
+
       <dl className="lb-tiles">
         <div>
           <dt>Advancing now</dt>
@@ -361,6 +430,11 @@ function LeaderboardsPage() {
             {summary.advancing}
             <span className="playoff-muted">{` of ${summary.leagues}`}</span>
           </dd>
+        </div>
+        <div>
+          <dt>Currently winning</dt>
+          <dd className="lb-tile-value">{formatMoney(summary.winning)}</dd>
+          <dd className="playoff-muted">{`in ${summary.winningLeagues} of ${summary.leagues}`}</dd>
         </div>
         <div>
           <dt>Expected to advance</dt>

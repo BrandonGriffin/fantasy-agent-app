@@ -39,6 +39,7 @@ const LEAGUES = [
     status: 'safe',
     advance_odds: 0.92,
     watched_opponents: ['user05'],
+    prize_won: 20,
   }),
   card({
     league_id: 102,
@@ -86,14 +87,38 @@ describe('LeaderboardsPage', () => {
     const tiles = screen.getByText('Advancing now').closest('div') as HTMLElement
     expect(tiles).toHaveTextContent('Advancing now1 of 3')
     expect(screen.getByText('Expected to advance').closest('div')).toHaveTextContent('1.3')
+    expect(screen.getByText('Currently winning').closest('div')).toHaveTextContent(
+      'Currently winning$20in 1 of 3',
+    )
     expect(cardNames()).toEqual(['league-101', 'league-102', 'league-103'])
     const [first] = screen.getAllByRole('article', { name: '$20M Millionaire [$3M to 1st]' })
     expect(first).toHaveTextContent('Safe')
     expect(first).toHaveTextContent('With user05')
     expect(first).toHaveTextContent('92%')
+    expect(first).toHaveTextContent('Winning$20if it ended now')
     expect(within(first).getByRole('link')).toHaveAttribute(
       'href',
       'https://www.draftkings.com/contest/gamecenter/101',
+    )
+  })
+
+  it('keeps the tournament list open and copies the advancing counts in order', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    stubApi()
+
+    const { unmount } = render(<LeaderboardsPage />)
+    const summary = await screen.findByText('Advancing by tournament')
+    fireEvent.click(summary)
+    await waitFor(() => expect(summary.closest('details')).toHaveAttribute('open'))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy advancing' }))
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('0\n1'))
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+    unmount()
+    render(<LeaderboardsPage />)
+    expect((await screen.findByText('Advancing by tournament')).closest('details')).toHaveAttribute(
+      'open',
     )
   })
 

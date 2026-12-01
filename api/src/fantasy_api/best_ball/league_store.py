@@ -90,6 +90,7 @@ class StoredLeague:
     weeks_finalized: int | None
     time_remaining: int | None  # player minutes left in the live week, from the live contests list
     default_time_remaining: int | None
+    prize_won: float  # what DraftKings would pay me if the contest ended now
     scores: dict[str, list[WeekScore]] = field(default_factory=dict)  # username -> weeks, in order
     my_odds: list[tuple[int, float]] = field(default_factory=list)  # (week, odds), oldest first
 
@@ -198,6 +199,7 @@ def _league(
         weeks_finalized=weeks.get("FinalizedContestsCount"),
         time_remaining=live.get("TimeRemaining"),
         default_time_remaining=live.get("DefaultTimeRemaining"),
+        prize_won=float(live.get("TokensWon") or 0),
         scores=scores,
         my_odds=my_odds,
     )
