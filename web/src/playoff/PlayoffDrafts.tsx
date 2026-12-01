@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { ApiError, fetchPlayoffCombos, refreshPlayoffSheet } from './api'
 import ComboGrid, { type MatchupOdds } from './ComboGrid'
 import DraftHelper from './DraftHelper'
+import { loadLimits, type PlatformLimits, saveLimits } from './limits'
+import PositionLimits from './PositionLimits'
 import PlayoffOdds, { type Adjustments, type OddsToggles, type TeamStatus } from './PlayoffOdds'
 import { stackTeams } from './roster'
 import { AFC, NFC } from './teams'
@@ -128,6 +130,7 @@ function BiggestGaps({ gaps }: BiggestGapsProps) {
 function PlayoffDrafts() {
   const [excluded, setExcluded] = useState<string[]>(() => loadTeams(EXCLUDED_KEY))
   const [byes, setByes] = useState<string[]>(() => loadTeams(BYES_KEY))
+  const [limits, setLimits] = useState<PlatformLimits>(loadLimits)
   const [adjustments, setAdjustments] = useState<Adjustments>(loadAdjustments)
   const [load, setLoad] = useState<Load>({ status: 'loading' })
   const [reloads, setReloads] = useState(0)
@@ -275,6 +278,7 @@ function PlayoffDrafts() {
           excluded={excluded}
           byes={byes}
           adjustments={adjustments}
+          limits={limits}
           onRoster={(roster) => setStack(stackTeams(roster))}
         />
 
@@ -348,6 +352,13 @@ function PlayoffDrafts() {
           byes={byes}
           onStatus={setStatus}
           onOdds={setOdds}
+        />
+        <PositionLimits
+          limits={limits}
+          onChange={(next) => {
+            setLimits(next)
+            saveLimits(next)
+          }}
         />
       </div>
     </section>

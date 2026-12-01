@@ -20,6 +20,11 @@ enough starters from other teams to field a lineup that week. When byes are give
 Wild Card lineup slot a player would fill adds WILD_CARD_BONUS, and a bye-team player who
 would take the roster past BYE_CAP bye-team players has his score multiplied by
 BYE_OVER_CAP_DISCOUNT.
+
+Position limits give each position a min and max. A player is capped, still listed but
+flagged with the reason, when his position is at its max, or when the picks left are only
+enough to reach the other positions' mins. A draft is twice as many rounds as the lineup has
+starters.
 """
 
 from collections import Counter
@@ -84,6 +89,39 @@ class Suggestion:
     # until a finished draft has been loaded
     on_bye: bool = False  # his team is expected to get the round-1 bye
     wild_card_gain: int = 0  # Wild Card lineup slots he would fill
+    capped: str | None = None  # why a position limit says not to take him, if one does
+
+
+@dataclass(frozen=True)
+class PositionLimit:
+    min: int
+    max: int
+
+
+def draft_rounds(platform: Platform) -> int:
+    return 2 * len(lineup(platform))
+
+
+def capped_reason(
+    position: str,
+    counts: Mapping[str, int],
+    limits: Mapping[str, PositionLimit],
+    picks_left: int,
+) -> str | None:
+    have = counts.get(position, 0)
+    limit = limits.get(position)
+    if limit is not None and have >= limit.max:
+        return f"Already {have} {position} (max {limit.max})"
+    short = {
+        name: need - counts.get(name, 0)
+        for name, need in ((name, limit.min) for name, limit in limits.items())
+        if counts.get(name, 0) < need
+    }
+    if position in short or sum(short.values()) < picks_left:
+        return None
+    needed = ", ".join(f"{count} {name}" for name, count in short.items())
+    picks = "pick left needs" if picks_left == 1 else "picks left need"
+    return f"Your {picks_left} {picks} {needed}"
 
 
 @dataclass(frozen=True)
@@ -201,6 +239,7 @@ def suggest_picks(
     byes: Collection[str] = frozenset(),
     super_bowl_odds: Mapping[tuple[str, str], float] | None = None,
     odds_weight: float = 0.0,
+    limits: Mapping[str, PositionLimit] | None = None,
 ) -> list[Suggestion]:
     """Score each available player who can start for a non-excluded team, best first.
 
@@ -223,6 +262,8 @@ def suggest_picks(
     ]
     best_value = max((candidate.value or 0.0 for candidate in candidates), default=0.0)
     weights = _matchup_weights(super_bowl_odds or {}, playable, odds_weight)
+    position_counts = Counter(player.position for player in roster)
+    picks_left = draft_rounds(platform) - len(roster)
 
     suggestions = []
     for candidate in candidates:
@@ -262,6 +303,9 @@ def suggest_picks(
                 impacts=impacts,
                 on_bye=on_bye,
                 wild_card_gain=wild_card_gain,
+                capped=capped_reason(candidate.position, position_counts, limits, picks_left)
+                if limits
+                else None,
             )
         )
 

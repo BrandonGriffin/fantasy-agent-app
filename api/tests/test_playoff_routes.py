@@ -307,6 +307,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "field_ownership": None,
         "on_bye": False,
         "wild_card_gain": 1,
+        "capped": None,
         "score": 1.5,
         "impacts": [
             {
@@ -357,6 +358,38 @@ def test_suggestions_respect_the_limit() -> None:
         ).json()
 
     assert [s["name"] for s in body["suggestions"]] == ["DeVonta Smith"]
+
+
+def test_capped_suggestions_stay_in_rank_but_dont_count_toward_the_limit() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions",
+            json={
+                "platform": "DraftKings",
+                "picks": ONE_AWAY,
+                "limit": 1,
+                "position_limits": {"WR": {"min": 0, "max": 2}},
+            },
+        ).json()
+
+    assert [(s["name"], s["capped"]) for s in body["suggestions"]] == [
+        ("DeVonta Smith", "Already 2 WR (max 2)"),
+        ("Jalen Hurts", None),
+    ]
+
+
+def test_suggestions_reject_a_min_over_its_max() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={
+                "platform": "DraftKings",
+                "picks": [],
+                "position_limits": {"QB": {"min": 3, "max": 2}},
+            },
+        )
+
+    assert response.status_code == 422
 
 
 def test_suggestions_reject_a_platform_without_a_playoff_lineup() -> None:

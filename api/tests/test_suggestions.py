@@ -10,10 +10,13 @@ from fantasy_api.best_ball.suggestions import (
     IDEAL_BONUS,
     WILD_CARD_BONUS,
     PairImpact,
+    PositionLimit,
     RosterGrid,
     RosterSpot,
     Suggestion,
     WildCardLineup,
+    capped_reason,
+    draft_rounds,
     roster_grid,
     suggest_picks,
     wild_card_lineup,
@@ -424,3 +427,70 @@ def test_a_combo_that_cannot_happen_adds_nothing() -> None:
 
     assert smith.impacts == []
     assert smith.score == 0
+
+
+DK_LIMITS = {
+    "QB": PositionLimit(min=2, max=2),
+    "TE": PositionLimit(min=2, max=2),
+    "RB": PositionLimit(min=3, max=4),
+    "WR": PositionLimit(min=4, max=5),
+}
+
+
+def test_a_draft_is_twice_as_many_rounds_as_starters() -> None:
+    assert draft_rounds(Platform.DRAFTKINGS) == 12
+    assert draft_rounds(Platform.UNDERDOG) == 10
+
+
+def test_a_position_at_its_max_is_capped() -> None:
+    assert capped_reason("QB", {"QB": 2}, DK_LIMITS, 10) == "Already 2 QB (max 2)"
+    assert capped_reason("WR", {"WR": 4}, DK_LIMITS, 8) is None
+
+
+def test_once_the_picks_left_only_cover_the_mins_other_positions_are_capped() -> None:
+    counts = {"QB": 2, "TE": 1, "RB": 2, "WR": 5}
+
+    assert capped_reason("WR", counts, DK_LIMITS, 2) == "Already 5 WR (max 5)"
+    assert capped_reason("QB", counts, DK_LIMITS, 2) == "Already 2 QB (max 2)"
+    assert capped_reason("RB", counts, DK_LIMITS, 2) is None
+    assert capped_reason("TE", counts, DK_LIMITS, 2) is None
+    assert capped_reason("RB", {**counts, "WR": 4}, DK_LIMITS, 2) is None
+    assert capped_reason("WR", {**counts, "WR": 4}, DK_LIMITS, 2) == (
+        "Your 2 picks left need 1 TE, 1 RB"
+    )
+
+
+def test_the_last_pick_reads_as_one_pick() -> None:
+    counts = {"QB": 2, "TE": 2, "RB": 2, "WR": 5}
+
+    assert capped_reason("WR", counts, DK_LIMITS, 1) == "Already 5 WR (max 5)"
+    assert capped_reason("TE", counts, DK_LIMITS, 1) == "Already 2 TE (max 2)"
+    assert capped_reason("TE", {**counts, "TE": 1, "RB": 3}, DK_LIMITS, 1) is None
+    assert capped_reason("RB", {**counts, "TE": 1, "RB": 3}, DK_LIMITS, 1) == (
+        "Your 1 pick left needs 1 TE"
+    )
+
+
+def test_capped_players_are_still_suggested_with_the_reason() -> None:
+    limits = {"QB": PositionLimit(min=0, max=1)}
+
+    suggestions = by_name(
+        suggest_picks(
+            Platform.DRAFTKINGS,
+            ONE_AWAY,
+            [SMITH, HURTS],
+            excluded=ALL_TEAMS_BUT_KC_PHI,
+            limits=limits,
+        )
+    )
+
+    assert suggestions["Jalen Hurts"].capped == "Already 1 QB (max 1)"
+    assert suggestions["DeVonta Smith"].capped is None
+
+
+def test_without_limits_nobody_is_capped() -> None:
+    suggestions = suggest_picks(
+        Platform.DRAFTKINGS, ONE_AWAY, [SMITH, HURTS], excluded=ALL_TEAMS_BUT_KC_PHI
+    )
+
+    assert [s.capped for s in suggestions] == [None, None]

@@ -1,9 +1,10 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from typing import Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from fantasy_api import normalize
 from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
@@ -53,6 +54,17 @@ class PlayoffSheetStatus(BaseModel):
     skipped: list[SkippedBlock]
 
 
+class PositionLimitBody(BaseModel):
+    min: int = Field(ge=0, le=20)
+    max: int = Field(ge=0, le=20)
+
+    @model_validator(mode="after")
+    def min_not_over_max(self) -> PositionLimitBody:
+        if self.min > self.max:
+            raise ValueError("min can't be more than max")
+        return self
+
+
 class SuggestionsRequest(BaseModel):
     platform: Platform
     picks: list[str] = Field(description="Players on the roster being drafted, by name.")
@@ -82,6 +94,11 @@ class SuggestionsRequest(BaseModel):
         default=None,
         ge=1,
         description="Your pick after this one; players with a later ADP can wait until then.",
+    )
+    position_limits: dict[Literal["QB", "RB", "WR", "TE"], PositionLimitBody] = Field(
+        default={},
+        description='Min and max players per position, e.g. {"QB": {"min": 2, "max": 2}}. '
+        "Capped players are still listed, flagged, and don't count toward the limit.",
     )
 
 

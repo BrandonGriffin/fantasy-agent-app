@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import DraftHelper from './DraftHelper'
+import { DEFAULT_LIMITS } from './limits'
 import type { SuggestionsResponse } from './types'
 
 const RESPONSE: SuggestionsResponse = {
@@ -35,6 +36,7 @@ const RESPONSE: SuggestionsResponse = {
       field_ownership: 0.75,
       on_bye: false,
       wild_card_gain: 1,
+      capped: null,
       score: 1.5,
       impacts: [
         {
@@ -61,6 +63,7 @@ const RESPONSE: SuggestionsResponse = {
       field_ownership: 0,
       on_bye: true,
       wild_card_gain: 0,
+      capped: null,
       score: 0.92,
       impacts: [
         {
@@ -145,7 +148,36 @@ describe('DraftHelper', () => {
       value_weight: 1,
       odds_weight: 0.5,
       adjustments: {},
+      position_limits: DEFAULT_LIMITS.Underdog,
     })
+  })
+
+  it('greys out capped players but keeps them, and sends the limits for the site', async () => {
+    const [smith, hurts] = RESPONSE.suggestions
+    const fetch = stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        suggestions: [{ ...hurts, capped: 'Already 2 QB (max 2)' }, smith],
+      }),
+    )
+    const limits = {
+      ...DEFAULT_LIMITS,
+      DraftKings: { ...DEFAULT_LIMITS.DraftKings, QB: { min: 1, max: 2 } },
+    }
+
+    render(<DraftHelper excluded={[]} limits={limits} />)
+    fillDraft('Patrick Mahomes\nJosh Allen')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const [, capped, top, why] = within(table).getAllByRole('row')
+    expect(capped).toHaveClass('suggestion-capped')
+    expect(capped).toHaveTextContent('Already 2 QB (max 2)')
+    expect(top).toHaveClass('suggestion-top')
+    expect(why).toHaveTextContent('Completes KC → PHI')
+    expect(screen.getByText(/Greyed players are over a position limit/)).toBeInTheDocument()
+    const body = JSON.parse(String(fetch.mock.calls[0][1]?.body))
+    expect(body.position_limits.QB).toEqual({ min: 1, max: 2 })
   })
 
   it('sends the later pick and tags players who can wait for it', async () => {
