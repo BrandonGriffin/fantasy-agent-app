@@ -69,6 +69,7 @@ class LeagueCard(BaseModel):
     weeks: list[LeagueWeek]
     minutes_remaining: int | None
     default_minutes_remaining: int | None
+    prize_won: float  # dollars at my current rank, from DraftKings' live contests list
     watched_opponents: list[str]
 
 
@@ -212,6 +213,7 @@ def build_dashboard(
                 weeks=_weeks(league, username, cutoff.username),
                 minutes_remaining=league.time_remaining,
                 default_minutes_remaining=league.default_time_remaining,
+                prize_won=league.prize_won,
                 watched_opponents=[
                     s.username for s in league.standings if s.username.lower() in watched_lower
                 ],

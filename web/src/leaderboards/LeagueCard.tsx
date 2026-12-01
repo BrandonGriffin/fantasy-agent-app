@@ -2,6 +2,7 @@ import {
   STATUS_LABELS,
   changeClass,
   form,
+  formatMoney,
   formatOdds,
   formatOddsChange,
   formatSigned,
@@ -158,6 +159,13 @@ function LeagueCard({ card, lookback }: LeagueCardProps) {
                 </span>
               )}
             </dd>
+          </div>
+        )}
+        {card.prize_won > 0 && (
+          <div>
+            <dt>Winning</dt>
+            <dd className="league-stat-value">{formatMoney(card.prize_won)}</dd>
+            <dd className="league-stat-sub">if it ended now</dd>
           </div>
         )}
         {card.minutes_remaining !== null && card.minutes_remaining > 0 && (

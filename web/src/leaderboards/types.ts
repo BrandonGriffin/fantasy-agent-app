@@ -34,6 +34,7 @@ export interface LeagueCard {
   weeks: LeagueWeek[]
   minutes_remaining: number | null
   default_minutes_remaining: number | null
+  prize_won: number
   watched_opponents: string[]
 }
 

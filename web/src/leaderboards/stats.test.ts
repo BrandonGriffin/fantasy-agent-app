@@ -11,6 +11,7 @@ import {
   shortName,
   sortCards,
   summarize,
+  formatMoney,
   tournaments,
 } from './stats'
 
@@ -96,9 +97,23 @@ describe('leaderboard stats', () => {
 
   it('summarizes places, statuses, expected advancers and top scores', () => {
     const summary = summarize([
-      card({ rank: 1, status: 'safe', advance_odds: 0.9, top_score: 1600, second_score: 1500 }),
+      card({
+        rank: 1,
+        status: 'safe',
+        advance_odds: 0.9,
+        top_score: 1600,
+        second_score: 1500,
+        prize_won: 20,
+      }),
       card({ rank: 3, status: 'out', advance_odds: 0.1, top_score: 1400, second_score: 1300 }),
-      card({ rank: 1, league_size: 6, advancing_spots: 1, status: 'safe', top_score: 2000 }),
+      card({
+        rank: 1,
+        league_size: 6,
+        advancing_spots: 1,
+        status: 'safe',
+        top_score: 2000,
+        prize_won: 5.5,
+      }),
     ])
 
     expect(summary.leagues).toBe(3)
@@ -106,12 +121,21 @@ describe('leaderboard stats', () => {
     expect(summary.expected).toBeCloseTo(1.3)
     expect(summary.expectedChange).toBeCloseTo(0.3)
     expect(summary.wonLatestWeek).toBe(3)
+    expect(summary.winning).toBe(25.5)
+    expect(summary.winningLeagues).toBe(2)
     expect(summary.statusCounts).toEqual({ safe: 2, at_risk: 0, within_reach: 0, out: 1 })
     expect(summary.placeCounts.slice(0, 3)).toEqual([2, 0, 1])
     expect(summary.scoreStats).toEqual([
       { max: 1600, average: 1500, low: 1400 },
       { max: 1500, average: 1400, low: 1300 },
     ])
+  })
+
+  it('formats prizes as whole dollars unless there are cents', () => {
+    expect(formatMoney(3689)).toBe('$3,689')
+    expect(formatMoney(2.5)).toBe('$2.50')
+    expect(formatMoney(0)).toBe('$0')
+    expect(formatMoney(0.1 + 0.2 + 2.7)).toBe('$3')
   })
 
   it('adds up expected advancers week by week', () => {
@@ -141,8 +165,32 @@ describe('leaderboard stats', () => {
         card({ contest_name: 'B' }),
       ]),
     ).toEqual([
-      { name: 'B', entries: 2, advancing: 1 },
-      { name: 'A', entries: 1, advancing: 0 },
+      { name: 'B', label: 'B', position: null, entries: 2, advancing: 1 },
+      { name: 'A', label: 'A', position: null, entries: 1, advancing: 0 },
+    ])
+  })
+
+  it('puts tournaments in my order, with unlisted ones after', () => {
+    const names = [
+      'NFL Best Ball $20M Millionaire [$3M to 1st] (Tournament)',
+      'NFL Best Ball Something New (Tournament)',
+      'NFL Best Ball $3M King of the Desert Double Qualifier #7-8 (Tournament)',
+      'NFL Best Ball $50K Play-Action II [20 Entry Max] (Tournament)',
+      'NFL Best Ball $1M Play Action [20 Entry Max] (Tournament)',
+      'NFL Best Ball $500K Pocket Cup Mega Qualifier #1-5 (Tournament)',
+      'NFL Best Ball $100K Minicamp [20 Entry Max] (Early Bird Tournament)',
+    ]
+
+    expect(
+      tournaments(names.map((contest_name) => card({ contest_name }))).map((group) => group.label),
+    ).toEqual([
+      '$100K Minicamp',
+      '$500K PCMQ #1-5',
+      '$3M KoD #7-8',
+      '$50K Play-Action 2',
+      '$1M Play-Action',
+      '$20M Millionaire',
+      'Something New',
     ])
   })
 

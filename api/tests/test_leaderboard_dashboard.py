@@ -45,7 +45,8 @@ def test_a_card_measures_me_against_the_first_team_out(tmp_path: Path) -> None:
     db = tmp_path / "bestball.sqlite3"
     twelve_team_league(db, 101, my_total=1490.0, my_odds=[(9, 0.4), (10, 0.55)])
     write_live_contests(
-        db, [{"ContestId": 101, "TimeRemaining": 240, "DefaultTimeRemaining": 1200}]
+        db,
+        [{"ContestId": 101, "TimeRemaining": 240, "DefaultTimeRemaining": 1200, "TokensWon": 20.0}],
     )
     season = load_season(db, ME)
     assert season is not None
@@ -60,8 +61,21 @@ def test_a_card_measures_me_against_the_first_team_out(tmp_path: Path) -> None:
     assert card.link == "https://www.draftkings.com/contest/gamecenter/101"
     assert [(p.week, p.odds) for p in card.odds_history] == [(9, 0.4), (10, 0.55)]
     assert (card.minutes_remaining, card.default_minutes_remaining) == (240, 1200)
+    assert card.prize_won == 20.0
     assert card.watched_opponents == ["user05"]
     assert card.advance_odds is not None and 0.0 < card.advance_odds < 1.0
+
+
+def test_a_league_missing_from_the_live_contests_has_won_nothing(tmp_path: Path) -> None:
+    db = tmp_path / "bestball.sqlite3"
+    twelve_team_league(db, 101, my_total=1490.0)
+    write_live_contests(db, [])
+    season = load_season(db, ME)
+    assert season is not None
+
+    [card] = build_dashboard(season, ME, runs=200).leagues
+
+    assert card.prize_won == 0.0
 
 
 def test_a_card_measures_me_against_the_last_team_in_when_im_out(tmp_path: Path) -> None:

@@ -1,3 +1,4 @@
+import { orderedLabel } from './tournamentOrder'
 import type { CardStatus, LeagueCard, OddsPoint } from './types'
 
 export type SortMode = 'odds' | 'movers' | 'gaining' | 'risers' | 'scorers' | 'tight'
@@ -136,6 +137,8 @@ export interface Summary {
   expected: number
   expectedChange: number | null
   wonLatestWeek: number
+  winning: number
+  winningLeagues: number
   statusCounts: Record<CardStatus, number>
   placeCounts: number[]
   scoreStats: { max: number; average: number; low: number }[] | null
@@ -174,6 +177,8 @@ export function summarize(cards: LeagueCard[]): Summary {
     wonLatestWeek: cards.filter(
       (card) => card.weeks.find((entry) => entry.week === week)?.rank === 1,
     ).length,
+    winning: cards.reduce((sum, card) => sum + card.prize_won, 0),
+    winningLeagues: cards.filter((card) => card.prize_won > 0).length,
     statusCounts,
     placeCounts,
     scoreStats:
@@ -221,6 +226,8 @@ export function onesToWatch(cards: LeagueCard[], lookback: number): WatchRow[] {
 
 export interface Tournament {
   name: string
+  label: string
+  position: number | null
   entries: number
   advancing: number
 }
@@ -228,8 +235,11 @@ export interface Tournament {
 export function tournaments(cards: LeagueCard[]): Tournament[] {
   const byName = new Map<string, Tournament>()
   cards.forEach((card) => {
+    const ordered = orderedLabel(card.contest_name)
     const entry = byName.get(card.contest_name) ?? {
       name: card.contest_name,
+      label: ordered?.label ?? shortName(card.contest_name),
+      position: ordered?.position ?? null,
       entries: 0,
       advancing: 0,
     }
@@ -237,8 +247,12 @@ export function tournaments(cards: LeagueCard[]): Tournament[] {
     if (card.rank <= card.advancing_spots) entry.advancing += 1
     byName.set(card.contest_name, entry)
   })
+  const unlisted = Number.POSITIVE_INFINITY
   return [...byName.values()].sort(
-    (one, other) => other.entries - one.entries || one.name.localeCompare(other.name),
+    (one, other) =>
+      (one.position ?? unlisted) - (other.position ?? unlisted) ||
+      other.entries - one.entries ||
+      one.name.localeCompare(other.name),
   )
 }
 
@@ -252,6 +266,16 @@ export function formatOddsChange(change: number): string {
   const points = Math.round(Math.abs(change) * 100)
   if (points === 0) return '– 0'
   return `${change > 0 ? '▲' : '▼'} ${points}`
+}
+
+export function formatMoney(dollars: number): string {
+  const cents = Math.round(dollars * 100) % 100 === 0 ? 0 : 2
+  return dollars.toLocaleString('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: cents,
+    maximumFractionDigits: cents,
+  })
 }
 
 export function formatSigned(value: number, places = 1): string {
