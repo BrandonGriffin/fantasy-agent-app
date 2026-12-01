@@ -5,14 +5,19 @@ import pytest
 
 from fantasy_api.best_ball.lineup_sim import (
     POINTS_CURVES,
+    POINTS_CV,
+    PRIOR_GAMES,
+    PlayerPoints,
     PlayoffSamplesCache,
+    adp_points,
     playoff_samples,
-    points_per_game,
     roster_seed,
     simulate_picks,
+    with_form,
 )
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.best_ball.odds import Forecast
+from fantasy_api.best_ball.player_stats import PlayerForm
 from fantasy_api.best_ball.seeding import PlayoffRun, SeasonOdds
 from fantasy_api.cache import Cached
 from fantasy_api.sources.google_sheet import PlayerInfo
@@ -30,28 +35,57 @@ def player(name: str, position: str, team: str = "KC", adp: float | None = None)
     return PlayerInfo(name=name, position=position, nfl_team=team, adp=adp)
 
 
-def test_points_per_game_fall_with_adp_rank_within_a_position() -> None:
+def pts(mean: float) -> PlayerPoints:
+    return PlayerPoints(mean=mean, sd=POINTS_CV * mean)
+
+
+def test_adp_points_fall_with_adp_rank_within_a_position() -> None:
     first = player("First QB", "QB", adp=3)
     second = player("Second QB", "QB", adp=40)
     undrafted = player("No ADP QB", "QB")
+    zero = player("Underdog undrafted QB", "QB", adp=0)
     back = player("Only RB", "RB", adp=50)
     kicker = player("Kicker", "K", adp=1)
 
-    means = points_per_game([second, undrafted, kicker, first, back])
+    guesses = adp_points([second, undrafted, zero, kicker, first, back])
 
     qb = POINTS_CURVES["QB"]
-    assert means[first] == qb.top
-    assert means[second] == pytest.approx(qb.floor + (qb.top - qb.floor) * math.exp(-1 / 12))
-    assert means[undrafted] == qb.floor
-    assert means[back] == POINTS_CURVES["RB"].top
-    assert kicker not in means
+    assert guesses[first] == PlayerPoints(mean=qb.top, sd=POINTS_CV * qb.top)
+    assert guesses[second].mean == pytest.approx(qb.floor + (qb.top - qb.floor) * math.exp(-1 / 12))
+    assert guesses[undrafted].mean == qb.floor
+    assert guesses[zero].mean == qb.floor
+    assert guesses[back].mean == POINTS_CURVES["RB"].top
+    assert kicker not in guesses
+
+
+def form(games: int, mean: float, variance: float, status: str | None = None) -> PlayerForm:
+    return PlayerForm(team="KC", games=games, mean=mean, variance=variance, injury_status=status)
+
+
+def test_season_form_pulls_the_guess_toward_it_by_games_played() -> None:
+    guess = PlayerPoints(mean=10.0, sd=4.0)
+
+    blended = with_form(guess, form(games=9, mean=20.0, variance=36.0, status="Questionable"))
+
+    weight = PRIOR_GAMES + 9
+    assert blended.mean == pytest.approx((9 * 20 + PRIOR_GAMES * 10) / weight)
+    assert blended.sd == pytest.approx(math.sqrt((9 * 36 + PRIOR_GAMES * 16) / weight))
+    assert blended.season_games == 9
+    assert blended.injury_status == "Questionable"
+
+
+def test_without_season_games_the_guess_stands() -> None:
+    guess = PlayerPoints(mean=10.0, sd=4.0)
+
+    assert with_form(guess, None) is guess
+    assert with_form(guess, form(games=0, mean=0.0, variance=0.0)) is guess
 
 
 def test_a_candidate_whose_team_never_plays_adds_nothing() -> None:
     samples = playoff_samples([run(*FOUR_ROUNDS)])
     out = player("Out QB", "QB", team="DAL")
 
-    [result] = simulate_picks(Platform.DRAFTKINGS, [], [out], {out: 20.0}, samples, seed=1)
+    [result] = simulate_picks(Platform.DRAFTKINGS, [], [out], {out: pts(20.0)}, samples, seed=1)
 
     assert (result.points, result.counted, result.games) == (0.0, 0.0, 0.0)
 
@@ -61,12 +95,13 @@ def test_a_candidate_for_an_open_slot_counts_every_week_his_team_plays() -> None
     quarterback = player("KC QB", "QB")
 
     [result] = simulate_picks(
-        Platform.DRAFTKINGS, [], [quarterback], {quarterback: 20.0}, samples, seed=1
+        Platform.DRAFTKINGS, [], [quarterback], {quarterback: pts(20.0)}, samples, seed=1
     )
 
     assert result.games == 2.5
     assert result.counted == 5 / 8
     assert result.points > 0
+    assert (result.per_game, result.season_games, result.injury_status) == (20.0, 0, None)
 
 
 def test_a_backup_behind_better_players_rarely_counts() -> None:
@@ -81,7 +116,7 @@ def test_a_backup_behind_better_players_rarely_counts() -> None:
     ]
     third_te = player("TE3", "TE")
     second_rb = player("RB2", "RB")
-    means = {info: 20.0 for info in roster} | {third_te: 4.0, second_rb: 20.0}
+    means = {info: pts(20.0) for info in roster} | {third_te: pts(4.0), second_rb: pts(20.0)}
 
     backup, starter = simulate_picks(
         Platform.DRAFTKINGS, roster, [third_te, second_rb], means, samples, seed=1
@@ -96,7 +131,9 @@ def test_an_underdog_receiver_fills_a_receiver_slot() -> None:
     samples = playoff_samples([run(*FOUR_ROUNDS)])
     receiver = player("W/T", "W/T")
 
-    [result] = simulate_picks(Platform.UNDERDOG, [], [receiver], {receiver: 15.0}, samples, seed=1)
+    [result] = simulate_picks(
+        Platform.UNDERDOG, [], [receiver], {receiver: pts(15.0)}, samples, seed=1
+    )
 
     assert result.counted == 1.0
 
@@ -105,7 +142,7 @@ def test_the_same_roster_gives_the_same_results() -> None:
     samples = playoff_samples([run(*FOUR_ROUNDS), run("KC", "KC")] * 50)
     roster = [player("QB", "QB")]
     candidates = [player("RB", "RB"), player("WR", "WR")]
-    means = {info: 15.0 for info in [*roster, *candidates]}
+    means = {info: pts(15.0) for info in [*roster, *candidates]}
     seed = roster_seed(roster)
 
     first = simulate_picks(Platform.DRAFTKINGS, roster, candidates, means, samples, seed)
@@ -139,3 +176,22 @@ async def test_samples_are_kept_for_each_forecast_and_adjustments() -> None:
     assert first.runs == 20
     assert first.plays.shape == (20, 4, 32)
     assert (first.plays.sum(axis=2) == [12, 8, 4, 2]).all()
+
+
+def test_a_boom_or_bust_backup_adds_more_than_a_steady_one_with_the_same_mean() -> None:
+    samples = playoff_samples([run(*FOUR_ROUNDS)] * 500)
+    starter = player("Starter QB", "QB")
+    steady = player("Steady QB", "QB")
+    boom = player("Boom QB", "QB")
+    per_game = {
+        starter: PlayerPoints(mean=20.0, sd=2.0),
+        steady: PlayerPoints(mean=17.0, sd=2.0),
+        boom: PlayerPoints(mean=17.0, sd=12.0),
+    }
+
+    calm, spiky = simulate_picks(
+        Platform.DRAFTKINGS, [starter], [steady, boom], per_game, samples, 1
+    )
+
+    assert spiky.points > 3 * calm.points
+    assert spiky.counted > calm.counted

@@ -2,15 +2,19 @@
 
 Each run is one playoff from seeding.playoff_runs: which teams play in the Wild Card,
 Divisional, Conference and Super Bowl rounds. Each week a player whose team plays scores a
-gamma-distributed number of points around his per-game mean (coefficient of variation
-POINTS_CV), times a factor his whole team shares that week (TEAM_SD), so teammates have good
-and bad weeks together. The best-ball lineup takes the best scorers that fit its slots, and a
-player counts in a week when he's in it.
+gamma-distributed number of points with his per-game mean and spread, times a factor his
+whole team shares that week (TEAM_SD), so teammates have good and bad weeks together. The
+best-ball lineup takes the best scorers that fit its slots, and a player counts in a week
+when he's in it.
 
-Per-game means come from ADP: within a position, the earlier the ADP the higher the mean,
-along a curve from the position's top score down to its floor. It's a rough stand-in until
-there are real projections, and since ADP already leans toward likely playoff teams it
-counts team strength a little twice.
+The starting guess for a player's mean comes from ADP: within a position, the earlier the
+ADP the higher the mean, along a curve from the position's top score down to its floor, with
+a spread of POINTS_CV times the mean. An ADP of 0, Underdog's for an undrafted player,
+counts as none. ADP already leans toward likely playoff teams, so on
+its own it counts team strength a little twice. With this season's games (player_stats), the
+mean and variance are each a blend of his season's and the guess's, the guess counting as
+PRIOR_GAMES games, so a player with a full season is mostly his own numbers and one with a
+game or two stays near the guess.
 
 Every candidate is scored against the same runs and the same point draws (common random
 numbers), so the gap between two candidates comes from the players rather than luck in
@@ -32,6 +36,7 @@ import numpy.typing as npt
 from fantasy_api.best_ball.combos import AFC, NFC, RECEIVER, lineup
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.best_ball.odds import Forecast, apply_adjustments
+from fantasy_api.best_ball.player_stats import PlayerForm
 from fantasy_api.best_ball.seeding import PlayoffRun, playoff_runs
 from fantasy_api.cache import Cached
 from fantasy_api.sources.google_sheet import PlayerInfo
@@ -39,8 +44,10 @@ from fantasy_api.sources.google_sheet import PlayerInfo
 RUNS = 2_000
 ROUNDS = 4
 POINTS_CV = 0.5
+PRIOR_GAMES = 3
 TEAM_SD = 0.2
 _SEED = 41
+_MIN_VARIANCE = 1e-6
 
 
 @dataclass(frozen=True)
@@ -60,10 +67,21 @@ POINTS_CURVES: Mapping[str, PointsCurve] = {
 
 
 @dataclass(frozen=True)
+class PlayerPoints:
+    mean: float  # points per game
+    sd: float
+    season_games: int = 0  # this season's games behind the numbers; 0 for ADP alone
+    injury_status: str | None = None
+
+
+@dataclass(frozen=True)
 class PlayerSim:
     points: float  # expected best-ball points he'd add over the playoffs
     counted: float  # share of the playoff weeks he'd be in the lineup
     games: float  # expected playoff games for his team
+    per_game: float  # the points per game simulated
+    season_games: int  # this season's games behind it; 0 for ADP alone
+    injury_status: str | None
 
 
 @dataclass(frozen=True)
@@ -115,20 +133,45 @@ class PlayoffSamplesCache:
         return self._samples[key]
 
 
-def points_per_game(players: Iterable[PlayerInfo]) -> dict[PlayerInfo, float]:
-    """Each player's mean points per game, from his ADP rank within his position."""
+def adp_points(players: Iterable[PlayerInfo]) -> dict[PlayerInfo, PlayerPoints]:
+    """Each player's points per game guessed from his ADP rank within his position."""
     by_position: defaultdict[str, list[PlayerInfo]] = defaultdict(list)
     for info in players:
         if info.position in POINTS_CURVES:
             by_position[info.position].append(info)
-    means: dict[PlayerInfo, float] = {}
+    points: dict[PlayerInfo, PlayerPoints] = {}
     for position, infos in by_position.items():
         curve = POINTS_CURVES[position]
-        ranked = sorted(infos, key=lambda info: (info.adp is None, info.adp or 0.0, info.name))
+        ranked = sorted(infos, key=lambda info: (not _drafted(info), info.adp or 0.0, info.name))
         for rank, info in enumerate(ranked):
-            above_floor = 0.0 if info.adp is None else math.exp(-rank / curve.decay)
-            means[info] = curve.floor + (curve.top - curve.floor) * above_floor
-    return means
+            above_floor = math.exp(-rank / curve.decay) if _drafted(info) else 0.0
+            mean = curve.floor + (curve.top - curve.floor) * above_floor
+            points[info] = PlayerPoints(mean=mean, sd=POINTS_CV * mean)
+    return points
+
+
+def with_form(guess: PlayerPoints, form: PlayerForm | None) -> PlayerPoints:
+    """The guess blended with this season's games, the guess counting as PRIOR_GAMES."""
+    if form is None or form.games == 0:
+        return guess
+    games = form.games
+    weight = PRIOR_GAMES + games
+    mean = (games * form.mean + PRIOR_GAMES * guess.mean) / weight
+    variance = (games * form.variance + PRIOR_GAMES * guess.sd**2) / weight
+    return PlayerPoints(
+        mean=max(mean, 0.0),
+        sd=math.sqrt(variance),
+        season_games=games,
+        injury_status=form.injury_status,
+    )
+
+
+_NO_POINTS = PlayerPoints(mean=0.0, sd=0.0)
+
+
+def _drafted(info: PlayerInfo) -> bool:
+    """Whether he has an ADP; Underdog's tab gives undrafted players 0."""
+    return info.adp is not None and info.adp > 0
 
 
 def roster_seed(roster: Iterable[PlayerInfo]) -> int:
@@ -139,7 +182,7 @@ def simulate_picks(
     platform: Platform,
     roster: Sequence[PlayerInfo],
     candidates: Sequence[PlayerInfo],
-    means: Mapping[PlayerInfo, float],
+    per_game: Mapping[PlayerInfo, PlayerPoints],
     samples: PlayoffSamples,
     seed: int,
 ) -> list[PlayerSim]:
@@ -151,9 +194,13 @@ def simulate_picks(
     plays = samples.plays[:, :, columns] & on_a_team
 
     rng = np.random.default_rng(seed)
-    shape = 1 / POINTS_CV**2
-    mean = np.array([means.get(info, 0.0) for info in players])
-    draws = rng.gamma(shape, mean / shape, size=plays.shape)
+    expected = [per_game.get(info, _NO_POINTS) for info in players]
+    mean = np.array([points.mean for points in expected])
+    variance = np.maximum(np.array([points.sd**2 for points in expected]), _MIN_VARIANCE)
+    scored = mean > 0
+    shape = np.where(scored, mean**2 / variance, 1.0)
+    scale = np.where(scored, variance / np.where(scored, mean, 1.0), 0.0)
+    draws = rng.gamma(shape, scale, size=plays.shape)
     team_factor = rng.lognormal(
         -(TEAM_SD**2) / 2, TEAM_SD, size=(*plays.shape[:2], len(team_index))
     )
@@ -175,6 +222,9 @@ def simulate_picks(
                 points=float((totals.sum(axis=1) - roster_points).mean()),
                 counted=float(counted.mean()),
                 games=float(plays[:, :, column].sum(axis=1).mean()),
+                per_game=expected[column].mean,
+                season_games=expected[column].season_games,
+                injury_status=expected[column].injury_status,
             )
         )
     return results

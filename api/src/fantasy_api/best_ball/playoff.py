@@ -120,6 +120,7 @@ class SuggestionsResponse(BaseModel):
     roster: RosterGrid  # the roster being drafted, by lineup slot and NFL team
     super_bowl_odds_fetched_at: datetime | None  # when the odds weighting combos were read
     simulation_runs: int | None  # playoffs simulated; None when off or ESPN couldn't be read
+    stats_through_week: int | None  # last week of Sleeper stats simulated; None when ADP alone
 
 
 async def load_playoff_sheet(

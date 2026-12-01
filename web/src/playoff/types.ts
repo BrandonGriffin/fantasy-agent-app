@@ -43,6 +43,9 @@ export interface PlayerSim {
   points: number
   counted: number
   games: number
+  per_game: number
+  season_games: number
+  injury_status: string | null
 }
 
 export interface Suggestion {
@@ -92,6 +95,7 @@ export interface SuggestionsResponse {
   roster: RosterGrid
   super_bowl_odds_fetched_at: string | null
   simulation_runs: number | null
+  stats_through_week: number | null
 }
 
 export interface RosterSpot {

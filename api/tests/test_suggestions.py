@@ -543,7 +543,9 @@ def ranked(name: str, score: float, can_wait: bool = False) -> Suggestion:
 
 
 def sim(points: float) -> PlayerSim:
-    return PlayerSim(points=points, counted=0.5, games=2.0)
+    return PlayerSim(
+        points=points, counted=0.5, games=2.0, per_game=10.0, season_games=0, injury_status=None
+    )
 
 
 def test_simulation_adds_points_relative_to_the_most_any_simulated_player_adds() -> None:

@@ -137,8 +137,25 @@ function wildCardReason(gain: number): string {
   return `+${gain} Wild Card ${gain === 1 ? 'starter' : 'starters'}`
 }
 
-function simulationReason({ counted, games, points }: PlayerSim): string {
-  return `In your lineup ${percent(counted)} of playoff weeks · ${games.toFixed(1)} games · +${points.toFixed(1)} pts`
+function simulationReason(simulation: PlayerSim): string {
+  const { counted, games, points, per_game, season_games, injury_status } = simulation
+  const form =
+    season_games > 0
+      ? `${per_game.toFixed(1)} pts/game (${season_games} ${season_games === 1 ? 'game' : 'games'} this season)`
+      : `${per_game.toFixed(1)} pts/game (ADP guess)`
+  return [
+    `In your lineup ${percent(counted)} of playoff weeks`,
+    `${games.toFixed(1)} games`,
+    `+${points.toFixed(1)} pts`,
+    form,
+    ...(injury_status ? [injury_status] : []),
+  ].join(' · ')
+}
+
+function pointsSource(statsThroughWeek: number | null): string {
+  return statsThroughWeek
+    ? `Sleeper stats through week ${statsThroughWeek}, blended with ADP`
+    : 'ADP alone (Sleeper stats unavailable)'
 }
 
 function pickNumber(text: string): number | undefined {
@@ -532,7 +549,7 @@ function DraftHelper({
                     : null,
                   draft.simulate
                     ? result.data.simulation_runs !== null
-                      ? `Lineup and +Pts come from ${result.data.simulation_runs.toLocaleString()} simulated playoffs, with rough points per game from ADP.`
+                      ? `Lineup and +Pts come from ${result.data.simulation_runs.toLocaleString()} simulated playoffs, with points per game from ${pointsSource(result.data.stats_through_week)}.`
                       : 'Playoff odds unavailable, so lineups were not simulated.'
                     : null,
                   result.data.ownership_fetched_at

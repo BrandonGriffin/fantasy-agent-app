@@ -24,6 +24,7 @@ const RESPONSE: SuggestionsResponse = {
   },
   super_bowl_odds_fetched_at: '2026-12-01T18:05:00Z',
   simulation_runs: null,
+  stats_through_week: null,
   suggestions: [
     {
       name: 'DeVonta Smith',
@@ -361,8 +362,19 @@ describe('DraftHelper', () => {
       Response.json({
         ...RESPONSE,
         simulation_runs: 2000,
+        stats_through_week: 12,
         suggestions: [
-          { ...smith, simulation: { points: 12.34, counted: 0.62, games: 2.4 } },
+          {
+            ...smith,
+            simulation: {
+              points: 12.34,
+              counted: 0.62,
+              games: 2.4,
+              per_game: 14.26,
+              season_games: 11,
+              injury_status: 'Questionable',
+            },
+          },
           hurts,
         ],
       }),
@@ -377,9 +389,27 @@ describe('DraftHelper', () => {
     expect(header).toHaveTextContent('Lineup')
     expect(first).toHaveTextContent('62%')
     expect(first).toHaveTextContent('12.3')
-    expect(why).toHaveTextContent('In your lineup 62% of playoff weeks · 2.4 games · +12.3 pts')
+    expect(why).toHaveTextContent(
+      'In your lineup 62% of playoff weeks · 2.4 games · +12.3 pts · 14.3 pts/game (11 games this season) · Questionable',
+    )
     expect(within(second).getAllByText('–').length).toBeGreaterThanOrEqual(2)
-    expect(screen.getByText(/2,000 simulated playoffs/)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /2,000 simulated playoffs, with points per game from Sleeper stats through week 12/,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('says when points per game come from ADP alone', async () => {
+    stubSuggestions(async () => Response.json({ ...RESPONSE, simulation_runs: 2000 }))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    expect(
+      await screen.findByText(/points per game from ADP alone \(Sleeper stats unavailable\)/),
+    ).toBeInTheDocument()
   })
 
   it('turns the lineup simulation off and remembers it', async () => {

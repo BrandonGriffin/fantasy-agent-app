@@ -89,6 +89,7 @@ const SUGGESTIONS: SuggestionsResponse = {
   roster: { teams: [], rows: [], needs: [] },
   super_bowl_odds_fetched_at: null,
   simulation_runs: null,
+  stats_through_week: null,
 }
 
 function stubApi() {
