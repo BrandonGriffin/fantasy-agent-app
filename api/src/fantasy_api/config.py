@@ -22,5 +22,6 @@ class Settings(BaseSettings):
     google_service_account_file: FilePath | None = None
     google_sheet_playoff_id: SecretStr | None = None
     draft_db: Path | None = None  # SQLite file for loaded drafts; created if missing
+    web_dist: Path | None = None  # built web app (web/dist) to serve at /; see serve-app
     best_ball_db: Path | None = None  # SQLite league data the leaderboards read; the sync writes it
     draftkings_watched_usernames: list[str] = []  # opponents worth flagging on a league's card

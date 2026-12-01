@@ -16,6 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
+serve-app = "fantasy_api.serve:main"
 sync-leagues = "fantasy_api.best_ball.sync_cli:run"
 
 [build-system]
