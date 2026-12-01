@@ -18,6 +18,15 @@ uv run uvicorn fantasy_api.main:create_app --factory --reload
 
 Health check: `curl localhost:8000/healthz` -> `{"status":"ok"}`
 
+## Run it for real (and on your phone)
+
+```bash
+cd web && npm run build && cd ../api && uv run serve-app   # API + web app on http://localhost:8000
+```
+
+Set `WEB_DIST=../web/dist` in `api/.env`. To reach it from your phone, see
+[docs/phone-access.md](docs/phone-access.md) (Tailscale, free).
+
 ## Weekly league sync (run from `api/`)
 
 Refreshes every regular-season league's standings from DraftKings, stores each newly finished

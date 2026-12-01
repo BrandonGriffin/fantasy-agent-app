@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from fantasy_api.best_ball.draft_store import draft_store
 from fantasy_api.best_ball.leaderboard_routes import DashboardCache
@@ -30,5 +31,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(best_ball_router)
     app.include_router(leaderboard_router)
+
+    if settings.web_dist is not None and (settings.web_dist / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=settings.web_dist, html=True), name="web")
 
     return app
