@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../playoff/api'
-import { fetchDashboard, fetchTopWeeks } from './api'
+import { fetchDashboard, fetchSyncStatus, fetchTopWeeks, startSync } from './api'
 import LeagueCard from './LeagueCard'
 import {
   DEFAULT_LOOKBACK,
@@ -22,10 +22,11 @@ import {
   tournaments,
   type SortMode,
 } from './stats'
-import type { LeaderboardDashboard, TopWeekScore } from './types'
+import type { LeaderboardDashboard, SyncStatus, TopWeekScore } from './types'
 import './Leaderboards.css'
 
 const PAGE_SIZE = 24
+export const SYNC_POLL_MS = 3000
 const ALL = 'All'
 const VIEW_KEY = 'leaderboards-view'
 const SORTS = Object.keys(SORT_LABELS) as SortMode[]
@@ -177,10 +178,81 @@ function TopWeeks() {
   )
 }
 
+interface SyncControlProps {
+  leagues: number
+  onDone: () => void
+}
+
+function SyncControl({ leagues, onDone }: SyncControlProps) {
+  const [status, setStatus] = useState<SyncStatus | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const running = status?.state === 'running'
+
+  useEffect(() => {
+    let ignore = false
+    fetchSyncStatus().then(
+      (next) => {
+        if (!ignore) setStatus(next)
+      },
+      () => {},
+    )
+    return () => {
+      ignore = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!running) return
+    const timer = window.setInterval(() => {
+      fetchSyncStatus().then(
+        (next) => {
+          setStatus(next)
+          if (next.state === 'done') onDone()
+        },
+        (error: unknown) => setFailed(errorMessage(error)),
+      )
+    }, SYNC_POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [running, onDone])
+
+  async function sync() {
+    const requests = leagues * 2 + leagues + 1
+    const ok = window.confirm(
+      `This calls DraftKings about ${requests.toLocaleString()} times and takes a few minutes. Sync now?`,
+    )
+    if (!ok) return
+    setFailed(null)
+    try {
+      setStatus(await startSync())
+    } catch (error) {
+      setFailed(errorMessage(error))
+    }
+  }
+
+  return (
+    <div className="lb-sync">
+      <button type="button" onClick={sync} disabled={running}>
+        {running ? 'Syncing…' : 'Sync from DraftKings'}
+      </button>
+      {running && <p role="status">{`Syncing: ${status.message ?? 'starting'}`}</p>}
+      {status?.state === 'done' && status.finished_at && (
+        <p className="playoff-muted">
+          {`Last sync ${savedAt(status.finished_at)}: ${status.message ?? 'done'}`}
+          {status.failures.length > 0 && `, ${status.failures.length} failed`}
+        </p>
+      )}
+      {status?.state === 'failed' && <p role="alert">{status.message}</p>}
+      {failed && <p role="alert">{failed}</p>}
+    </div>
+  )
+}
+
 function LeaderboardsPage() {
   const [load, setLoad] = useState<Load>({ status: 'loading' })
   const [view, setView] = useState<View>(loadView)
   const [shown, setShown] = useState(PAGE_SIZE)
+  const [reloads, setReloads] = useState(0)
+  const reload = useCallback(() => setReloads((count) => count + 1), [])
 
   useEffect(() => {
     let ignore = false
@@ -195,7 +267,7 @@ function LeaderboardsPage() {
     return () => {
       ignore = true
     }
-  }, [])
+  }, [reloads])
 
   function change(next: Partial<View>) {
     const updated = { ...view, ...next }
@@ -230,6 +302,7 @@ function LeaderboardsPage() {
             ? `Saved standings from ${savedAt(load.data.fetched_at)}.`
             : 'Standings have not been pulled from DraftKings yet.'}
         </p>
+        <SyncControl leagues={all.length} onDone={reload} />
       </div>
 
       <div className="lb-controls">

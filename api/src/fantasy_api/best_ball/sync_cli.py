@@ -11,7 +11,7 @@ import sys
 from collections.abc import Sequence
 from datetime import date
 
-from fantasy_api.best_ball.league_sync import LeagueSync, SyncResult, current_season
+from fantasy_api.best_ball.league_sync import LeagueSync, Log, SyncResult, current_season
 from fantasy_api.config import Settings
 from fantasy_api.sources import draftkings
 
@@ -26,7 +26,7 @@ def missing_settings(settings: Settings) -> list[str]:
     return [name for name, value in needed.items() if value is None]
 
 
-async def sync(settings: Settings, *, refresh: bool, today: date) -> SyncResult:
+async def sync(settings: Settings, *, refresh: bool, today: date, log: Log = print) -> SyncResult:
     assert settings.best_ball_db and settings.draftkings_cookie and settings.draftkings_user_key
     async with draftkings.draftkings_client(settings.draftkings_cookie) as client:
         league_sync = LeagueSync(
@@ -35,6 +35,7 @@ async def sync(settings: Settings, *, refresh: bool, today: date) -> SyncResult:
             user_key=settings.draftkings_user_key.get_secret_value(),
             draft_group_ids=settings.draftkings_draft_group_ids,
             max_concurrent=settings.draftkings_max_concurrent_requests,
+            log=log,
         )
         return await league_sync.run(current_season(today), refresh=refresh)
 

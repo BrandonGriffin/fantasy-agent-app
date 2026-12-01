@@ -1,5 +1,6 @@
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Annotated
 
@@ -9,7 +10,10 @@ from pydantic import BaseModel, ConfigDict
 from fantasy_api.best_ball import league_store
 from fantasy_api.best_ball.advance_odds import SIMULATIONS
 from fantasy_api.best_ball.leaderboard_dashboard import LeaderboardDashboard, build_dashboard
+from fantasy_api.best_ball.league_sync import Log, SyncResult
 from fantasy_api.best_ball.routes import get_settings
+from fantasy_api.best_ball.sync_cli import missing_settings, sync
+from fantasy_api.best_ball.sync_job import Runner, SyncJob, SyncStatus
 from fantasy_api.config import Settings
 
 router = APIRouter(prefix="/best-ball/leaderboards", tags=["best-ball"])
@@ -129,3 +133,37 @@ async def top_weeks(
             for row in rows
         ]
     )
+
+
+def sync_job(request: Request) -> SyncJob:
+    job: SyncJob | None = getattr(request.app.state, "league_sync", None)
+    if job is None:
+        job = request.app.state.league_sync = SyncJob()
+    return job
+
+
+def sync_runner(settings: Annotated[Settings, Depends(get_settings)]) -> Runner:
+    missing = missing_settings(settings)
+    if missing:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, f"Can't sync yet: set {', '.join(missing)}"
+        )
+
+    def run(log: Log) -> Awaitable[SyncResult]:
+        return sync(settings, refresh=True, today=date.today(), log=log)
+
+    return run
+
+
+@router.post("/sync", status_code=status.HTTP_202_ACCEPTED)
+async def start_sync(
+    job: Annotated[SyncJob, Depends(sync_job)],
+    runner: Annotated[Runner, Depends(sync_runner)],
+) -> SyncStatus:
+    """Start the full sync from DraftKings in the background. The only route here that calls DK."""
+    return job.start(runner)
+
+
+@router.get("/sync")
+async def sync_status(job: Annotated[SyncJob, Depends(sync_job)]) -> SyncStatus:
+    return job.status
