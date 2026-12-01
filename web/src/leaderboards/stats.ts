@@ -1,7 +1,7 @@
 import { orderedLabel } from './tournamentOrder'
 import type { CardStatus, LeagueCard, OddsPoint } from './types'
 
-export type SortMode = 'odds' | 'movers' | 'gaining' | 'risers' | 'scorers' | 'tight'
+export type SortMode = 'odds' | 'points' | 'movers' | 'gaining' | 'risers' | 'scorers' | 'tight'
 
 export const LOOKBACKS = [2, 3, 4, 6, 8]
 export const DEFAULT_LOOKBACK = 4
@@ -89,6 +89,7 @@ type Key = (card: LeagueCard, lookback: number) => number
 
 const SORT_KEYS: Record<SortMode, Key> = {
   odds: (card) => (card.advance_odds ?? -1) * 1e6 + card.margin,
+  points: (card) => card.points,
   movers: (card, lookback) => {
     const change = oddsChangeOver(card.odds_history, lookback)
     return change ? Math.abs(change.change) : LAST
@@ -111,6 +112,7 @@ const SORT_KEYS: Record<SortMode, Key> = {
 
 export const SORT_LABELS: Record<SortMode, string> = {
   odds: 'Advance %',
+  points: 'Points',
   movers: 'Movers',
   gaining: 'Gaining',
   risers: 'Risers',

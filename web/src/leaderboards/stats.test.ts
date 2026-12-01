@@ -64,18 +64,21 @@ describe('leaderboard stats', () => {
   it('sorts by each mode', () => {
     const a = card({
       league_id: 1,
+      points: 1400,
       advance_odds: 0.9,
       margin: 50,
       weeks: weeks([200], [100], [100], [1]),
     })
     const b = card({
       league_id: 2,
+      points: 1550,
       advance_odds: 0.2,
       margin: -2,
       weeks: weeks([100], [90], [100], [8]),
     })
     const c = card({
       league_id: 3,
+      points: 1500,
       advance_odds: 0.2,
       margin: -40,
       odds_history: [
@@ -88,6 +91,7 @@ describe('leaderboard stats', () => {
       sortCards([a, b, c], mode, 4).map((league) => league.league_id)
 
     expect(ids('odds')).toEqual([1, 2, 3])
+    expect(ids('points')).toEqual([2, 3, 1])
     expect(ids('movers')).toEqual([3, 1, 2])
     expect(ids('gaining')).toEqual([1, 2, 3])
     expect(ids('risers')).toEqual([1, 3, 2])
