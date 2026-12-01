@@ -18,6 +18,8 @@ const REASONS_SHOWN = 3
 const DEFAULT_VALUE_WEIGHT = 1
 const MAX_VALUE_WEIGHT = 3
 const DEFAULT_ODDS_WEIGHT = 0.5
+const DEFAULT_SIMULATION_WEIGHT = 1
+const MAX_SIMULATION_WEIGHT = 3
 const FORM_ID = 'draft-helper-form'
 const FILTERS: Record<Platform, string[]> = {
   DraftKings: ['All', ...POSITIONS.DraftKings],
@@ -33,7 +35,7 @@ interface Draft {
   valueWeight: number
   oddsWeight: number
   laterPick: string
-  simulate: boolean
+  simulationWeight: number
 }
 
 const EMPTY_DRAFT: Draft = {
@@ -44,7 +46,7 @@ const EMPTY_DRAFT: Draft = {
   valueWeight: DEFAULT_VALUE_WEIGHT,
   oddsWeight: DEFAULT_ODDS_WEIGHT,
   laterPick: '',
-  simulate: true,
+  simulationWeight: DEFAULT_SIMULATION_WEIGHT,
 }
 
 type Result =
@@ -57,8 +59,17 @@ function loadDraft(): Draft {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null')
     if (typeof saved !== 'object' || saved === null) return EMPTY_DRAFT
-    const { platform, picks, taken, fromDraftKings, valueWeight, oddsWeight, laterPick, simulate } =
-      saved as Partial<Record<keyof Draft, unknown>>
+    const {
+      platform,
+      picks,
+      taken,
+      fromDraftKings,
+      valueWeight,
+      oddsWeight,
+      laterPick,
+      simulationWeight,
+      simulate,
+    } = saved as Partial<Record<keyof Draft | 'simulate', unknown>>
     return {
       platform: platform === 'Underdog' ? 'Underdog' : 'DraftKings',
       picks: typeof picks === 'string' ? picks : '',
@@ -73,7 +84,14 @@ function loadDraft(): Draft {
           ? oddsWeight
           : DEFAULT_ODDS_WEIGHT,
       laterPick: typeof laterPick === 'string' ? laterPick : '',
-      simulate: simulate !== false,
+      simulationWeight:
+        typeof simulationWeight === 'number' &&
+        simulationWeight >= 0 &&
+        simulationWeight <= MAX_SIMULATION_WEIGHT
+          ? simulationWeight
+          : simulate === false
+            ? 0
+            : DEFAULT_SIMULATION_WEIGHT,
     }
   } catch {
     return EMPTY_DRAFT
@@ -221,7 +239,7 @@ function DraftHelper({
         adjustments: { ...adjustments },
         later_pick: pickNumber(current.laterPick),
         position_limits: limits[current.platform],
-        simulate: current.simulate,
+        simulation_weight: current.simulationWeight,
       })
       setResult({ status: 'loaded', data })
       setOpen(null)
@@ -372,13 +390,20 @@ function DraftHelper({
                   <span>lean on them</span>
                 </span>
               </label>
-              <label className="checkbox-label">
+              <label>
+                Simulated playoff lineups
                 <input
-                  type="checkbox"
-                  checked={draft.simulate}
-                  onChange={(event) => update({ simulate: event.target.checked })}
+                  type="range"
+                  min={0}
+                  max={MAX_SIMULATION_WEIGHT}
+                  step={0.25}
+                  value={draft.simulationWeight}
+                  onChange={(event) => update({ simulationWeight: Number(event.target.value) })}
                 />
-                Simulate playoff lineups
+                <span className="range-ends">
+                  <span>off</span>
+                  <span>lean on them</span>
+                </span>
               </label>
             </details>
           </form>
@@ -547,7 +572,7 @@ function DraftHelper({
                       ? `Combos weighted by Super Bowl odds from ESPN at ${ownershipTime(result.data.super_bowl_odds_fetched_at)}.`
                       : 'Super Bowl odds unavailable, so combos are not weighted.'
                     : null,
-                  draft.simulate
+                  draft.simulationWeight > 0
                     ? result.data.simulation_runs !== null
                       ? `Lineup and +Pts come from ${result.data.simulation_runs.toLocaleString()} simulated playoffs, with points per game from ${pointsSource(result.data.stats_through_week)}.`
                       : 'Playoff odds unavailable, so lineups were not simulated.'

@@ -719,7 +719,7 @@ def test_simulated_suggestions_show_lineup_odds_for_each_player() -> None:
     with client_with_sheet(FakeSheet([]), odds=kc_phi_favored) as client:
         response = client.post(
             "/best-ball/playoff/suggestions",
-            json={"platform": "DraftKings", "picks": ONE_AWAY, "simulate": True},
+            json={"platform": "DraftKings", "picks": ONE_AWAY, "simulation_weight": 1},
         )
 
     body = response.json()
@@ -736,7 +736,7 @@ def test_simulation_is_skipped_when_espn_is_down() -> None:
     with client_with_sheet(FakeSheet([]), odds=espn_down) as client:
         response = client.post(
             "/best-ball/playoff/suggestions",
-            json={"platform": "DraftKings", "picks": ONE_AWAY, "simulate": True},
+            json={"platform": "DraftKings", "picks": ONE_AWAY, "simulation_weight": 1},
         )
 
     body = response.json()
@@ -756,6 +756,43 @@ def test_suggestions_are_not_simulated_unless_asked() -> None:
     assert all(s["simulation"] is None for s in body["suggestions"])
 
 
+def test_a_simulation_weight_of_0_skips_the_simulation() -> None:
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": ONE_AWAY, "simulation_weight": 0},
+        )
+
+    assert response.json()["simulation_runs"] is None
+
+
+def test_the_simulation_bonus_scales_with_its_weight() -> None:
+    def scores(weight: float) -> dict[str, float]:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": ONE_AWAY, "simulation_weight": weight},
+        )
+        return {s["name"]: s["score"] for s in response.json()["suggestions"]}
+
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored) as client:
+        unweighted = scores(0)
+        light, heavy = scores(1), scores(3)
+
+    for name, base in unweighted.items():
+        assert heavy[name] - base == pytest.approx(3 * (light[name] - base))
+    assert max(heavy[name] - unweighted[name] for name in unweighted) == pytest.approx(3)
+
+
+def test_suggestions_reject_a_simulation_weight_over_10() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": [], "simulation_weight": 11},
+        )
+
+    assert response.status_code == 422
+
+
 SMITH_WEEKS = [
     StatLine(
         name="DeVonta Smith",
@@ -772,7 +809,7 @@ SMITH_WEEKS = [
 def simulate_one_away(client: TestClient) -> dict[str, Any]:
     response = client.post(
         "/best-ball/playoff/suggestions",
-        json={"platform": "DraftKings", "picks": ONE_AWAY, "simulate": True},
+        json={"platform": "DraftKings", "picks": ONE_AWAY, "simulation_weight": 1},
     )
     assert response.status_code == 200
     body: dict[str, Any] = response.json()

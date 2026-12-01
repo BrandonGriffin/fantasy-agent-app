@@ -101,10 +101,12 @@ class SuggestionsRequest(BaseModel):
         "Underdog's are on QB, RB and W/T. "
         "Capped players are still listed, flagged, and don't count toward the limit.",
     )
-    simulate: bool = Field(
-        default=False,
-        description="Simulate playoff lineups for the top suggestions and rank by the points "
-        "each would add, along with how often he'd be in the lineup.",
+    simulation_weight: float = Field(
+        default=0.0,
+        ge=0,
+        le=10,
+        description="How much simulated playoff lineups count: each top suggestion's points "
+        "added, relative to the most any adds, count this many times. 0 skips the simulation.",
     )
 
 

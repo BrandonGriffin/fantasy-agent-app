@@ -184,7 +184,7 @@ describe('LiveDraftPicker', () => {
       adjustments: {},
       later_pick: 12,
       position_limits: DEFAULT_LIMITS.DraftKings,
-      simulate: true,
+      simulation_weight: 1,
     })
   })
 

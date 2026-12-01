@@ -9,7 +9,6 @@ from fantasy_api.best_ball.suggestions import (
     CAN_WAIT_DISCOUNT,
     COMPLETE_BONUS,
     IDEAL_BONUS,
-    SIMULATION_WEIGHT,
     WILD_CARD_BONUS,
     PairImpact,
     PositionLimit,
@@ -551,24 +550,24 @@ def sim(points: float) -> PlayerSim:
 def test_simulation_adds_points_relative_to_the_most_any_simulated_player_adds() -> None:
     suggestions = [ranked("Combo", 1.0), ranked("Starter", 0.5), ranked("Unsimulated", 0.4)]
 
-    result = with_simulation(suggestions, {"Combo": sim(2.0), "Starter": sim(8.0)})
+    result = with_simulation(suggestions, {"Combo": sim(2.0), "Starter": sim(8.0)}, 2.0)
 
     assert [s.name for s in result] == ["Starter", "Combo", "Unsimulated"]
     scores = by_name(result)
-    assert scores["Starter"].score == pytest.approx(0.5 + SIMULATION_WEIGHT)
-    assert scores["Combo"].score == pytest.approx(1.0 + SIMULATION_WEIGHT * 0.25)
+    assert scores["Starter"].score == pytest.approx(0.5 + 2.0)
+    assert scores["Combo"].score == pytest.approx(1.0 + 2.0 * 0.25)
     assert scores["Starter"].simulation == sim(8.0)
     assert scores["Unsimulated"].score == 0.4
     assert scores["Unsimulated"].simulation is None
 
 
 def test_simulation_bonus_is_discounted_for_a_player_who_can_wait() -> None:
-    [waiting] = with_simulation([ranked("Later", 0.0, can_wait=True)], {"Later": sim(5.0)})
+    [waiting] = with_simulation([ranked("Later", 0.0, can_wait=True)], {"Later": sim(5.0)}, 1.5)
 
-    assert waiting.score == pytest.approx(SIMULATION_WEIGHT * CAN_WAIT_DISCOUNT)
+    assert waiting.score == pytest.approx(1.5 * CAN_WAIT_DISCOUNT)
 
 
 def test_simulation_never_takes_points_away() -> None:
-    [player] = with_simulation([ranked("Backup", 1.0)], {"Backup": sim(-0.1)})
+    [player] = with_simulation([ranked("Backup", 1.0)], {"Backup": sim(-0.1)}, 1.0)
 
     assert player.score == 1.0

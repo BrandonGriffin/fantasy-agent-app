@@ -629,9 +629,3 @@
   max-width: 22rem;
   font-size: 0.85rem;
 }
-
-.draft-helper-section .checkbox-label {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
