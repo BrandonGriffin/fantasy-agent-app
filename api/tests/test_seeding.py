@@ -10,6 +10,7 @@ from fantasy_api.best_ball.seeding import (
     Game,
     Result,
     fit_ratings,
+    playoff_runs,
     seed_conference,
     simulate,
     win_probability,
@@ -205,3 +206,27 @@ def test_the_same_seed_gives_the_same_odds() -> None:
     second = simulate(SEASON, runs=300, rng=random.Random(3))
 
     assert first == second
+
+
+def test_playoff_runs_keep_which_teams_play_each_round() -> None:
+    runs = playoff_runs(SEASON, runs=200, rng=random.Random(7))
+
+    assert len(runs) == 200
+    for run in runs:
+        wild_card, divisional, conference, super_bowl = run.rounds
+        assert len(wild_card) == 12
+        assert {"BUF", "PHI"} <= divisional and not {"BUF", "PHI"} & wild_card
+        assert len(divisional) == 8 and divisional - {"BUF", "PHI"} <= wild_card
+        assert len(conference) == 4 and conference <= divisional
+        assert len(super_bowl) == 2 and super_bowl <= conference
+        assert len(super_bowl & AFC) == 1
+    assert all("DEN" not in team for run in runs for team in run.rounds)
+
+
+def test_playoff_runs_reach_the_super_bowl_as_often_as_the_odds_say() -> None:
+    runs = playoff_runs(SEASON, runs=500, rng=random.Random(7))
+    odds = simulate(SEASON, runs=500, rng=random.Random(7))
+
+    for team in ("BUF", "KC", "PHI"):
+        share = sum(team in run.rounds[3] for run in runs) / len(runs)
+        assert share == pytest.approx(odds.teams[team].super_bowl, abs=0.06)

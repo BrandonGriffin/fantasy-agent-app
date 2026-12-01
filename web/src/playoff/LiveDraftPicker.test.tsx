@@ -88,6 +88,7 @@ const SUGGESTIONS: SuggestionsResponse = {
   wild_card: { filled: 0, slots: 6, bye_players: 0, bye_cap: 3 },
   roster: { teams: [], rows: [], needs: [] },
   super_bowl_odds_fetched_at: null,
+  simulation_runs: null,
 }
 
 function stubApi() {
@@ -182,6 +183,7 @@ describe('LiveDraftPicker', () => {
       adjustments: {},
       later_pick: 12,
       position_limits: DEFAULT_LIMITS.DraftKings,
+      simulate: true,
     })
   })
 

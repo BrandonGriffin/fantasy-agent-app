@@ -39,6 +39,12 @@ export interface PairImpact extends Pair {
   super_bowl_odds: number | null
 }
 
+export interface PlayerSim {
+  points: number
+  counted: number
+  games: number
+}
+
 export interface Suggestion {
   name: string
   position: string
@@ -52,6 +58,7 @@ export interface Suggestion {
   on_bye: boolean
   wild_card_gain: number
   capped: string | null
+  simulation: PlayerSim | null
   score: number
   impacts: PairImpact[]
 }
@@ -72,6 +79,7 @@ export interface SuggestionsRequest {
   adjustments: Record<string, number>
   later_pick?: number
   position_limits?: Record<string, PositionLimit>
+  simulate?: boolean
 }
 
 export interface SuggestionsResponse {
@@ -83,6 +91,7 @@ export interface SuggestionsResponse {
   wild_card: WildCardLineup
   roster: RosterGrid
   super_bowl_odds_fetched_at: string | null
+  simulation_runs: number | null
 }
 
 export interface RosterSpot {

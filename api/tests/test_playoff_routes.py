@@ -8,10 +8,16 @@ from fastapi.testclient import TestClient
 
 from fantasy_api import normalize
 from fantasy_api.best_ball.draft_store import DraftLoad, MemoryDraftStore
+from fantasy_api.best_ball.lineup_sim import PlayoffSamplesCache
 from fantasy_api.best_ball.models import DraftedTeam, DraftPick, LiveDraft, LivePick, Platform
 from fantasy_api.best_ball.odds import Forecast
 from fantasy_api.best_ball.playoff import PlayoffSheet
-from fantasy_api.best_ball.routes import draft_store, playoff_odds, playoff_sheet
+from fantasy_api.best_ball.routes import (
+    draft_store,
+    playoff_odds,
+    playoff_samples,
+    playoff_sheet,
+)
 from fantasy_api.best_ball.seeding import SeasonOdds
 from fantasy_api.cache import RefreshableCache
 from fantasy_api.config import Settings
@@ -25,6 +31,7 @@ from fantasy_api.sources.google_sheet import (
 )
 
 FETCHED_AT = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
+SIMULATION_RUNS = 50
 
 PLAYERS = {
     normalize.player_name(name): PlayerInfo(name=name, position=position, nfl_team=team)
@@ -100,6 +107,8 @@ def client_with_sheet(
     app = create_app(Settings(_env_file=None))
     cache = RefreshableCache(sheet, clock=lambda: FETCHED_AT)
     app.dependency_overrides[playoff_sheet] = lambda: cache
+    samples = PlayoffSamplesCache(runs=SIMULATION_RUNS)
+    app.dependency_overrides[playoff_samples] = lambda: samples
     if odds is not None:
         odds_cache = RefreshableCache(odds, clock=lambda: FETCHED_AT)
         app.dependency_overrides[playoff_odds] = lambda: odds_cache
@@ -308,6 +317,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "on_bye": False,
         "wild_card_gain": 1,
         "capped": None,
+        "simulation": None,
         "score": 1.5,
         "impacts": [
             {
@@ -679,3 +689,44 @@ def test_suggestions_have_no_dk_ownership_before_a_draft_is_loaded() -> None:
     assert body["suggestions"][0]["field_ownership"] is None
     assert body["suggestions"][0]["ownership"] is None
     assert body["suggestions"][0]["exposure"] == 0.0
+
+
+def test_simulated_suggestions_show_lineup_odds_for_each_player() -> None:
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": ONE_AWAY, "simulate": True},
+        )
+
+    body = response.json()
+    assert body["simulation_runs"] == SIMULATION_RUNS
+    assert body["super_bowl_odds_fetched_at"] is None
+    for suggestion in body["suggestions"]:
+        simulation = suggestion["simulation"]
+        assert 0 <= simulation["counted"] <= 1
+        assert 0 <= simulation["games"] <= 4
+        assert simulation["points"] >= 0
+
+
+def test_simulation_is_skipped_when_espn_is_down() -> None:
+    with client_with_sheet(FakeSheet([]), odds=espn_down) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": ONE_AWAY, "simulate": True},
+        )
+
+    body = response.json()
+    assert response.status_code == 200
+    assert body["simulation_runs"] is None
+    assert all(s["simulation"] is None for s in body["suggestions"])
+
+
+def test_suggestions_are_not_simulated_unless_asked() -> None:
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": ONE_AWAY}
+        )
+
+    body = response.json()
+    assert body["simulation_runs"] is None
+    assert all(s["simulation"] is None for s in body["suggestions"])

@@ -100,6 +100,11 @@ class SuggestionsRequest(BaseModel):
         description='Min and max players per position, e.g. {"QB": {"min": 2, "max": 2}}. '
         "Capped players are still listed, flagged, and don't count toward the limit.",
     )
+    simulate: bool = Field(
+        default=False,
+        description="Simulate playoff lineups for the top suggestions and rank by the points "
+        "each would add, along with how often he'd be in the lineup.",
+    )
 
 
 class SuggestionsResponse(BaseModel):
@@ -113,6 +118,7 @@ class SuggestionsResponse(BaseModel):
     wild_card: WildCardLineup  # the roster being drafted, before any suggested pick
     roster: RosterGrid  # the roster being drafted, by lineup slot and NFL team
     super_bowl_odds_fetched_at: datetime | None  # when the odds weighting combos were read
+    simulation_runs: int | None  # playoffs simulated; None when off or ESPN couldn't be read
 
 
 async def load_playoff_sheet(
