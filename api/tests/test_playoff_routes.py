@@ -2,6 +2,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,6 +18,7 @@ from fantasy_api.best_ball.routes import (
     playoff_odds,
     playoff_samples,
     playoff_sheet,
+    season_stats,
 )
 from fantasy_api.best_ball.seeding import SeasonOdds
 from fantasy_api.cache import RefreshableCache
@@ -29,6 +31,7 @@ from fantasy_api.sources.google_sheet import (
     SheetLayoutError,
     SkippedBlock,
 )
+from fantasy_api.sources.sleeper import SeasonStats, SleeperError, StatLine
 
 FETCHED_AT = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
 SIMULATION_RUNS = 50
@@ -99,16 +102,23 @@ class FakeSheet:
         )
 
 
+async def no_stats_yet() -> SeasonStats:
+    return SeasonStats(season=2026, through_week=0, lines=[])
+
+
 def client_with_sheet(
     sheet: FakeSheet,
     store: MemoryDraftStore | None = None,
     odds: Callable[[], Awaitable[Forecast]] | None = None,
+    stats: RefreshableCache[SeasonStats] | None = None,
 ) -> TestClient:
     app = create_app(Settings(_env_file=None))
     cache = RefreshableCache(sheet, clock=lambda: FETCHED_AT)
     app.dependency_overrides[playoff_sheet] = lambda: cache
     samples = PlayoffSamplesCache(runs=SIMULATION_RUNS)
     app.dependency_overrides[playoff_samples] = lambda: samples
+    stats_cache = stats or RefreshableCache(no_stats_yet)
+    app.dependency_overrides[season_stats] = lambda: stats_cache
     if odds is not None:
         odds_cache = RefreshableCache(odds, clock=lambda: FETCHED_AT)
         app.dependency_overrides[playoff_odds] = lambda: odds_cache
@@ -744,3 +754,76 @@ def test_suggestions_are_not_simulated_unless_asked() -> None:
     body = response.json()
     assert body["simulation_runs"] is None
     assert all(s["simulation"] is None for s in body["suggestions"])
+
+
+SMITH_WEEKS = [
+    StatLine(
+        name="DeVonta Smith",
+        position="WR",
+        team="PHI",
+        week=week,
+        stats={"rec": 6.0, "rec_yd": 80.0},
+        injury_status="Questionable",
+    )
+    for week in (1, 2, 3)
+]
+
+
+def simulate_one_away(client: TestClient) -> dict[str, Any]:
+    response = client.post(
+        "/best-ball/playoff/suggestions",
+        json={"platform": "DraftKings", "picks": ONE_AWAY, "simulate": True},
+    )
+    assert response.status_code == 200
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def by_name(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {suggestion["name"]: suggestion for suggestion in body["suggestions"]}
+
+
+def test_simulation_blends_sleeper_stats_into_points_per_game() -> None:
+    async def three_weeks() -> SeasonStats:
+        return SeasonStats(season=2026, through_week=3, lines=SMITH_WEEKS)
+
+    stats = RefreshableCache(three_weeks)
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored, stats=stats) as client:
+        body = simulate_one_away(client)
+
+    assert body["stats_through_week"] == 3
+    smith = by_name(body)["DeVonta Smith"]["simulation"]
+    hurts = by_name(body)["Jalen Hurts"]["simulation"]
+    assert smith["season_games"] == 3
+    assert smith["injury_status"] == "Questionable"
+    assert hurts["season_games"] == 0
+
+
+def test_simulation_uses_adp_alone_when_sleeper_is_down() -> None:
+    async def sleeper_down() -> SeasonStats:
+        raise SleeperError("could not reach Sleeper: ConnectError")
+
+    stats = RefreshableCache(sleeper_down)
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored, stats=stats) as client:
+        body = simulate_one_away(client)
+
+    assert body["simulation_runs"] == SIMULATION_RUNS
+    assert body["stats_through_week"] is None
+    assert all(s["simulation"]["season_games"] == 0 for s in body["suggestions"])
+
+
+def test_stale_stats_are_reloaded_and_kept_if_the_reload_fails() -> None:
+    loads: list[int] = []
+
+    async def first_then_down() -> SeasonStats:
+        loads.append(len(loads))
+        if len(loads) > 1:
+            raise SleeperError("Sleeper returned HTTP 503")
+        return SeasonStats(season=2026, through_week=3, lines=SMITH_WEEKS)
+
+    stats = RefreshableCache(first_then_down, clock=lambda: datetime(2026, 1, 1, tzinfo=UTC))
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored, stats=stats) as client:
+        body = simulate_one_away(client)
+
+    assert len(loads) == 2
+    assert body["stats_through_week"] == 3
