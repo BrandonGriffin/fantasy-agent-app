@@ -7,6 +7,7 @@ import type {
   LiveDraftResponse,
   PairImpact,
   Platform,
+  PlayerSim,
   RosterGrid,
   Suggestion,
   SuggestionsResponse,
@@ -32,6 +33,7 @@ interface Draft {
   valueWeight: number
   oddsWeight: number
   laterPick: string
+  simulate: boolean
 }
 
 const EMPTY_DRAFT: Draft = {
@@ -42,6 +44,7 @@ const EMPTY_DRAFT: Draft = {
   valueWeight: DEFAULT_VALUE_WEIGHT,
   oddsWeight: DEFAULT_ODDS_WEIGHT,
   laterPick: '',
+  simulate: true,
 }
 
 type Result =
@@ -54,7 +57,7 @@ function loadDraft(): Draft {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null')
     if (typeof saved !== 'object' || saved === null) return EMPTY_DRAFT
-    const { platform, picks, taken, fromDraftKings, valueWeight, oddsWeight, laterPick } =
+    const { platform, picks, taken, fromDraftKings, valueWeight, oddsWeight, laterPick, simulate } =
       saved as Partial<Record<keyof Draft, unknown>>
     return {
       platform: platform === 'Underdog' ? 'Underdog' : 'DraftKings',
@@ -70,6 +73,7 @@ function loadDraft(): Draft {
           ? oddsWeight
           : DEFAULT_ODDS_WEIGHT,
       laterPick: typeof laterPick === 'string' ? laterPick : '',
+      simulate: simulate !== false,
     }
   } catch {
     return EMPTY_DRAFT
@@ -131,6 +135,10 @@ function drafts(count: number): string {
 
 function wildCardReason(gain: number): string {
   return `+${gain} Wild Card ${gain === 1 ? 'starter' : 'starters'}`
+}
+
+function simulationReason({ counted, games, points }: PlayerSim): string {
+  return `In your lineup ${percent(counted)} of playoff weeks · ${games.toFixed(1)} games · +${points.toFixed(1)} pts`
 }
 
 function pickNumber(text: string): number | undefined {
@@ -196,6 +204,7 @@ function DraftHelper({
         adjustments: { ...adjustments },
         later_pick: pickNumber(current.laterPick),
         position_limits: limits[current.platform],
+        simulate: current.simulate,
       })
       setResult({ status: 'loaded', data })
       setOpen(null)
@@ -234,6 +243,7 @@ function DraftHelper({
   function reasons(suggestion: Suggestion): string[] {
     return [
       ...(suggestion.capped ? [suggestion.capped] : []),
+      ...(suggestion.simulation ? [simulationReason(suggestion.simulation)] : []),
       ...(byes.length > 0 && suggestion.wild_card_gain > 0
         ? [wildCardReason(suggestion.wild_card_gain)]
         : []),
@@ -247,6 +257,8 @@ function DraftHelper({
       ? result.data.suggestions.filter((suggestion) => matches(suggestion.position, filter))
       : []
   const top = shown.find((suggestion) => suggestion.capped === null) ?? shown[0]
+  const simulated = result.status === 'loaded' && result.data.simulation_runs !== null
+  const columns = simulated ? 9 : 7
 
   return (
     <section className="draft-helper" aria-labelledby="draft-helper-heading">
@@ -343,6 +355,14 @@ function DraftHelper({
                   <span>lean on them</span>
                 </span>
               </label>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={draft.simulate}
+                  onChange={(event) => update({ simulate: event.target.checked })}
+                />
+                Simulate playoff lineups
+              </label>
             </details>
           </form>
         </div>
@@ -409,6 +429,18 @@ function DraftHelper({
                       <th scope="col">Slot</th>
                       <th scope="col">ADP</th>
                       <th scope="col">Score</th>
+                      {simulated && (
+                        <>
+                          <th scope="col">
+                            <abbr title="Share of playoff weeks he'd be in your lineup">
+                              Lineup
+                            </abbr>
+                          </th>
+                          <th scope="col">
+                            <abbr title="Best-ball points he'd add over the playoffs">+Pts</abbr>
+                          </th>
+                        </>
+                      )}
                       <th scope="col">DK own</th>
                       <th scope="col">Field</th>
                       <th scope="col">Mine</th>
@@ -454,6 +486,16 @@ function DraftHelper({
                             <td>{slotFor(suggestion.position, result.data.roster.needs)}</td>
                             <td>{suggestion.adp?.toFixed(1) ?? '–'}</td>
                             <td className="suggestion-score">{suggestion.score.toFixed(2)}</td>
+                            {simulated && (
+                              <>
+                                <td>
+                                  {suggestion.simulation
+                                    ? percent(suggestion.simulation.counted)
+                                    : '–'}
+                                </td>
+                                <td>{suggestion.simulation?.points.toFixed(1) ?? '–'}</td>
+                              </>
+                            )}
                             <td>
                               {suggestion.ownership === null
                                 ? '–'
@@ -468,7 +510,7 @@ function DraftHelper({
                           </tr>
                           {isOpen && (
                             <tr className="suggestion-why">
-                              <td colSpan={7}>{reasons(suggestion).join('; ')}</td>
+                              <td colSpan={columns}>{reasons(suggestion).join('; ')}</td>
                             </tr>
                           )}
                         </Fragment>
@@ -487,6 +529,11 @@ function DraftHelper({
                     ? result.data.super_bowl_odds_fetched_at
                       ? `Combos weighted by Super Bowl odds from ESPN at ${ownershipTime(result.data.super_bowl_odds_fetched_at)}.`
                       : 'Super Bowl odds unavailable, so combos are not weighted.'
+                    : null,
+                  draft.simulate
+                    ? result.data.simulation_runs !== null
+                      ? `Lineup and +Pts come from ${result.data.simulation_runs.toLocaleString()} simulated playoffs, with rough points per game from ADP.`
+                      : 'Playoff odds unavailable, so lineups were not simulated.'
                     : null,
                   result.data.ownership_fetched_at
                     ? `DK own % from the draft loaded at ${ownershipTime(result.data.ownership_fetched_at)}.`

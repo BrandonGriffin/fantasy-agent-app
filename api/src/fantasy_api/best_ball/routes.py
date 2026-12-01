@@ -1,3 +1,4 @@
+import asyncio
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable, Mapping
 from contextlib import suppress
@@ -10,6 +11,14 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, sta
 
 from fantasy_api.best_ball import combos
 from fantasy_api.best_ball.draft_store import DraftLoad, DraftStore, FieldOwnership
+from fantasy_api.best_ball.lineup_sim import (
+    PlayerSim,
+    PlayoffSamples,
+    PlayoffSamplesCache,
+    points_per_game,
+    roster_seed,
+    simulate_picks,
+)
 from fantasy_api.best_ball.models import (
     DraftsResponse,
     EnteredContest,
@@ -42,15 +51,17 @@ from fantasy_api.best_ball.suggestions import (
     roster_grid,
     suggest_picks,
     wild_card_lineup,
+    with_simulation,
 )
 from fantasy_api.cache import Cached, RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.sources import draftkings
 from fantasy_api.sources.draftkings_replay import ReplayTransport
 from fantasy_api.sources.espn import EspnError
-from fantasy_api.sources.google_sheet import SheetError
+from fantasy_api.sources.google_sheet import PlayerInfo, SheetError
 
 router = APIRouter(prefix="/best-ball", tags=["best-ball"])
+SIMULATED = 40
 
 
 def get_settings(request: Request) -> Settings:
@@ -125,6 +136,11 @@ def playoff_odds(request: Request) -> RefreshableCache[Forecast]:
 def adjusted_odds(request: Request) -> AdjustedForecasts:
     forecasts: AdjustedForecasts = request.app.state.adjusted_odds
     return forecasts
+
+
+def playoff_samples(request: Request) -> PlayoffSamplesCache:
+    samples: PlayoffSamplesCache = request.app.state.playoff_samples
+    return samples
 
 
 def optional_playoff_sheet(request: Request) -> RefreshableCache[PlayoffSheet] | None:
@@ -313,11 +329,14 @@ async def playoff_suggestions(
     store: Annotated[DraftStore, Depends(draft_store)],
     odds: Annotated[RefreshableCache[Forecast], Depends(playoff_odds)],
     adjusted: Annotated[AdjustedForecasts, Depends(adjusted_odds)],
+    samples: Annotated[PlayoffSamplesCache, Depends(playoff_samples)],
 ) -> SuggestionsResponse:
     """Rank available players by the combo coverage they'd add to the roster being drafted.
 
     With odds_weight above 0, combos are weighted by the cached Super Bowl matchup odds,
     re-simulated with any adjustments; if ESPN can't be read, suggestions are unweighted.
+    With simulate, the top SIMULATED suggestions are re-ranked by lineup simulations run on
+    the same odds; if ESPN can't be read, they're left as they are.
     """
 
     excluded = _excluded_teams(body.exclude)
@@ -332,8 +351,11 @@ async def playoff_suggestions(
 
     cached = await _read_playoff_sheet(cache.get)
     forecast_odds = (
-        await _super_bowl_odds(odds, adjusted, adjustments) if body.odds_weight > 0 else None
+        await _super_bowl_odds(odds, adjusted, adjustments)
+        if body.odds_weight > 0 or body.simulate
+        else None
     )
+    weighting_odds = forecast_odds if body.odds_weight > 0 else None
     sheet = cached.value
     coverage = _coverage(sheet, excluded)
     picks = _named(body.picks)
@@ -351,13 +373,22 @@ async def playoff_suggestions(
         value_weight=body.value_weight,
         later_pick=body.later_pick,
         byes=byes,
-        super_bowl_odds=forecast_odds.value.odds.super_bowls if forecast_odds else None,
+        super_bowl_odds=weighting_odds.value.odds.super_bowls if weighting_odds else None,
         odds_weight=body.odds_weight,
         limits={
             position: PositionLimit(min=limit.min, max=limit.max)
             for position, limit in body.position_limits.items()
         },
     )
+    simulation_runs = None
+    if body.simulate and forecast_odds is not None:
+        playoffs = await samples.get(forecast_odds)
+        window = [players[sheet.player_key(s.name)] for s in _top(ranked, SIMULATED)]
+        simulations = await asyncio.to_thread(
+            _simulate, body.platform, roster, window, players.values(), playoffs
+        )
+        ranked = with_simulation(ranked, simulations)
+        simulation_runs = playoffs.runs
     return SuggestionsResponse(
         fetched_at=cached.fetched_at,
         unknown=[name for name in [*picks, *taken] if sheet.player_key(name) not in players],
@@ -368,8 +399,22 @@ async def playoff_suggestions(
         field_drafts=field.drafts,
         wild_card=wild_card_lineup(body.platform, roster, byes, excluded),
         roster=roster_grid(body.platform, roster),
-        super_bowl_odds_fetched_at=forecast_odds.fetched_at if forecast_odds else None,
+        super_bowl_odds_fetched_at=weighting_odds.fetched_at if weighting_odds else None,
+        simulation_runs=simulation_runs,
     )
+
+
+def _simulate(
+    platform: Platform,
+    roster: list[PlayerInfo],
+    candidates: list[PlayerInfo],
+    pool: Iterable[PlayerInfo],
+    playoffs: PlayoffSamples,
+) -> dict[str, PlayerSim]:
+    results = simulate_picks(
+        platform, roster, candidates, points_per_game(pool), playoffs, roster_seed(roster)
+    )
+    return {info.name: result for info, result in zip(candidates, results, strict=True)}
 
 
 def _top(ranked: list[Suggestion], limit: int) -> list[Suggestion]:
