@@ -380,6 +380,45 @@ def test_suggestions_respect_the_limit() -> None:
     assert [s["name"] for s in body["suggestions"]] == ["DeVonta Smith"]
 
 
+def test_a_null_limit_returns_every_suggestion() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": [], "limit": None},
+        ).json()
+
+    assert len(body["suggestions"]) == len(PLAYERS)
+
+
+def test_suggestions_use_the_bonuses_and_factors_sent() -> None:
+    def smith_score(**weights: float) -> float:
+        body = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": ONE_AWAY, "value_weight": 0, **weights},
+        ).json()
+        score: float = body["suggestions"][0]["score"]
+        return score
+
+    with client_with_sheet(FakeSheet([])) as client:
+        default, doubled = smith_score(), smith_score(complete_bonus=2.0)
+
+    assert default == pytest.approx(1.5)
+    assert doubled == pytest.approx(2.5)
+
+
+@pytest.mark.parametrize(
+    "weights", [{"can_wait_factor": 1.5}, {"bye_over_cap_factor": -0.1}, {"complete_bonus": 6}]
+)
+def test_suggestions_reject_weights_out_of_range(weights: dict[str, float]) -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": [], **weights},
+        )
+
+    assert response.status_code == 422
+
+
 def test_capped_suggestions_stay_in_rank_but_dont_count_toward_the_limit() -> None:
     with client_with_sheet(FakeSheet([])) as client:
         body = client.post(

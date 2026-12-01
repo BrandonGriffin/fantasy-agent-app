@@ -1,5 +1,6 @@
 import { Fragment, useState, type FormEvent } from 'react'
 import { ApiError, fetchSuggestions } from './api'
+import { BONUS_SLIDERS, type Bonuses, bonusText, DEFAULT_BONUSES, loadBonuses } from './bonuses'
 import { DEFAULT_LIMITS, type PlatformLimits, POSITIONS, RECEIVER } from './limits'
 import LiveDraftPicker from './LiveDraftPicker'
 import MyTeam from './MyTeam'
@@ -36,6 +37,8 @@ interface Draft {
   oddsWeight: number
   laterPick: string
   simulationWeight: number
+  bonuses: Bonuses
+  showAll: boolean
 }
 
 const EMPTY_DRAFT: Draft = {
@@ -47,6 +50,15 @@ const EMPTY_DRAFT: Draft = {
   oddsWeight: DEFAULT_ODDS_WEIGHT,
   laterPick: '',
   simulationWeight: DEFAULT_SIMULATION_WEIGHT,
+  bonuses: DEFAULT_BONUSES,
+  showAll: false,
+}
+
+const DEFAULT_WEIGHTS = {
+  valueWeight: DEFAULT_VALUE_WEIGHT,
+  oddsWeight: DEFAULT_ODDS_WEIGHT,
+  simulationWeight: DEFAULT_SIMULATION_WEIGHT,
+  bonuses: DEFAULT_BONUSES,
 }
 
 type Result =
@@ -69,6 +81,8 @@ function loadDraft(): Draft {
       laterPick,
       simulationWeight,
       simulate,
+      bonuses,
+      showAll,
     } = saved as Partial<Record<keyof Draft | 'simulate', unknown>>
     return {
       platform: platform === 'Underdog' ? 'Underdog' : 'DraftKings',
@@ -92,6 +106,8 @@ function loadDraft(): Draft {
           : simulate === false
             ? 0
             : DEFAULT_SIMULATION_WEIGHT,
+      bonuses: loadBonuses(bonuses),
+      showAll: showAll === true,
     }
   } catch {
     return EMPTY_DRAFT
@@ -240,6 +256,12 @@ function DraftHelper({
         later_pick: pickNumber(current.laterPick),
         position_limits: limits[current.platform],
         simulation_weight: current.simulationWeight,
+        complete_bonus: current.bonuses.completeBonus,
+        ideal_bonus: current.bonuses.idealBonus,
+        wild_card_bonus: current.bonuses.wildCardBonus,
+        can_wait_factor: current.bonuses.canWaitFactor,
+        bye_over_cap_factor: current.bonuses.byeOverCapFactor,
+        ...(current.showAll ? { limit: null } : {}),
       })
       setResult({ status: 'loaded', data })
       setOpen(null)
@@ -248,6 +270,13 @@ function DraftHelper({
       const message = error instanceof ApiError ? error.message : 'Something went wrong'
       setResult({ status: 'error', message })
     }
+  }
+
+  function showAll(all: boolean) {
+    const next = { ...draft, showAll: all }
+    setDraft(next)
+    saveDraft(next)
+    if (result.status === 'loaded') void runSuggestions(next)
   }
 
   function suggest(event: FormEvent<HTMLFormElement>) {
@@ -405,6 +434,28 @@ function DraftHelper({
                   <span>lean on them</span>
                 </span>
               </label>
+              <p className="weighting-subheading">Bonuses and discounts</p>
+              {BONUS_SLIDERS.map(({ key, label, max, step, factor }) => (
+                <label key={key}>
+                  <span className="weighting-label">
+                    <span>{label}</span>
+                    <span className="weighting-value">{bonusText(draft.bonuses[key], factor)}</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={max}
+                    step={step}
+                    value={draft.bonuses[key]}
+                    onChange={(event) =>
+                      update({ bonuses: { ...draft.bonuses, [key]: Number(event.target.value) } })
+                    }
+                  />
+                </label>
+              ))}
+              <button type="button" onClick={() => update(DEFAULT_WEIGHTS)}>
+                Reset weights
+              </button>
             </details>
           </form>
         </div>
@@ -427,6 +478,14 @@ function DraftHelper({
                     {name}
                   </button>
                 ))}
+              </div>
+              <div className="segmented" role="group" aria-label="How many">
+                <button type="button" aria-pressed={!draft.showAll} onClick={() => showAll(false)}>
+                  Top 25
+                </button>
+                <button type="button" aria-pressed={draft.showAll} onClick={() => showAll(true)}>
+                  All
+                </button>
               </div>
               <button
                 type="submit"

@@ -46,6 +46,7 @@ from fantasy_api.best_ball.playoff import (
     PlayoffSheetStatus,
     SuggestionsRequest,
     SuggestionsResponse,
+    score_weights,
 )
 from fantasy_api.best_ball.roster_fill import RosterFiller
 from fantasy_api.best_ball.suggestions import (
@@ -392,6 +393,7 @@ async def playoff_suggestions(
             position: PositionLimit(min=limit.min, max=limit.max)
             for position, limit in body.position_limits.items()
         },
+        weights=score_weights(body),
     )
     simulation_runs = None
     stats_through_week = None
@@ -402,7 +404,7 @@ async def playoff_suggestions(
         simulations = await asyncio.to_thread(
             _simulate, body.platform, sheet, roster, window, players.values(), season, playoffs
         )
-        ranked = with_simulation(ranked, simulations, body.simulation_weight)
+        ranked = with_simulation(ranked, simulations, body.simulation_weight, body.can_wait_factor)
         simulation_runs = playoffs.runs
         stats_through_week = season.through_week if season else None
     return SuggestionsResponse(
@@ -455,8 +457,13 @@ def _simulate(
     return {info.name: result for info, result in zip(candidates, results, strict=True)}
 
 
-def _top(ranked: list[Suggestion], limit: int) -> list[Suggestion]:
-    """The first `limit` uncapped suggestions, with any capped ones ranked among them."""
+def _top(ranked: list[Suggestion], limit: int | None) -> list[Suggestion]:
+    """The first `limit` uncapped suggestions, with any capped ones ranked among them.
+
+    With no limit, every suggestion.
+    """
+    if limit is None:
+        return ranked
     shown: list[Suggestion] = []
     uncapped = 0
     for suggestion in ranked:

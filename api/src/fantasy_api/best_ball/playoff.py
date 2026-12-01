@@ -9,7 +9,17 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from fantasy_api import normalize
 from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
 from fantasy_api.best_ball.models import Platform
-from fantasy_api.best_ball.suggestions import RosterGrid, Suggestion, WildCardLineup
+from fantasy_api.best_ball.suggestions import (
+    BYE_OVER_CAP_DISCOUNT,
+    CAN_WAIT_DISCOUNT,
+    COMPLETE_BONUS,
+    IDEAL_BONUS,
+    WILD_CARD_BONUS,
+    RosterGrid,
+    ScoreWeights,
+    Suggestion,
+    WildCardLineup,
+)
 from fantasy_api.cache import RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.sources import google_sheet
@@ -71,7 +81,11 @@ class SuggestionsRequest(BaseModel):
     taken: list[str] = Field(default=[], description="Players other drafters have taken.")
     exclude: list[str] = Field(default=[], description="Teams expected to miss the playoffs.")
     byes: list[str] = Field(default=[], description="Teams expected to get the round-1 bye.")
-    limit: int = Field(default=25, ge=1, le=200)
+    limit: int | None = Field(
+        default=25,
+        ge=1,
+        description="Uncapped suggestions to return; null returns every available player.",
+    )
     value_weight: float = Field(
         default=1.0,
         ge=0,
@@ -84,6 +98,37 @@ class SuggestionsRequest(BaseModel):
         le=1,
         description="How much Super Bowl matchup odds weight combos: 0 ignores them, "
         "1 makes a combo's value proportional to its odds.",
+    )
+    complete_bonus: float = Field(
+        default=COMPLETE_BONUS,
+        ge=0,
+        le=5,
+        description="Added for completing a Super Bowl combo (divided by 1 + rosters that "
+        "already have it).",
+    )
+    ideal_bonus: float = Field(
+        default=IDEAL_BONUS,
+        ge=0,
+        le=5,
+        description="Added for the secondary team's QB in a complete combo.",
+    )
+    wild_card_bonus: float = Field(
+        default=WILD_CARD_BONUS,
+        ge=0,
+        le=5,
+        description="Added per Wild Card lineup slot a player would fill, when byes are given.",
+    )
+    can_wait_factor: float = Field(
+        default=CAN_WAIT_DISCOUNT,
+        ge=0,
+        le=1,
+        description="Multiplies the score of a player likely still there at the later pick.",
+    )
+    bye_over_cap_factor: float = Field(
+        default=BYE_OVER_CAP_DISCOUNT,
+        ge=0,
+        le=1,
+        description="Multiplies the score of a bye-team player past the bye cap.",
     )
     adjustments: dict[str, float] = Field(
         default={},
@@ -107,6 +152,16 @@ class SuggestionsRequest(BaseModel):
         le=10,
         description="How much simulated playoff lineups count: each top suggestion's points "
         "added, relative to the most any adds, count this many times. 0 skips the simulation.",
+    )
+
+
+def score_weights(body: SuggestionsRequest) -> ScoreWeights:
+    return ScoreWeights(
+        complete_bonus=body.complete_bonus,
+        ideal_bonus=body.ideal_bonus,
+        wild_card_bonus=body.wild_card_bonus,
+        can_wait_factor=body.can_wait_factor,
+        bye_over_cap_factor=body.bye_over_cap_factor,
     )
 
 

@@ -1,0 +1,65 @@
+export interface Bonuses {
+  completeBonus: number
+  idealBonus: number
+  wildCardBonus: number
+  canWaitFactor: number
+  byeOverCapFactor: number
+}
+
+export const DEFAULT_BONUSES: Bonuses = {
+  completeBonus: 1,
+  idealBonus: 0.5,
+  wildCardBonus: 0.25,
+  canWaitFactor: 0.5,
+  byeOverCapFactor: 0.8,
+}
+
+interface BonusSlider {
+  key: keyof Bonuses
+  label: string
+  max: number
+  step: number
+  factor: boolean // multiplies the score rather than adding to it
+}
+
+export const BONUS_SLIDERS: BonusSlider[] = [
+  { key: 'completeBonus', label: 'Completing a combo', max: 3, step: 0.25, factor: false },
+  { key: 'idealBonus', label: 'Second QB for a combo', max: 3, step: 0.25, factor: false },
+  {
+    key: 'wildCardBonus',
+    label: 'Each Wild Card starter (bye teams set)',
+    max: 1,
+    step: 0.05,
+    factor: false,
+  },
+  {
+    key: 'canWaitFactor',
+    label: 'Likely there at your next pick',
+    max: 1,
+    step: 0.05,
+    factor: true,
+  },
+  {
+    key: 'byeOverCapFactor',
+    label: 'Bye-team player over the cap',
+    max: 1,
+    step: 0.05,
+    factor: true,
+  },
+]
+
+export function loadBonuses(saved: unknown): Bonuses {
+  if (typeof saved !== 'object' || saved === null) return DEFAULT_BONUSES
+  const values = saved as Record<string, unknown>
+  return Object.fromEntries(
+    BONUS_SLIDERS.map(({ key, max }) => {
+      const value = values[key]
+      const valid = typeof value === 'number' && value >= 0 && value <= max
+      return [key, valid ? value : DEFAULT_BONUSES[key]]
+    }),
+  ) as unknown as Bonuses
+}
+
+export function bonusText(value: number, factor: boolean): string {
+  return factor ? `× ${value.toFixed(2)}` : `+${value.toFixed(2)}`
+}

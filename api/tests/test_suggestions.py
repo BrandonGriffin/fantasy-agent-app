@@ -14,6 +14,7 @@ from fantasy_api.best_ball.suggestions import (
     PositionLimit,
     RosterGrid,
     RosterSpot,
+    ScoreWeights,
     Suggestion,
     WildCardLineup,
     capped_reason,
@@ -571,3 +572,40 @@ def test_simulation_never_takes_points_away() -> None:
     [player] = with_simulation([ranked("Backup", 1.0)], {"Backup": sim(-0.1)}, 1.0)
 
     assert player.score == 1.0
+
+
+def test_each_bonus_and_factor_can_be_set() -> None:
+    weights = ScoreWeights(
+        complete_bonus=2.0,
+        ideal_bonus=1.5,
+        wild_card_bonus=0.75,
+        can_wait_factor=0.25,
+        bye_over_cap_factor=0.5,
+    )
+    full_roster = [MAHOMES, KELCE, WORTHY, BARKLEY, BROWN, SMITH]
+    late = player("Late Pick", "WR", "PHI", 45.0)
+
+    [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH], weights=weights)
+    [hurts] = suggest_picks(
+        Platform.DRAFTKINGS, full_roster, [HURTS], excluded=ALL_TEAMS_BUT_KC_PHI, weights=weights
+    )
+    [waiting] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [late], later_pick=30, weights=weights)
+    [shakir] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SHAKIR], byes={"KC"}, weights=weights)
+    [pacheco] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [PACHECO], weights=weights)
+    [pacheco_on_bye] = suggest_picks(
+        Platform.DRAFTKINGS, ONE_AWAY, [PACHECO], byes={"KC"}, weights=weights
+    )
+
+    assert smith.score == pytest.approx(0.5 + 2.0)
+    assert hurts.score == pytest.approx(1.5 + 0.5 + 2.0)
+    assert waiting.score == pytest.approx((0.5 + 2.0) * 0.25)
+    assert shakir.score == pytest.approx(0.75)
+    assert pacheco_on_bye.score == pytest.approx(pacheco.score * 0.5)
+
+
+def test_the_simulation_bonus_uses_the_can_wait_factor_it_is_given() -> None:
+    [waiting] = with_simulation(
+        [ranked("Later", 0.0, can_wait=True)], {"Later": sim(5.0)}, 2.0, can_wait_factor=1.0
+    )
+
+    assert waiting.score == pytest.approx(2.0)
