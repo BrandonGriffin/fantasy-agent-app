@@ -59,3 +59,15 @@ export interface TopWeekScore {
 export interface TopWeeksResponse {
   scores: TopWeekScore[]
 }
+
+export interface SyncStatus {
+  state: 'idle' | 'running' | 'done' | 'failed'
+  started_at: string | null
+  finished_at: string | null
+  message: string | null
+  leagues: number
+  weeks_added: number
+  odds_weeks_added: number
+  requests: number
+  failures: string[]
+}

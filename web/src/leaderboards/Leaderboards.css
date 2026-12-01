@@ -368,3 +368,25 @@
 .lb-mine {
   background: var(--rule-soft);
 }
+
+.lb-sync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+  margin-top: 0.6rem;
+}
+
+.lb-sync button {
+  min-height: 2.5rem;
+}
+
+.lb-sync p {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.lb-controls .segmented {
+  flex-wrap: wrap;
+  row-gap: 0.3rem;
+}
