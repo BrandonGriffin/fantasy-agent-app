@@ -1,9 +1,12 @@
 import type { Platform, PositionLimit } from './types'
 
 export const LIMITS_KEY = 'playoff-position-limits'
-export const POSITIONS = ['QB', 'RB', 'WR', 'TE'] as const
-export type Position = (typeof POSITIONS)[number]
-export type Limits = Record<Position, PositionLimit>
+export const RECEIVER = 'W/T'
+export const POSITIONS: Record<Platform, readonly string[]> = {
+  DraftKings: ['QB', 'RB', 'WR', 'TE'],
+  Underdog: ['QB', 'RB', RECEIVER],
+}
+export type Limits = Record<string, PositionLimit>
 export type PlatformLimits = Record<Platform, Limits>
 
 export const ROUNDS: Record<Platform, number> = { DraftKings: 12, Underdog: 10 }
@@ -18,8 +21,7 @@ export const DEFAULT_LIMITS: PlatformLimits = {
   Underdog: {
     QB: { min: 2, max: 2 },
     RB: { min: 2, max: 3 },
-    WR: { min: 3, max: 5 },
-    TE: { min: 1, max: 2 },
+    [RECEIVER]: { min: 4, max: 6 },
   },
 }
 
@@ -40,11 +42,11 @@ function platformLimits(saved: unknown, platform: Platform): Limits {
   if (typeof saved !== 'object' || saved === null) return defaults
   const byPosition = saved as Record<string, unknown>
   return Object.fromEntries(
-    POSITIONS.map((position) => {
+    POSITIONS[platform].map((position) => {
       const limit = byPosition[position]
       return [position, isLimit(limit, ROUNDS[platform]) ? limit : defaults[position]]
     }),
-  ) as Limits
+  )
 }
 
 export function loadLimits(): PlatformLimits {
@@ -70,7 +72,7 @@ export function saveLimits(limits: PlatformLimits) {
 
 export function withLimit(
   limits: Limits,
-  position: Position,
+  position: string,
   bound: 'min' | 'max',
   value: number,
 ): Limits {
@@ -83,8 +85,8 @@ export function withLimit(
 }
 
 export function limitsCheck(limits: Limits, rounds: number): string | null {
-  const mins = POSITIONS.reduce((sum, position) => sum + limits[position].min, 0)
-  const maxes = POSITIONS.reduce((sum, position) => sum + limits[position].max, 0)
+  const mins = Object.values(limits).reduce((sum, limit) => sum + limit.min, 0)
+  const maxes = Object.values(limits).reduce((sum, limit) => sum + limit.max, 0)
   if (mins > rounds) {
     return `Mins add up to ${mins}, more than the ${rounds} picks in a draft, so some can't be met.`
   }

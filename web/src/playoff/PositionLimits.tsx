@@ -56,7 +56,7 @@ function PlatformTable({ platform, limits, onChange }: PlatformTableProps) {
           </tr>
         </thead>
         <tbody>
-          {POSITIONS.map((position) => (
+          {POSITIONS[platform].map((position) => (
             <tr key={position}>
               <th scope="row">{position}</th>
               <td>
@@ -96,6 +96,7 @@ function PositionLimits({ limits, onChange }: PositionLimitsProps) {
       <p className="playoff-muted">
         Suggestions grey out a player when his position is at its max, or when your picks left are
         only enough to reach the other positions&apos; mins. Greyed players are still available.
+        Underdog lists receivers together as W/T.
       </p>
       <div className="position-limits-tables">
         {PLATFORMS.map((platform) => (

@@ -95,9 +95,10 @@ class SuggestionsRequest(BaseModel):
         ge=1,
         description="Your pick after this one; players with a later ADP can wait until then.",
     )
-    position_limits: dict[Literal["QB", "RB", "WR", "TE"], PositionLimitBody] = Field(
+    position_limits: dict[Literal["QB", "RB", "WR", "TE", "W/T"], PositionLimitBody] = Field(
         default={},
         description='Min and max players per position, e.g. {"QB": {"min": 2, "max": 2}}. '
+        "Underdog's are on QB, RB and W/T. "
         "Capped players are still listed, flagged, and don't count toward the limit.",
     )
 

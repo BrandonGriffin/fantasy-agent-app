@@ -17,6 +17,7 @@ from fantasy_api.best_ball.suggestions import (
     WildCardLineup,
     capped_reason,
     draft_rounds,
+    limit_position,
     roster_grid,
     suggest_picks,
     wild_card_lineup,
@@ -494,3 +495,32 @@ def test_without_limits_nobody_is_capped() -> None:
     )
 
     assert [s.capped for s in suggestions] == [None, None]
+
+
+def test_underdog_limits_count_receivers_as_w_t() -> None:
+    assert limit_position(Platform.UNDERDOG, "WR") == "W/T"
+    assert limit_position(Platform.UNDERDOG, "TE") == "W/T"
+    assert limit_position(Platform.UNDERDOG, "W/T") == "W/T"
+    assert limit_position(Platform.DRAFTKINGS, "WR") == "WR"
+
+
+def test_underdog_receivers_are_capped_by_the_w_t_limit() -> None:
+    kelce = player("Travis Kelce", "W/T", "KC", 30.0)
+    worthy = player("Xavier Worthy", "W/T", "KC", 50.0)
+    smith = player("DeVonta Smith", "W/T", "PHI", 40.0)
+    dk_only_wr = player("DK Only", "WR", "PHI")
+    limits = {"W/T": PositionLimit(min=0, max=2)}
+
+    suggestions = by_name(
+        suggest_picks(
+            Platform.UNDERDOG,
+            [MAHOMES, kelce, worthy],
+            [smith, dk_only_wr, BARKLEY],
+            excluded=ALL_TEAMS_BUT_KC_PHI,
+            limits=limits,
+        )
+    )
+
+    assert suggestions["DeVonta Smith"].capped == "Already 2 W/T (max 2)"
+    assert suggestions["DK Only"].capped == "Already 2 W/T (max 2)"
+    assert suggestions["Saquon Barkley"].capped is None
