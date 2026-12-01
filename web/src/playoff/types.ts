@@ -83,6 +83,12 @@ export interface SuggestionsRequest {
   later_pick?: number
   position_limits?: Record<string, PositionLimit>
   simulation_weight?: number
+  complete_bonus?: number
+  ideal_bonus?: number
+  wild_card_bonus?: number
+  can_wait_factor?: number
+  bye_over_cap_factor?: number
+  limit?: number | null
 }
 
 export interface SuggestionsResponse {

@@ -2,8 +2,8 @@
 
 For each (main, secondary) combo a player touches, the roster's closeness to that combo is
 1 / (1 + slots still empty). A pick scores the closeness it adds, so the last piece of a
-combo is worth far more than an early step toward one, plus COMPLETE_BONUS when it
-completes the combo. A secondary-team QB for a complete combo earns IDEAL_BONUS.
+combo is worth far more than an early step toward one, plus a complete bonus when it
+completes the combo. A secondary-team QB for a complete combo earns an ideal bonus.
 
 Only combos whose main QB is on the roster count, or whose main QB is the player being
 scored. Each combo's value is divided by 1 + the number of existing rosters that already
@@ -13,13 +13,15 @@ portfolio count most.
 On top of combo coverage, a player's ADP value (relative to the best available player)
 counts value_weight times, so strong players at their price rank well without a combo. A
 player whose ADP is later than your later pick will probably still be there, so his score
-is multiplied by CAN_WAIT_DISCOUNT.
+is multiplied by a can-wait factor.
 
 Teams expected to get the round-1 bye don't play in the Wild Card round, so a roster needs
 enough starters from other teams to field a lineup that week. When byes are given, each
-Wild Card lineup slot a player would fill adds WILD_CARD_BONUS, and a bye-team player who
-would take the roster past BYE_CAP bye-team players has his score multiplied by
-BYE_OVER_CAP_DISCOUNT.
+Wild Card lineup slot a player would fill adds a Wild Card bonus, and a bye-team player
+who would take the roster past BYE_CAP bye-team players has his score multiplied by a
+bye-over-cap factor.
+
+The bonuses and factors are ScoreWeights, defaulting to the constants below.
 
 Position limits give each position a min and max. A player is capped, still listed but
 flagged with the reason, when his position is at its max, or when the picks left are only
@@ -97,6 +99,18 @@ class Suggestion:
     wild_card_gain: int = 0  # Wild Card lineup slots he would fill
     capped: str | None = None  # why a position limit says not to take him, if one does
     simulation: PlayerSim | None = None  # None when simulation is off or he wasn't simulated
+
+
+@dataclass(frozen=True)
+class ScoreWeights:
+    complete_bonus: float = COMPLETE_BONUS
+    ideal_bonus: float = IDEAL_BONUS
+    wild_card_bonus: float = WILD_CARD_BONUS
+    can_wait_factor: float = CAN_WAIT_DISCOUNT
+    bye_over_cap_factor: float = BYE_OVER_CAP_DISCOUNT
+
+
+DEFAULT_WEIGHTS = ScoreWeights()
 
 
 @dataclass(frozen=True)
@@ -254,6 +268,7 @@ def suggest_picks(
     super_bowl_odds: Mapping[tuple[str, str], float] | None = None,
     odds_weight: float = 0.0,
     limits: Mapping[str, PositionLimit] | None = None,
+    weights: ScoreWeights = DEFAULT_WEIGHTS,
 ) -> list[Suggestion]:
     """Score each available player who can start for a non-excluded team, best first.
 
@@ -275,7 +290,7 @@ def suggest_picks(
         if candidate.nfl_team in playable and candidate.position in _STARTERS
     ]
     best_value = max((candidate.value or 0.0 for candidate in candidates), default=0.0)
-    weights = _matchup_weights(super_bowl_odds or {}, playable, odds_weight)
+    matchup_weights = _matchup_weights(super_bowl_odds or {}, playable, odds_weight)
     position_counts = Counter(limit_position(platform, player.position) for player in roster)
     picks_left = draft_rounds(platform) - len(roster)
 
@@ -284,12 +299,14 @@ def suggest_picks(
         with_candidate = positions_by_team([*roster, candidate])
         impacts = []
         for main, secondary in _touched_pairs(candidate, positions, playable):
-            impact = _impact(candidate, main, secondary, slots, positions, with_candidate, counts)
+            impact = _impact(
+                candidate, main, secondary, slots, positions, with_candidate, counts, weights
+            )
             if super_bowl_odds is not None:
                 matchup = _matchup(main, secondary)
                 impact = replace(
                     impact,
-                    value=impact.value * weights.get(matchup, 1.0),
+                    value=impact.value * matchup_weights.get(matchup, 1.0),
                     super_bowl_odds=super_bowl_odds.get(matchup, 0.0),
                 )
             if impact.value > 0:
@@ -302,9 +319,9 @@ def suggest_picks(
         wild_card_gain = with_wild_card.filled - wild_card.filled
         on_bye = candidate.nfl_team in byes
         if byes:
-            score += WILD_CARD_BONUS * wild_card_gain
+            score += weights.wild_card_bonus * wild_card_gain
         if on_bye and with_wild_card.bye_players > BYE_CAP:
-            score *= BYE_OVER_CAP_DISCOUNT
+            score *= weights.bye_over_cap_factor
         suggestions.append(
             Suggestion(
                 name=candidate.name,
@@ -313,7 +330,7 @@ def suggest_picks(
                 adp=candidate.adp,
                 value=value,
                 can_wait=can_wait,
-                score=score * CAN_WAIT_DISCOUNT if can_wait else score,
+                score=score * weights.can_wait_factor if can_wait else score,
                 impacts=impacts,
                 on_bye=on_bye,
                 wild_card_gain=wild_card_gain,
@@ -333,7 +350,10 @@ def suggest_picks(
 
 
 def with_simulation(
-    ranked: Iterable[Suggestion], simulations: Mapping[str, PlayerSim], weight: float
+    ranked: Iterable[Suggestion],
+    simulations: Mapping[str, PlayerSim],
+    weight: float,
+    can_wait_factor: float = CAN_WAIT_DISCOUNT,
 ) -> list[Suggestion]:
     """The suggestions re-ranked with their lineup simulations, keyed by player name.
 
@@ -349,7 +369,7 @@ def with_simulation(
             continue
         bonus = weight * max(simulation.points, 0.0) / best if best > 0 else 0.0
         if suggestion.can_wait:
-            bonus *= CAN_WAIT_DISCOUNT
+            bonus *= can_wait_factor
         scored.append(replace(suggestion, score=suggestion.score + bonus, simulation=simulation))
     scored.sort(key=_rank)
     return scored
@@ -389,6 +409,7 @@ def _impact(
     before: dict[str, Counter[str]],
     after: dict[str, Counter[str]],
     counts: dict[tuple[str, str], ComboCount],
+    weights: ScoreWeights,
 ) -> PairImpact:
     need_before = unfilled_slots(slots, pair_positions(before, main, secondary))
     need_after = unfilled_slots(slots, pair_positions(after, main, secondary))
@@ -398,7 +419,7 @@ def _impact(
 
     value = (_closeness(need_after) - _closeness(need_before)) / (1 + rosters)
     if need_after == 0 and need_before > 0:
-        value += COMPLETE_BONUS / (1 + rosters)
+        value += weights.complete_bonus / (1 + rosters)
 
     ideal = (
         candidate.position == "QB"
@@ -407,7 +428,7 @@ def _impact(
         and before[secondary]["QB"] == 0
     )
     if ideal:
-        value += IDEAL_BONUS / (1 + ideal_rosters)
+        value += weights.ideal_bonus / (1 + ideal_rosters)
 
     return PairImpact(
         main=main,

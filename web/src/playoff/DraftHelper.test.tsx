@@ -154,6 +154,11 @@ describe('DraftHelper', () => {
       adjustments: {},
       position_limits: DEFAULT_LIMITS.Underdog,
       simulation_weight: 1,
+      complete_bonus: 1,
+      ideal_bonus: 0.5,
+      wild_card_bonus: 0.25,
+      can_wait_factor: 0.5,
+      bye_over_cap_factor: 0.8,
     })
   })
 
@@ -428,6 +433,71 @@ describe('DraftHelper', () => {
 
     render(<DraftHelper excluded={[]} />)
     expect(screen.getByLabelText(/Simulated playoff lineups/)).toHaveValue('2.5')
+  })
+
+  it('sends each bonus and discount, shows its value, and resets them', async () => {
+    const fetch = stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fireEvent.change(screen.getByLabelText(/Completing a combo/), { target: { value: '2.5' } })
+    fireEvent.change(screen.getByLabelText(/Likely there at your next pick/), {
+      target: { value: '1' },
+    })
+    expect(screen.getByLabelText(/Completing a combo/)).toHaveAccessibleName(/\+2\.50/)
+    expect(screen.getByText('× 1.00')).toBeInTheDocument()
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    await screen.findByRole('table', { name: 'Suggested picks' })
+    const body = JSON.parse(String(fetch.mock.calls[0][1]?.body))
+    expect(body.complete_bonus).toBe(2.5)
+    expect(body.can_wait_factor).toBe(1)
+    expect(body.ideal_bonus).toBe(0.5)
+
+    fireEvent.change(screen.getByLabelText(/Stack or value/), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Reset weights' }))
+    expect(screen.getByLabelText(/Completing a combo/)).toHaveValue('1')
+    expect(screen.getByLabelText(/Stack or value/)).toHaveValue('1')
+  })
+
+  it('loads every suggestion with All and goes back to the top 25', async () => {
+    const fetch = stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+    await screen.findByRole('table', { name: 'Suggested picks' })
+    const howMany = screen.getByRole('group', { name: 'How many' })
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).not.toHaveProperty('limit')
+
+    fireEvent.click(within(howMany).getByRole('button', { name: 'All' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    expect(JSON.parse(String(fetch.mock.calls[1][1]?.body)).limit).toBeNull()
+    expect(within(howMany).getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+
+    fireEvent.click(within(howMany).getByRole('button', { name: 'Top 25' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).not.toHaveProperty('limit')
+  })
+
+  it('keeps saved bonuses and replaces broken ones with the defaults', () => {
+    localStorage.setItem(
+      'playoff-draft-in-progress',
+      JSON.stringify({ bonuses: { idealBonus: 2, canWaitFactor: 4 }, showAll: true }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+
+    expect(screen.getByLabelText(/Second QB for a combo/)).toHaveValue('2')
+    expect(screen.getByLabelText(/Likely there at your next pick/)).toHaveValue('0.5')
+    expect(
+      within(screen.getByRole('group', { name: 'How many' })).getByRole('button', {
+        name: 'All',
+      }),
+    ).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('turns the lineup simulation off with the slider at 0', async () => {

@@ -629,3 +629,19 @@
   max-width: 22rem;
   font-size: 0.85rem;
 }
+
+.weighting-subheading {
+  margin: 0.4rem 0 0.4rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.weighting-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.weighting-value {
+  font-variant-numeric: tabular-nums;
+}
