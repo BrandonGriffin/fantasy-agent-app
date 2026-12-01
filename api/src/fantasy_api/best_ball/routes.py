@@ -37,6 +37,7 @@ from fantasy_api.best_ball.playoff import (
 )
 from fantasy_api.best_ball.roster_fill import RosterFiller
 from fantasy_api.best_ball.suggestions import (
+    PositionLimit,
     Suggestion,
     roster_grid,
     suggest_picks,
@@ -352,17 +353,36 @@ async def playoff_suggestions(
         byes=byes,
         super_bowl_odds=forecast_odds.value.odds.super_bowls if forecast_odds else None,
         odds_weight=body.odds_weight,
+        limits={
+            position: PositionLimit(min=limit.min, max=limit.max)
+            for position, limit in body.position_limits.items()
+        },
     )
     return SuggestionsResponse(
         fetched_at=cached.fetched_at,
         unknown=[name for name in [*picks, *taken] if sheet.player_key(name) not in players],
-        suggestions=_with_ownership(ranked[: body.limit], sheet, body.platform, ownership, field),
+        suggestions=_with_ownership(
+            _top(ranked, body.limit), sheet, body.platform, ownership, field
+        ),
         ownership_fetched_at=ownership.fetched_at if ownership else None,
         field_drafts=field.drafts,
         wild_card=wild_card_lineup(body.platform, roster, byes, excluded),
         roster=roster_grid(body.platform, roster),
         super_bowl_odds_fetched_at=forecast_odds.fetched_at if forecast_odds else None,
     )
+
+
+def _top(ranked: list[Suggestion], limit: int) -> list[Suggestion]:
+    """The first `limit` uncapped suggestions, with any capped ones ranked among them."""
+    shown: list[Suggestion] = []
+    uncapped = 0
+    for suggestion in ranked:
+        if uncapped == limit:
+            break
+        shown.append(suggestion)
+        if suggestion.capped is None:
+            uncapped += 1
+    return shown
 
 
 async def _super_bowl_odds(

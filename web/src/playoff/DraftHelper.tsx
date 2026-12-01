@@ -1,5 +1,6 @@
 import { Fragment, useState, type FormEvent } from 'react'
 import { ApiError, fetchSuggestions } from './api'
+import { DEFAULT_LIMITS, type PlatformLimits } from './limits'
 import LiveDraftPicker from './LiveDraftPicker'
 import MyTeam from './MyTeam'
 import type {
@@ -149,6 +150,7 @@ interface DraftHelperProps {
   excluded: readonly string[]
   byes?: readonly string[]
   adjustments?: Readonly<Record<string, number>>
+  limits?: PlatformLimits
   onRoster?: (roster: RosterGrid) => void
 }
 
@@ -158,6 +160,7 @@ function DraftHelper({
   excluded,
   byes = [],
   adjustments = {},
+  limits = DEFAULT_LIMITS,
   onRoster = IGNORE,
 }: DraftHelperProps) {
   const [draft, setDraft] = useState<Draft>(loadDraft)
@@ -184,6 +187,7 @@ function DraftHelper({
         odds_weight: current.oddsWeight,
         adjustments: { ...adjustments },
         later_pick: pickNumber(current.laterPick),
+        position_limits: limits[current.platform],
       })
       setResult({ status: 'loaded', data })
       setOpen(null)
@@ -221,6 +225,7 @@ function DraftHelper({
 
   function reasons(suggestion: Suggestion): string[] {
     return [
+      ...(suggestion.capped ? [suggestion.capped] : []),
       ...(byes.length > 0 && suggestion.wild_card_gain > 0
         ? [wildCardReason(suggestion.wild_card_gain)]
         : []),
@@ -234,6 +239,7 @@ function DraftHelper({
           (suggestion) => position === 'All' || suggestion.position === position,
         )
       : []
+  const top = shown.find((suggestion) => suggestion.capped === null) ?? shown[0]
 
   return (
     <section className="draft-helper" aria-labelledby="draft-helper-heading">
@@ -402,12 +408,18 @@ function DraftHelper({
                     </tr>
                   </thead>
                   <tbody>
-                    {shown.map((suggestion, index) => {
+                    {shown.map((suggestion) => {
                       const key = suggestionKey(suggestion)
-                      const isOpen = open === null ? index === 0 : open === key
+                      const isOpen = open === null ? suggestion === top : open === key
+                      const rowClass = [
+                        suggestion === top && 'suggestion-top',
+                        suggestion.capped && 'suggestion-capped',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')
                       return (
                         <Fragment key={key}>
-                          <tr className={index === 0 ? 'suggestion-top' : undefined}>
+                          <tr className={rowClass || undefined}>
                             <th scope="row">
                               <button
                                 type="button"
@@ -422,6 +434,9 @@ function DraftHelper({
                               </span>
                               {byes.length > 0 && suggestion.on_bye && (
                                 <span className="suggestion-bye">bye</span>
+                              )}
+                              {suggestion.capped && (
+                                <span className="suggestion-capped-tag">{suggestion.capped}</span>
                               )}
                               {suggestion.can_wait && (
                                 <span className="suggestion-wait">
@@ -458,6 +473,9 @@ function DraftHelper({
               <p className="playoff-muted suggestion-notes">
                 {[
                   'Click a player to see which combos he gets you closer to.',
+                  shown.some((suggestion) => suggestion.capped)
+                    ? 'Greyed players are over a position limit (Season setup) but still available.'
+                    : null,
                   draft.oddsWeight > 0
                     ? result.data.super_bowl_odds_fetched_at
                       ? `Combos weighted by Super Bowl odds from ESPN at ${ownershipTime(result.data.super_bowl_odds_fetched_at)}.`

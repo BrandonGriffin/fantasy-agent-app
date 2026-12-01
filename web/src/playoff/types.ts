@@ -51,8 +51,14 @@ export interface Suggestion {
   field_ownership: number | null
   on_bye: boolean
   wild_card_gain: number
+  capped: string | null
   score: number
   impacts: PairImpact[]
+}
+
+export interface PositionLimit {
+  min: number
+  max: number
 }
 
 export interface SuggestionsRequest {
@@ -65,6 +71,7 @@ export interface SuggestionsRequest {
   odds_weight: number
   adjustments: Record<string, number>
   later_pick?: number
+  position_limits?: Record<string, PositionLimit>
 }
 
 export interface SuggestionsResponse {

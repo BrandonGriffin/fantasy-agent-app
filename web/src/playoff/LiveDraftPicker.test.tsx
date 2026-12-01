@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DraftHelper from './DraftHelper'
+import { DEFAULT_LIMITS } from './limits'
 import { REFRESH_COOLDOWN_MS } from './LiveDraftPicker'
 import type { DraftsResponse, LiveDraftResponse, SuggestionsResponse } from './types'
 
@@ -180,6 +181,7 @@ describe('LiveDraftPicker', () => {
       odds_weight: 0.5,
       adjustments: {},
       later_pick: 12,
+      position_limits: DEFAULT_LIMITS.DraftKings,
     })
   })
 

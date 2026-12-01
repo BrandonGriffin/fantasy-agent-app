@@ -593,3 +593,39 @@
   font-size: 0.85rem;
   color: var(--muted);
 }
+
+.suggestion-capped > * {
+  opacity: 0.5;
+}
+
+.suggestion-capped-tag {
+  display: block;
+  font-size: 0.75rem;
+}
+
+.position-limits {
+  margin-top: 1.5rem;
+}
+
+.position-limits-tables {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2.5rem;
+  margin: 0.5rem 0 0.75rem;
+}
+
+.position-limits caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 0.3rem;
+}
+
+.position-limits select {
+  min-height: 2rem;
+  color: CanvasText;
+}
+
+.position-limits-warning {
+  max-width: 22rem;
+  font-size: 0.85rem;
+}
