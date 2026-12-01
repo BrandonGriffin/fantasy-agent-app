@@ -457,13 +457,8 @@ def _simulate(
     return {info.name: result for info, result in zip(candidates, results, strict=True)}
 
 
-def _top(ranked: list[Suggestion], limit: int | None) -> list[Suggestion]:
-    """The first `limit` uncapped suggestions, with any capped ones ranked among them.
-
-    With no limit, every suggestion.
-    """
-    if limit is None:
-        return ranked
+def _top(ranked: list[Suggestion], limit: int) -> list[Suggestion]:
+    """The first `limit` uncapped suggestions, with any capped ones ranked among them."""
     shown: list[Suggestion] = []
     uncapped = 0
     for suggestion in ranked:

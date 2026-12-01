@@ -380,16 +380,6 @@ def test_suggestions_respect_the_limit() -> None:
     assert [s["name"] for s in body["suggestions"]] == ["DeVonta Smith"]
 
 
-def test_a_null_limit_returns_every_suggestion() -> None:
-    with client_with_sheet(FakeSheet([])) as client:
-        body = client.post(
-            "/best-ball/playoff/suggestions",
-            json={"platform": "DraftKings", "picks": [], "limit": None},
-        ).json()
-
-    assert len(body["suggestions"]) == len(PLAYERS)
-
-
 def test_suggestions_use_the_bonuses_and_factors_sent() -> None:
     def smith_score(**weights: float) -> float:
         body = client.post(

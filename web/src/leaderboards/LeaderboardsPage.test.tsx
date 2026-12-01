@@ -198,6 +198,27 @@ describe('LeaderboardsPage', () => {
     expect(cardNames()).toHaveLength(30)
   })
 
+  it('shows every card with All, remembers it, and goes back to the top 24', async () => {
+    stubApi(dashboard(Array.from({ length: 30 }, (_, index) => card({ league_id: index + 1 }))))
+
+    const { unmount } = render(<LeaderboardsPage />)
+    await screen.findByRole('heading', { name: /Leaderboards/ })
+    const show = screen.getByRole('group', { name: 'Show' })
+    fireEvent.click(within(show).getByRole('button', { name: 'All' }))
+
+    expect(cardNames()).toHaveLength(30)
+    expect(screen.queryByRole('button', { name: /more of/ })).not.toBeInTheDocument()
+    unmount()
+
+    render(<LeaderboardsPage />)
+    await screen.findByRole('heading', { name: /Leaderboards/ })
+    expect(cardNames()).toHaveLength(30)
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name: 'Top 24' }),
+    )
+    expect(cardNames()).toHaveLength(24)
+  })
+
   it('shows why the leaderboards could not load', async () => {
     vi.stubGlobal(
       'fetch',
