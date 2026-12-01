@@ -1,6 +1,6 @@
 import { Fragment, useState, type FormEvent } from 'react'
 import { ApiError, fetchSuggestions } from './api'
-import { DEFAULT_LIMITS, type PlatformLimits } from './limits'
+import { DEFAULT_LIMITS, type PlatformLimits, POSITIONS, RECEIVER } from './limits'
 import LiveDraftPicker from './LiveDraftPicker'
 import MyTeam from './MyTeam'
 import type {
@@ -19,8 +19,11 @@ const DEFAULT_VALUE_WEIGHT = 1
 const MAX_VALUE_WEIGHT = 3
 const DEFAULT_ODDS_WEIGHT = 0.5
 const FORM_ID = 'draft-helper-form'
-const POSITIONS = ['All', 'QB', 'RB', 'WR', 'TE']
-const FLEX_POSITIONS = ['RB', 'WR', 'TE']
+const FILTERS: Record<Platform, string[]> = {
+  DraftKings: ['All', ...POSITIONS.DraftKings],
+  Underdog: ['All', ...POSITIONS.Underdog],
+}
+const FLEX_POSITIONS = ['RB', 'WR', 'TE', RECEIVER]
 
 interface Draft {
   platform: Platform
@@ -150,6 +153,11 @@ function slotFor(position: string, needs: readonly string[]): string {
   return '–'
 }
 
+function matches(position: string, filter: string): boolean {
+  if (filter === 'All' || position === filter) return true
+  return filter === RECEIVER && (position === 'WR' || position === 'TE')
+}
+
 function suggestionKey(suggestion: Suggestion): string {
   return `${suggestion.name}-${suggestion.nfl_team}`
 }
@@ -243,11 +251,10 @@ function DraftHelper({
     ]
   }
 
+  const filter = FILTERS[draft.platform].includes(position) ? position : 'All'
   const shown =
     result.status === 'loaded'
-      ? result.data.suggestions.filter(
-          (suggestion) => position === 'All' || suggestion.position === position,
-        )
+      ? result.data.suggestions.filter((suggestion) => matches(suggestion.position, filter))
       : []
   const top = shown.find((suggestion) => suggestion.capped === null) ?? shown[0]
   const simulated = result.status === 'loaded' && result.data.simulation_runs !== null
@@ -368,11 +375,11 @@ function DraftHelper({
             </h3>
             <div className="draft-suggestions-actions">
               <div className="segmented" role="group" aria-label="Position">
-                {POSITIONS.map((name) => (
+                {FILTERS[draft.platform].map((name) => (
                   <button
                     key={name}
                     type="button"
-                    aria-pressed={position === name}
+                    aria-pressed={filter === name}
                     onClick={() => setPosition(name)}
                   >
                     {name}

@@ -24,6 +24,30 @@ describe('position limits', () => {
   it('defaults to the DraftKings build and a ten-round Underdog one', () => {
     expect(loadLimits()).toEqual(DEFAULT_LIMITS)
     expect(DEFAULT_LIMITS.DraftKings.RB).toEqual({ min: 3, max: 4 })
+    expect(Object.keys(DEFAULT_LIMITS.Underdog)).toEqual(['QB', 'RB', 'W/T'])
+  })
+
+  it('swaps saved Underdog WR and TE limits for the W/T default', () => {
+    localStorage.setItem(
+      LIMITS_KEY,
+      JSON.stringify({ Underdog: { QB: { min: 1, max: 2 }, WR: { min: 3, max: 5 } } }),
+    )
+
+    const limits = loadLimits()
+
+    expect(limits.Underdog).toEqual({
+      QB: { min: 1, max: 2 },
+      RB: DEFAULT_LIMITS.Underdog.RB,
+      'W/T': DEFAULT_LIMITS.Underdog['W/T'],
+    })
+  })
+
+  it('shows Underdog limits on QB, RB and W/T', () => {
+    render(<Editor />)
+
+    expect(screen.getByLabelText('Underdog W/T min')).toHaveValue('4')
+    expect(screen.queryByLabelText('Underdog WR min')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('DraftKings TE min')).toHaveValue('2')
   })
 
   it('keeps saved limits and replaces broken ones with the defaults', () => {

@@ -24,7 +24,8 @@ BYE_OVER_CAP_DISCOUNT.
 Position limits give each position a min and max. A player is capped, still listed but
 flagged with the reason, when his position is at its max, or when the picks left are only
 enough to reach the other positions' mins. A draft is twice as many rounds as the lineup has
-starters.
+starters. Underdog lists receivers as W/T, so its limits are on QB, RB and W/T, and a WR or TE
+(a player only DraftKings' tab has) counts as W/T there.
 
 With simulation on, the top suggestions also get a lineup simulation (see lineup_sim), and
 the points a player would add, relative to the most any of them would, count
@@ -107,6 +108,13 @@ class PositionLimit:
 
 def draft_rounds(platform: Platform) -> int:
     return 2 * len(lineup(platform))
+
+
+def limit_position(platform: Platform, position: str) -> str:
+    """The position a player counts as for position limits on the platform."""
+    if platform == Platform.UNDERDOG and position in {"WR", "TE"}:
+        return RECEIVER
+    return position
 
 
 def capped_reason(
@@ -269,7 +277,7 @@ def suggest_picks(
     ]
     best_value = max((candidate.value or 0.0 for candidate in candidates), default=0.0)
     weights = _matchup_weights(super_bowl_odds or {}, playable, odds_weight)
-    position_counts = Counter(player.position for player in roster)
+    position_counts = Counter(limit_position(platform, player.position) for player in roster)
     picks_left = draft_rounds(platform) - len(roster)
 
     suggestions = []
@@ -310,7 +318,12 @@ def suggest_picks(
                 impacts=impacts,
                 on_bye=on_bye,
                 wild_card_gain=wild_card_gain,
-                capped=capped_reason(candidate.position, position_counts, limits, picks_left)
+                capped=capped_reason(
+                    limit_position(platform, candidate.position),
+                    position_counts,
+                    limits,
+                    picks_left,
+                )
                 if limits
                 else None,
             )

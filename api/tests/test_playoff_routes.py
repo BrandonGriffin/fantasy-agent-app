@@ -402,6 +402,20 @@ def test_suggestions_reject_a_min_over_its_max() -> None:
     assert response.status_code == 422
 
 
+def test_suggestions_take_underdog_limits_on_w_t() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={
+                "platform": "Underdog",
+                "picks": [],
+                "position_limits": {"W/T": {"min": 4, "max": 6}},
+            },
+        )
+
+    assert response.status_code == 200
+
+
 def test_suggestions_reject_a_platform_without_a_playoff_lineup() -> None:
     sheet = FakeSheet([])
 

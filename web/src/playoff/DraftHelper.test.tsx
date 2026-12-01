@@ -502,6 +502,28 @@ describe('DraftHelper', () => {
     expect(table).not.toHaveTextContent('DeVonta Smith')
   })
 
+  it('filters Underdog suggestions by W/T, and falls back to All from a DraftKings filter', async () => {
+    stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const positions = screen.getByRole('group', { name: 'Position' })
+    fireEvent.click(within(positions).getByRole('button', { name: 'WR' }))
+    fireEvent.change(screen.getByLabelText('Site'), { target: { value: 'Underdog' } })
+
+    expect(within(positions).queryByRole('button', { name: 'WR' })).not.toBeInTheDocument()
+    expect(within(positions).getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(table).toHaveTextContent('Jalen Hurts')
+    fireEvent.click(within(positions).getByRole('button', { name: 'W/T' }))
+    expect(table).toHaveTextContent('DeVonta Smith')
+    expect(table).not.toHaveTextContent('Jalen Hurts')
+  })
+
   it('tells the page about the roster once suggestions load', async () => {
     stubSuggestions(async () => Response.json(RESPONSE))
     const onRoster = vi.fn()
