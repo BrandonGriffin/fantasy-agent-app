@@ -27,9 +27,9 @@ enough to reach the other positions' mins. A draft is twice as many rounds as th
 starters. Underdog lists receivers as W/T, so its limits are on QB, RB and W/T, and a WR or TE
 (a player only DraftKings' tab has) counts as W/T there.
 
-With simulation on, the top suggestions also get a lineup simulation (see lineup_sim), and
-the points a player would add, relative to the most any of them would, count
-SIMULATION_WEIGHT times, halved like the rest of his score if he can wait.
+With a simulation weight, the top suggestions also get a lineup simulation (see
+lineup_sim), and the points a player would add, relative to the most any of them would,
+count that many times, halved like the rest of his score if he can wait.
 """
 
 from collections import Counter
@@ -58,7 +58,6 @@ CAN_WAIT_DISCOUNT = 0.5
 WILD_CARD_BONUS = 0.25
 BYE_CAP = 3
 BYE_OVER_CAP_DISCOUNT = 0.8
-SIMULATION_WEIGHT = 1.0
 
 _STARTERS = frozenset({"QB", "RB", "WR", "TE", RECEIVER})
 FREE_AGENT = "FA"
@@ -334,7 +333,7 @@ def suggest_picks(
 
 
 def with_simulation(
-    ranked: Iterable[Suggestion], simulations: Mapping[str, PlayerSim]
+    ranked: Iterable[Suggestion], simulations: Mapping[str, PlayerSim], weight: float
 ) -> list[Suggestion]:
     """The suggestions re-ranked with their lineup simulations, keyed by player name.
 
@@ -348,7 +347,7 @@ def with_simulation(
         if simulation is None:
             scored.append(suggestion)
             continue
-        bonus = SIMULATION_WEIGHT * max(simulation.points, 0.0) / best if best > 0 else 0.0
+        bonus = weight * max(simulation.points, 0.0) / best if best > 0 else 0.0
         if suggestion.can_wait:
             bonus *= CAN_WAIT_DISCOUNT
         scored.append(replace(suggestion, score=suggestion.score + bonus, simulation=simulation))

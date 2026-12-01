@@ -153,7 +153,7 @@ describe('DraftHelper', () => {
       odds_weight: 0.5,
       adjustments: {},
       position_limits: DEFAULT_LIMITS.Underdog,
-      simulate: true,
+      simulation_weight: 1,
     })
   })
 
@@ -412,22 +412,46 @@ describe('DraftHelper', () => {
     ).toBeInTheDocument()
   })
 
-  it('turns the lineup simulation off and remembers it', async () => {
+  it('sends the simulation weight from the slider and remembers it', async () => {
     const fetch = stubSuggestions(async () => Response.json(RESPONSE))
 
     const { unmount } = render(<DraftHelper excluded={[]} />)
-    fireEvent.click(screen.getByLabelText('Simulate playoff lineups'))
+    fireEvent.change(screen.getByLabelText(/Simulated playoff lineups/), {
+      target: { value: '2.5' },
+    })
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    await screen.findByRole('table', { name: 'Suggested picks' })
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).simulation_weight).toBe(2.5)
+    unmount()
+
+    render(<DraftHelper excluded={[]} />)
+    expect(screen.getByLabelText(/Simulated playoff lineups/)).toHaveValue('2.5')
+  })
+
+  it('turns the lineup simulation off with the slider at 0', async () => {
+    const fetch = stubSuggestions(async () => Response.json(RESPONSE))
+
+    render(<DraftHelper excluded={[]} />)
+    fireEvent.change(screen.getByLabelText(/Simulated playoff lineups/), {
+      target: { value: '0' },
+    })
     fillDraft('Patrick Mahomes')
     fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
 
     const table = await screen.findByRole('table', { name: 'Suggested picks' })
-    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).simulate).toBe(false)
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).simulation_weight).toBe(0)
     expect(within(table).queryByText('Lineup')).not.toBeInTheDocument()
     expect(screen.queryByText(/simulated/)).not.toBeInTheDocument()
-    unmount()
+  })
+
+  it('starts the slider at 0 if the old checkbox was turned off', () => {
+    localStorage.setItem('playoff-draft-in-progress', JSON.stringify({ simulate: false }))
 
     render(<DraftHelper excluded={[]} />)
-    expect(screen.getByLabelText('Simulate playoff lineups')).not.toBeChecked()
+
+    expect(screen.getByLabelText(/Simulated playoff lineups/)).toHaveValue('0')
   })
 
   it('says when lineups could not be simulated', async () => {

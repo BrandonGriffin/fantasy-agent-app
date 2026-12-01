@@ -82,7 +82,7 @@ export interface SuggestionsRequest {
   adjustments: Record<string, number>
   later_pick?: number
   position_limits?: Record<string, PositionLimit>
-  simulate?: boolean
+  simulation_weight?: number
 }
 
 export interface SuggestionsResponse {

@@ -346,10 +346,10 @@ async def playoff_suggestions(
 
     With odds_weight above 0, combos are weighted by the cached Super Bowl matchup odds,
     re-simulated with any adjustments; if ESPN can't be read, suggestions are unweighted.
-    With simulate, the top SIMULATED suggestions are re-ranked by lineup simulations run on
-    the same odds; if ESPN can't be read, they're left as they are. Points per game blend
-    Sleeper's stats for this season with an ADP guess, or use the guess alone if Sleeper
-    can't be read.
+    With simulation_weight above 0, the top SIMULATED suggestions are re-ranked by lineup
+    simulations run on the same odds; if ESPN can't be read, they're left as they are. Points
+    per game blend Sleeper's stats for this season with an ADP guess, or use the guess alone
+    if Sleeper can't be read.
     """
 
     excluded = _excluded_teams(body.exclude)
@@ -365,7 +365,7 @@ async def playoff_suggestions(
     cached = await _read_playoff_sheet(cache.get)
     forecast_odds = (
         await _super_bowl_odds(odds, adjusted, adjustments)
-        if body.odds_weight > 0 or body.simulate
+        if body.odds_weight > 0 or body.simulation_weight > 0
         else None
     )
     weighting_odds = forecast_odds if body.odds_weight > 0 else None
@@ -395,14 +395,14 @@ async def playoff_suggestions(
     )
     simulation_runs = None
     stats_through_week = None
-    if body.simulate and forecast_odds is not None:
+    if body.simulation_weight > 0 and forecast_odds is not None:
         playoffs = await samples.get(forecast_odds)
         season = await _season_stats(stats)
         window = [players[sheet.player_key(s.name)] for s in _top(ranked, SIMULATED)]
         simulations = await asyncio.to_thread(
             _simulate, body.platform, sheet, roster, window, players.values(), season, playoffs
         )
-        ranked = with_simulation(ranked, simulations)
+        ranked = with_simulation(ranked, simulations, body.simulation_weight)
         simulation_runs = playoffs.runs
         stats_through_week = season.through_week if season else None
     return SuggestionsResponse(
