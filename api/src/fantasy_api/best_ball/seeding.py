@@ -76,9 +76,17 @@ class TeamOdds:
 
 
 @dataclass(frozen=True)
+class PlayoffGame:
+    home: str
+    away: str
+    neutral: bool = False  # the Super Bowl
+
+
+@dataclass(frozen=True)
 class PlayoffRun:
     rounds: tuple[frozenset[str], ...]  # teams playing in the Wild Card, Divisional,
     # Conference and Super Bowl rounds
+    games: tuple[tuple[PlayoffGame, ...], ...] = ()  # each round's games; empty if unknown
 
 
 @dataclass(frozen=True)
@@ -262,8 +270,8 @@ def simulate(
             playoffs.update(seeds)
             division.update(seeds[:4])
             bye[seeds[0]] += 1
-        [afc_champion] = _conference_bracket(afc, ratings, rng)[-1]
-        [nfc_champion] = _conference_bracket(nfc, ratings, rng)[-1]
+        [afc_champion] = _conference_bracket(afc, ratings, rng).alive[-1]
+        [nfc_champion] = _conference_bracket(nfc, ratings, rng).alive[-1]
         finalists.update((afc_champion, nfc_champion))
         matchups[afc_champion, nfc_champion] += 1
         afc_wins = rng.random() < win_probability(ratings[afc_champion] - ratings[nfc_champion])
@@ -291,20 +299,32 @@ def playoff_runs(
     rng: random.Random,
     ratings: Mapping[str, float] | None = None,
 ) -> list[PlayoffRun]:
-    """Play out the remaining games and the playoffs `runs` times, keeping who played when."""
+    """Play out the remaining games and the playoffs `runs` times, keeping who played whom.
+
+    Draws the same random numbers as simulate, so the same seed gives the same brackets.
+    """
     ratings = fit_ratings(games) if ratings is None else ratings
     played, remaining = _season(games, ratings)
     results = []
     for _ in range(runs):
         afc, nfc = _play_season(played, remaining, rng)
-        afc_rounds = _conference_bracket(afc, ratings, rng)
-        nfc_rounds = _conference_bracket(nfc, ratings, rng)
+        afc_bracket = _conference_bracket(afc, ratings, rng)
+        nfc_bracket = _conference_bracket(nfc, ratings, rng)
+        [afc_champion] = afc_bracket.alive[-1]
+        [nfc_champion] = nfc_bracket.alive[-1]
         results.append(
             PlayoffRun(
-                (
+                rounds=(
                     frozenset(afc[1:] + nfc[1:]),
-                    *(frozenset(a + n) for a, n in zip(afc_rounds, nfc_rounds, strict=True)),
-                )
+                    *(
+                        frozenset(a + n)
+                        for a, n in zip(afc_bracket.alive, nfc_bracket.alive, strict=True)
+                    ),
+                ),
+                games=(
+                    *(a + n for a, n in zip(afc_bracket.games, nfc_bracket.games, strict=True)),
+                    (PlayoffGame(afc_champion, nfc_champion, neutral=True),),
+                ),
             )
         )
     return results
@@ -343,21 +363,29 @@ def _projected(game: Game, ratings: Mapping[str, float]) -> float:
     return ratings[game.home] - ratings[game.away] + home_field
 
 
+@dataclass(frozen=True)
+class _Bracket:
+    alive: list[list[str]]  # the four in the Divisional round, the two in the final, the champion
+    games: list[tuple[PlayoffGame, ...]]  # the Wild Card, Divisional and conference final games
+
+
 def _conference_bracket(
     seeds: Sequence[str], ratings: Mapping[str, float], rng: random.Random
-) -> list[list[str]]:
+) -> _Bracket:
     """Play the bracket: 2v7, 3v6, 4v5; the 1 seed meets the lowest seed left.
 
-    Returns the teams left after each round: the four in the Divisional round, the two in
-    the conference final, and the champion.
+    The better seed is at home in every game.
     """
+    games: list[list[PlayoffGame]] = [[], [], []]
 
-    def winner(home: str, away: str) -> str:
+    def winner(round_: int, home: str, away: str) -> str:
+        games[round_].append(PlayoffGame(home, away))
         home_wins = win_probability(ratings[home] - ratings[away] + HOME_FIELD)
         return home if rng.random() < home_wins else away
 
-    alive = [seeds[0]] + [winner(seeds[i], seeds[7 - i]) for i in (1, 2, 3)]
+    alive = [seeds[0]] + [winner(0, seeds[i], seeds[7 - i]) for i in (1, 2, 3)]
     alive.sort(key=seeds.index)
-    semifinal = [winner(alive[0], alive[3]), winner(alive[1], alive[2])]
+    semifinal = [winner(1, alive[0], alive[3]), winner(1, alive[1], alive[2])]
     semifinal.sort(key=seeds.index)
-    return [alive, semifinal, [winner(semifinal[0], semifinal[1])]]
+    champion = winner(2, semifinal[0], semifinal[1])
+    return _Bracket([alive, semifinal, [champion]], [tuple(round_) for round_ in games])

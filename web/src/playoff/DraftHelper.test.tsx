@@ -378,6 +378,8 @@ describe('DraftHelper', () => {
               per_game: 14.26,
               season_games: 11,
               injury_status: 'Questionable',
+              best_matchup: { opponent: 'NYG', factor: 1.084, share: 0.5 },
+              worst_matchup: { opponent: 'BUF', factor: 0.94, share: 0.45 },
             },
           },
           hurts,
@@ -397,6 +399,7 @@ describe('DraftHelper', () => {
     expect(why).toHaveTextContent(
       'In your lineup 62% of playoff weeks · 2.4 games · +12.3 pts · 14.3 pts/game (11 games this season) · Questionable',
     )
+    expect(why).toHaveTextContent('Likely matchups vs an average team: NYG +8%, BUF −6%')
     expect(within(second).getAllByText('–').length).toBeGreaterThanOrEqual(2)
     expect(
       screen.getByText(

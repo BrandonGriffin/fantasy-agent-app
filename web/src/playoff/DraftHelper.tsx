@@ -186,6 +186,18 @@ function simulationReason(simulation: PlayerSim): string {
   ].join(' · ')
 }
 
+function matchupReason({ best_matchup, worst_matchup }: PlayerSim): string | null {
+  if (!best_matchup) return null
+  const named = [`${best_matchup.opponent} ${change(best_matchup.factor)}`]
+  if (worst_matchup) named.push(`${worst_matchup.opponent} ${change(worst_matchup.factor)}`)
+  return `Likely matchups vs an average team: ${named.join(', ')}`
+}
+
+function change(factor: number): string {
+  const points = Math.round((factor - 1) * 100)
+  return points < 0 ? `−${-points}%` : `+${points}%`
+}
+
 function pointsSource(statsThroughWeek: number | null): string {
   return statsThroughWeek
     ? `Sleeper stats through week ${statsThroughWeek}, blended with ADP`
@@ -301,9 +313,11 @@ function DraftHelper({
   }
 
   function reasons(suggestion: Suggestion): string[] {
+    const matchups = suggestion.simulation ? matchupReason(suggestion.simulation) : null
     return [
       ...(suggestion.capped ? [suggestion.capped] : []),
       ...(suggestion.simulation ? [simulationReason(suggestion.simulation)] : []),
+      ...(matchups ? [matchups] : []),
       ...(byes.length > 0 && suggestion.wild_card_gain > 0
         ? [wildCardReason(suggestion.wild_card_gain)]
         : []),

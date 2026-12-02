@@ -1,15 +1,20 @@
 import math
 from datetime import UTC, datetime
 
+import numpy as np
 import pytest
 
 from fantasy_api.best_ball.lineup_sim import (
+    MATCHUP_MAX,
+    MATCHUP_MIN,
     POINTS_CURVES,
     POINTS_CV,
     PRIOR_GAMES,
     PlayerPoints,
     PlayoffSamplesCache,
+    _game_factor,
     adp_points,
+    matchup_factor,
     playoff_samples,
     roster_seed,
     simulate_picks,
@@ -18,7 +23,7 @@ from fantasy_api.best_ball.lineup_sim import (
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.best_ball.odds import Forecast
 from fantasy_api.best_ball.player_stats import PlayerForm
-from fantasy_api.best_ball.seeding import PlayoffRun, SeasonOdds
+from fantasy_api.best_ball.seeding import HOME_FIELD, PlayoffGame, PlayoffRun, SeasonOdds
 from fantasy_api.cache import Cached
 from fantasy_api.sources.google_sheet import PlayerInfo
 
@@ -195,3 +200,90 @@ def test_a_boom_or_bust_backup_adds_more_than_a_steady_one_with_the_same_mean() 
 
     assert spiky.points > 3 * calm.points
     assert spiky.counted > calm.counted
+
+
+def kc_against(*opponents: str) -> PlayoffRun:
+    """A playoff where KC is at home against each opponent in turn, the last on a neutral field."""
+    games = tuple(
+        (PlayoffGame("KC", opponent, neutral=week == 3),) for week, opponent in enumerate(opponents)
+    )
+    rounds = tuple(frozenset(("KC", opponent)) for opponent in opponents)
+    return PlayoffRun(rounds + (frozenset(),) * (4 - len(rounds)), games)
+
+
+def test_an_average_opponent_on_a_neutral_field_leaves_points_alone() -> None:
+    assert matchup_factor(rating=5.0, margin=5.0) == pytest.approx(1.0)
+
+
+def test_a_weaker_opponent_or_home_field_raises_the_factor_up_to_its_cap() -> None:
+    against_average = matchup_factor(rating=0.0, margin=0.0)
+    at_home = matchup_factor(rating=0.0, margin=HOME_FIELD)
+    against_weak = matchup_factor(rating=0.0, margin=8.0)
+
+    assert against_average < at_home < against_weak
+    assert matchup_factor(rating=0.0, margin=40.0) == MATCHUP_MAX
+    assert matchup_factor(rating=0.0, margin=-40.0) == MATCHUP_MIN
+
+
+def test_samples_record_each_teams_opponent_and_matchup() -> None:
+    ratings = {"KC": 6.0, "BUF": 4.0}
+    samples = playoff_samples([kc_against("BUF", "BUF", "BUF", "BUF")], ratings)
+    kc, buf = samples.teams.index("KC"), samples.teams.index("BUF")
+
+    assert (samples.opponent[0, :, kc] == buf).all()
+    assert (samples.opponent[0, :, buf] == kc).all()
+    home = matchup_factor(6.0, 6.0 - 4.0 + HOME_FIELD)
+    assert samples.matchup[0, 0, kc] == pytest.approx(home)
+    assert samples.matchup[0, 0, buf] == pytest.approx(matchup_factor(4.0, -2.0 - HOME_FIELD))
+    assert samples.matchup[0, 3, kc] == pytest.approx(matchup_factor(6.0, 2.0))
+    assert (samples.matchup[0, :, samples.teams.index("DAL")] == 1.0).all()
+
+
+def test_without_ratings_every_matchup_is_even() -> None:
+    samples = playoff_samples([kc_against("BUF", "BUF", "BUF", "BUF")])
+
+    assert (samples.matchup == 1.0).all()
+
+
+def test_a_player_facing_a_weaker_team_averages_more_points() -> None:
+    ratings = {"KC": 0.0, "BUF": 8.0, "NYG": -8.0}
+    tough = playoff_samples([kc_against("BUF", "BUF", "BUF", "BUF")] * 300, ratings)
+    easy = playoff_samples([kc_against("NYG", "NYG", "NYG", "NYG")] * 300, ratings)
+    quarterback = player("KC QB", "QB")
+    per_game = {quarterback: pts(20.0)}
+
+    [hard] = simulate_picks(Platform.DRAFTKINGS, [], [quarterback], per_game, tough, seed=1)
+    [soft] = simulate_picks(Platform.DRAFTKINGS, [], [quarterback], per_game, easy, seed=1)
+
+    assert soft.points > 1.2 * hard.points
+    assert hard.best_matchup is not None
+    assert (hard.best_matchup.opponent, hard.best_matchup.share) == ("BUF", 1.0)
+    assert hard.best_matchup.factor < 1
+    assert hard.worst_matchup is None
+
+
+def test_both_teams_in_a_game_share_its_swing() -> None:
+    samples = playoff_samples([kc_against("BUF", "BUF", "BUF", "BUF")] * 200)
+    kc, buf, dal = (samples.teams.index(team) for team in ("KC", "BUF", "DAL"))
+
+    factor = _game_factor(samples, np.random.default_rng(1))
+
+    assert (factor[:, :, kc] == factor[:, :, buf]).all()
+    assert not (factor[:, :, kc] == factor[:, :, dal]).all()
+    assert factor.mean() == pytest.approx(1.0, abs=0.01)
+
+
+def test_the_easiest_and_toughest_likely_opponents_are_named() -> None:
+    ratings = {"KC": 0.0, "BUF": 8.0, "NYG": -8.0, "MIA": 0.0}
+    runs = [kc_against("BUF")] * 45 + [kc_against("NYG")] * 50 + [kc_against("MIA")] * 5
+    samples = playoff_samples(runs, ratings)
+    quarterback = player("KC QB", "QB")
+
+    [result] = simulate_picks(
+        Platform.DRAFTKINGS, [], [quarterback], {quarterback: pts(20.0)}, samples, seed=1
+    )
+
+    assert result.best_matchup is not None and result.worst_matchup is not None
+    assert (result.best_matchup.opponent, result.best_matchup.share) == ("NYG", 0.5)
+    assert (result.worst_matchup.opponent, result.worst_matchup.share) == ("BUF", 0.45)
+    assert result.best_matchup.factor > 1 > result.worst_matchup.factor

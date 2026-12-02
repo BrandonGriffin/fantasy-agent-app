@@ -39,6 +39,12 @@ export interface PairImpact extends Pair {
   super_bowl_odds: number | null
 }
 
+export interface Matchup {
+  opponent: string
+  factor: number
+  share: number
+}
+
 export interface PlayerSim {
   points: number
   counted: number
@@ -46,6 +52,8 @@ export interface PlayerSim {
   per_game: number
   season_games: number
   injury_status: string | null
+  best_matchup?: Matchup | null
+  worst_matchup?: Matchup | null
 }
 
 export interface Suggestion {

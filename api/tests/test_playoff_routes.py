@@ -800,6 +800,9 @@ def test_simulated_suggestions_show_lineup_odds_for_each_player() -> None:
         assert 0 <= simulation["counted"] <= 1
         assert 0 <= simulation["games"] <= 4
         assert simulation["points"] >= 0
+    named = [s["simulation"]["best_matchup"] for s in body["suggestions"]]
+    assert any(named)
+    assert all(0 < matchup["share"] <= 1 for matchup in named if matchup)
 
 
 def test_simulation_is_skipped_when_espn_is_down() -> None:
