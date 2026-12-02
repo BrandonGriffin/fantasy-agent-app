@@ -109,6 +109,10 @@ class DraftStore(Protocol):
 
     def field_ownership(self) -> FieldOwnership: ...
 
+    def finished_picks(self) -> list[tuple[str, int]]:
+        """Every pick in the finished drafts loaded here: player name and overall pick."""
+        ...
+
     def log_suggestions(self, log: SuggestionLog) -> None: ...
 
     def suggestion_logs(self) -> list[SuggestionLog]:
@@ -122,11 +126,13 @@ class MemoryDraftStore:
     def __init__(self) -> None:
         self._latest: OwnershipSnapshot | None = None
         self._boards: dict[str, tuple[str, frozenset[str]]] = {}  # contest -> state, players
+        self._picks: dict[str, list[tuple[str, int]]] = {}  # contest -> name, overall
         self._logs: list[SuggestionLog] = []
 
     def record_load(self, load: DraftLoad) -> None:
         names = frozenset(pick.name for pick in load.draft.picks)
         self._boards[load.contest_key] = (load.draft.state, names)
+        self._picks[load.contest_key] = [(pick.name, pick.overall) for pick in load.draft.picks]
         if load.ownership:
             self._latest = OwnershipSnapshot(
                 contest_key=load.contest_key, fetched_at=load.fetched_at, by_name=load.ownership
@@ -145,6 +151,14 @@ class MemoryDraftStore:
             drafts=len(finished),
             by_name={name: count / len(finished) for name, count in counts.items()},
         )
+
+    def finished_picks(self) -> list[tuple[str, int]]:
+        return [
+            pick
+            for contest, (state, _) in self._boards.items()
+            if state == FINISHED
+            for pick in self._picks[contest]
+        ]
 
     def log_suggestions(self, log: SuggestionLog) -> None:
         self._logs.append(log)
@@ -237,6 +251,18 @@ class SqliteDraftStore:
         return FieldOwnership(
             drafts=drafts, by_name={player: count / drafts for player, count in rows}
         )
+
+    def finished_picks(self) -> list[tuple[str, int]]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT player, overall FROM picks WHERE contest_key IN"
+                " (SELECT contest_key FROM draft_loads"
+                "  WHERE id IN (SELECT max(id) FROM draft_loads GROUP BY contest_key)"
+                "  AND state = ?)"
+                " ORDER BY contest_key, overall",
+                (FINISHED,),
+            ).fetchall()
+        return [(player, overall) for player, overall in rows]
 
     def log_suggestions(self, log: SuggestionLog) -> None:
         """Saves the log; a failed write is logged and dropped, never failing the request."""

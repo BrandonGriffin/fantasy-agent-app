@@ -212,6 +212,12 @@ function change(factor: number): string {
   return points < 0 ? `−${-points}%` : `+${points}%`
 }
 
+function availabilitySource(picks: number): string {
+  return picks > 0
+    ? `Odds of being there at your next pick come from how far ${picks.toLocaleString()} picks in your finished drafts landed from ADP.`
+    : 'Odds of being there at your next pick use a default spread around ADP until more of your drafts finish.'
+}
+
 function pointsSource(statsThroughWeek: number | null): string {
   return statsThroughWeek
     ? `Sleeper stats through week ${statsThroughWeek}, blended with ADP`
@@ -611,9 +617,9 @@ function DraftHelper({
                               {suggestion.capped && (
                                 <span className="suggestion-capped-tag">{suggestion.capped}</span>
                               )}
-                              {suggestion.can_wait && (
+                              {suggestion.availability != null && (
                                 <span className="suggestion-wait">
-                                  {`likely there at pick ${draft.laterPick}`}
+                                  {`${percent(suggestion.availability)} there at pick ${draft.laterPick}`}
                                 </span>
                               )}
                             </th>
@@ -668,6 +674,9 @@ function DraftHelper({
                     ? result.data.simulation_runs !== null
                       ? `Lineup and +Pts come from ${result.data.simulation_runs.toLocaleString()} simulated playoffs, with points per game from ${pointsSource(result.data.stats_through_week)}.`
                       : 'Playoff odds unavailable, so lineups were not simulated.'
+                    : null,
+                  shown.some((suggestion) => suggestion.availability != null)
+                    ? availabilitySource(result.data.availability_picks)
                     : null,
                   result.data.ownership_fetched_at
                     ? `DK own % from the draft loaded at ${ownershipTime(result.data.ownership_fetched_at)}.`

@@ -11,9 +11,10 @@ have it (for the ideal bonus, rosters that already have it with both QBs), so ga
 portfolio count most.
 
 On top of combo coverage, a player's ADP value (relative to the best available player)
-counts value_weight times, so strong players at their price rank well without a combo. A
-player whose ADP is later than your later pick will probably still be there, so his score
-is multiplied by a can-wait factor.
+counts value_weight times, so strong players at their price rank well without a combo.
+With your later pick, each player gets the odds he's still there then (availability), and
+his score is discounted toward the can-wait factor by those odds: a player sure to be there
+is multiplied by the factor, one sure to be gone keeps his score.
 
 Teams expected to get the round-1 bye don't play in the Wild Card round, so a roster needs
 enough starters from other teams to field a lineup that week. When byes are given, each
@@ -31,13 +32,14 @@ starters. Underdog lists receivers as W/T, so its limits are on QB, RB and W/T, 
 
 With a simulation weight, the top suggestions also get a lineup simulation (see
 lineup_sim), and the points a player would add, relative to the most any of them would,
-count that many times, halved like the rest of his score if he can wait.
+count that many times, discounted like the rest of his score by his availability.
 """
 
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
+from fantasy_api.best_ball.availability import DEFAULT_SPREAD, AdpSpread, availability
 from fantasy_api.best_ball.combos import (
     AFC,
     NFC,
@@ -88,7 +90,7 @@ class Suggestion:
     nfl_team: str
     adp: float | None
     value: float  # ADP value relative to the best available player, 0 to 1
-    can_wait: bool  # likely still available at the later pick
+    can_wait: bool  # more likely than not still available at the later pick
     score: float
     impacts: list[PairImpact]  # highest value first
     ownership: float | None = None  # DK own % from the last draft loaded; None before one is
@@ -99,6 +101,15 @@ class Suggestion:
     wild_card_gain: int = 0  # Wild Card lineup slots he would fill
     capped: str | None = None  # why a position limit says not to take him, if one does
     simulation: PlayerSim | None = None  # None when simulation is off or he wasn't simulated
+    availability: float | None = None  # odds he's there at the later pick; None without one
+
+
+def wait_discount(availability: float | None, can_wait_factor: float) -> float:
+    """What a score is multiplied by: the can-wait factor if he's sure to be there at the
+    later pick, 1 if he's sure to be gone, and in between by his odds."""
+    if availability is None:
+        return 1.0
+    return 1 - availability * (1 - can_wait_factor)
 
 
 @dataclass(frozen=True)
@@ -269,6 +280,8 @@ def suggest_picks(
     odds_weight: float = 0.0,
     limits: Mapping[str, PositionLimit] | None = None,
     weights: ScoreWeights = DEFAULT_WEIGHTS,
+    current_pick: int = 1,
+    spread: AdpSpread = DEFAULT_SPREAD,
 ) -> list[Suggestion]:
     """Score each available player who can start for a non-excluded team, best first.
 
@@ -313,7 +326,11 @@ def suggest_picks(
                 impacts.append(impact)
         impacts.sort(key=lambda impact: impact.value, reverse=True)
         value = (candidate.value or 0.0) / best_value if best_value > 0 else 0.0
-        can_wait = later_pick is not None and (candidate.adp is None or candidate.adp > later_pick)
+        odds = (
+            availability(candidate.adp, current_pick, later_pick, spread)
+            if later_pick is not None
+            else None
+        )
         score = sum(impact.value for impact in impacts) + value_weight * value
         with_wild_card = wild_card_lineup(platform, [*roster, candidate], byes, excluded)
         wild_card_gain = with_wild_card.filled - wild_card.filled
@@ -329,8 +346,9 @@ def suggest_picks(
                 nfl_team=candidate.nfl_team,
                 adp=candidate.adp,
                 value=value,
-                can_wait=can_wait,
-                score=score * weights.can_wait_factor if can_wait else score,
+                can_wait=odds is not None and odds >= 0.5,
+                availability=odds,
+                score=score * wait_discount(odds, weights.can_wait_factor),
                 impacts=impacts,
                 on_bye=on_bye,
                 wild_card_gain=wild_card_gain,
@@ -368,8 +386,7 @@ def with_simulation(
             scored.append(suggestion)
             continue
         bonus = weight * max(simulation.points, 0.0) / best if best > 0 else 0.0
-        if suggestion.can_wait:
-            bonus *= can_wait_factor
+        bonus *= wait_discount(suggestion.availability, can_wait_factor)
         scored.append(replace(suggestion, score=suggestion.score + bonus, simulation=simulation))
     scored.sort(key=_rank)
     return scored

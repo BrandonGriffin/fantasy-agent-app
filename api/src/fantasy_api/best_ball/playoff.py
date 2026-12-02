@@ -134,7 +134,8 @@ class SuggestionsRequest(BaseModel):
     later_pick: int | None = Field(
         default=None,
         ge=1,
-        description="Your pick after this one; players with a later ADP can wait until then.",
+        description="Your pick after this one; each player gets the odds he's still there "
+        "then, and the more likely, the more his score is discounted by the can-wait factor.",
     )
     position_limits: dict[Literal["QB", "RB", "WR", "TE", "W/T"], PositionLimitBody] = Field(
         default={},
@@ -184,6 +185,8 @@ class SuggestionsResponse(BaseModel):
     roster: RosterGrid  # the roster being drafted, by lineup slot and NFL team
     super_bowl_odds_fetched_at: datetime | None  # when the odds weighting combos were read
     simulation_runs: int | None  # playoffs simulated; None when off or ESPN couldn't be read
+    availability_picks: int  # finished-draft picks the availability odds were fit to; 0 for
+    # the defaults
     stats_through_week: int | None  # last week of Sleeper stats simulated; None when ADP alone
 
 

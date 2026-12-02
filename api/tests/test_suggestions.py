@@ -1,5 +1,6 @@
 import pytest
 
+from fantasy_api.best_ball.availability import availability
 from fantasy_api.best_ball.combos import ComboCount
 from fantasy_api.best_ball.lineup_sim import PlayerSim
 from fantasy_api.best_ball.models import Platform
@@ -228,8 +229,26 @@ def test_players_likely_still_there_at_the_later_pick_can_wait() -> None:
     assert not suggestions["Early Pick"].can_wait
     assert suggestions["Late Pick"].can_wait
     assert suggestions["Nobody's Pick"].can_wait
+    odds = availability(45.0, 1, 30)
+    assert suggestions["Late Pick"].availability == odds
+    assert suggestions["Nobody's Pick"].availability == 1.0
     assert suggestions["Late Pick"].score == pytest.approx(
-        (0.5 + COMPLETE_BONUS) * CAN_WAIT_DISCOUNT
+        (0.5 + COMPLETE_BONUS) * (1 - odds * (1 - CAN_WAIT_DISCOUNT))
+    )
+
+
+def test_the_discount_shrinks_with_the_odds_he_is_still_there() -> None:
+    coin_flip = player("Coin Flip", "WR", "PHI", 30.0)
+
+    [now] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [coin_flip])
+    [later] = suggest_picks(
+        Platform.DRAFTKINGS, ONE_AWAY, [coin_flip], later_pick=31, current_pick=20
+    )
+
+    assert later.availability is not None
+    assert later.availability == pytest.approx(0.5, abs=0.05)
+    assert later.score == pytest.approx(
+        now.score * (1 - later.availability * (1 - CAN_WAIT_DISCOUNT))
     )
 
 
@@ -529,16 +548,17 @@ def test_underdog_receivers_are_capped_by_the_w_t_limit() -> None:
     assert suggestions["Saquon Barkley"].capped is None
 
 
-def ranked(name: str, score: float, can_wait: bool = False) -> Suggestion:
+def ranked(name: str, score: float, availability: float | None = None) -> Suggestion:
     return Suggestion(
         name=name,
         position="WR",
         nfl_team="KC",
         adp=None,
         value=0.0,
-        can_wait=can_wait,
+        can_wait=availability is not None and availability >= 0.5,
         score=score,
         impacts=[],
+        availability=availability,
     )
 
 
@@ -563,9 +583,11 @@ def test_simulation_adds_points_relative_to_the_most_any_simulated_player_adds()
 
 
 def test_simulation_bonus_is_discounted_for_a_player_who_can_wait() -> None:
-    [waiting] = with_simulation([ranked("Later", 0.0, can_wait=True)], {"Later": sim(5.0)}, 1.5)
+    [waiting] = with_simulation([ranked("Later", 0.0, 1.0)], {"Later": sim(5.0)}, 1.5)
+    [maybe] = with_simulation([ranked("Maybe", 0.0, 0.5)], {"Maybe": sim(5.0)}, 1.5)
 
     assert waiting.score == pytest.approx(1.5 * CAN_WAIT_DISCOUNT)
+    assert maybe.score == pytest.approx(1.5 * (1 - 0.5 * (1 - CAN_WAIT_DISCOUNT)))
 
 
 def test_simulation_never_takes_points_away() -> None:
@@ -583,7 +605,7 @@ def test_each_bonus_and_factor_can_be_set() -> None:
         bye_over_cap_factor=0.5,
     )
     full_roster = [MAHOMES, KELCE, WORTHY, BARKLEY, BROWN, SMITH]
-    late = player("Late Pick", "WR", "PHI", 45.0)
+    late = player("Late Pick", "WR", "PHI", 200.0)
 
     [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH], weights=weights)
     [hurts] = suggest_picks(
@@ -605,7 +627,7 @@ def test_each_bonus_and_factor_can_be_set() -> None:
 
 def test_the_simulation_bonus_uses_the_can_wait_factor_it_is_given() -> None:
     [waiting] = with_simulation(
-        [ranked("Later", 0.0, can_wait=True)], {"Later": sim(5.0)}, 2.0, can_wait_factor=1.0
+        [ranked("Later", 0.0, 1.0)], {"Later": sim(5.0)}, 2.0, can_wait_factor=1.0
     )
 
     assert waiting.score == pytest.approx(2.0)

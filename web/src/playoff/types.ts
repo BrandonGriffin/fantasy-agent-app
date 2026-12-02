@@ -73,6 +73,7 @@ export interface Suggestion {
   adp: number | null
   value: number
   can_wait: boolean
+  availability?: number | null
   ownership: number | null
   exposure: number
   field_ownership: number | null
@@ -120,6 +121,7 @@ export interface SuggestionsResponse {
   roster: RosterGrid
   super_bowl_odds_fetched_at: string | null
   simulation_runs: number | null
+  availability_picks: number
   stats_through_week: number | null
 }
 

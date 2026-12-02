@@ -25,6 +25,7 @@ const RESPONSE: SuggestionsResponse = {
   super_bowl_odds_fetched_at: '2026-12-01T18:05:00Z',
   simulation_runs: null,
   stats_through_week: null,
+  availability_picks: 358,
   suggestions: [
     {
       name: 'DeVonta Smith',
@@ -33,6 +34,7 @@ const RESPONSE: SuggestionsResponse = {
       adp: 40.5,
       value: 0.4,
       can_wait: false,
+      availability: 0.12,
       ownership: 3.25,
       exposure: 0.25,
       field_ownership: 0.75,
@@ -61,6 +63,7 @@ const RESPONSE: SuggestionsResponse = {
       adp: null,
       value: 0,
       can_wait: true,
+      availability: 1,
       ownership: null,
       exposure: 0,
       field_ownership: 0,
@@ -191,7 +194,7 @@ describe('DraftHelper', () => {
     expect(body.position_limits.QB).toEqual({ min: 1, max: 2 })
   })
 
-  it('sends the later pick and tags players who can wait for it', async () => {
+  it('sends the later pick and shows the odds each player is still there', async () => {
     const fetch = stubSuggestions(async () => Response.json(RESPONSE))
 
     render(<DraftHelper excluded={[]} />)
@@ -206,8 +209,9 @@ describe('DraftHelper', () => {
 
     const table = await screen.findByRole('table', { name: 'Suggested picks' })
     const [, first, , second] = within(table).getAllByRole('row')
-    expect(first).not.toHaveTextContent('likely there')
-    expect(second).toHaveTextContent('likely there at pick 30')
+    expect(first).toHaveTextContent('12% there at pick 30')
+    expect(second).toHaveTextContent('100% there at pick 30')
+    expect(screen.getByText(/how far 358 picks in your finished drafts landed/)).toBeInTheDocument()
     const body = JSON.parse(String(fetch.mock.calls[0][1]?.body))
     expect(body.later_pick).toBe(30)
     expect(body.value_weight).toBe(2.5)
