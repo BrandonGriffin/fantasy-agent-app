@@ -230,3 +230,16 @@ def test_playoff_runs_reach_the_super_bowl_as_often_as_the_odds_say() -> None:
     for team in ("BUF", "KC", "PHI"):
         share = sum(team in run.rounds[3] for run in runs) / len(runs)
         assert share == pytest.approx(odds.teams[team].super_bowl, abs=0.06)
+
+
+def test_playoff_runs_keep_each_game_with_the_better_seed_at_home() -> None:
+    runs = playoff_runs(SEASON, runs=200, rng=random.Random(7))
+
+    for run in runs:
+        assert [len(games) for games in run.games] == [6, 4, 2, 1]
+        for teams, games in zip(run.rounds, run.games, strict=True):
+            assert {team for game in games for team in (game.home, game.away)} == teams
+        [super_bowl] = run.games[3]
+        assert super_bowl.neutral
+        assert not any(game.neutral for games in run.games[:3] for game in games)
+        assert all(game.away not in {"BUF", "PHI"} for game in run.games[1])

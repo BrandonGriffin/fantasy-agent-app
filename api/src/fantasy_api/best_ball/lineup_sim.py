@@ -1,11 +1,24 @@
 """Monte Carlo playoff lineups: what each candidate would add to the roster being drafted.
 
-Each run is one playoff from seeding.playoff_runs: which teams play in the Wild Card,
-Divisional, Conference and Super Bowl rounds. Each week a player whose team plays scores a
-gamma-distributed number of points with his per-game mean and spread, times a factor his
-whole team shares that week (TEAM_SD), so teammates have good and bad weeks together. The
-best-ball lineup takes the best scorers that fit its slots, and a player counts in a week
-when he's in it.
+Each run is one playoff from seeding.playoff_runs: who plays whom, and where, in the Wild
+Card, Divisional, Conference and Super Bowl rounds. Each week a player whose team plays
+scores a gamma-distributed number of points with his per-game mean and spread, times three
+factors:
+
+- the matchup: his team's expected points in that game over its expected points against an
+  average team on a neutral field, from the odds page's ratings. A game's projected margin
+  is the rating gap plus HOME_FIELD, and a team's expected points are half of LEAGUE_TOTAL
+  plus half its margin. His mean already reflects his own team's strength, so only the
+  opponent and the venue move it. Capped at MATCHUP_MIN to MATCHUP_MAX.
+- a factor his whole team shares that week (TEAM_SD), so teammates have good and bad weeks
+  together;
+- a factor both teams in the game share (GAME_SD), for shootouts and slogs, which is what
+  makes a player from the other side of a stack's game worth something.
+
+The team and game factors are lognormal with a mean of 1 and split TOTAL_SD between them,
+so adding the game factor doesn't change how much a player's weeks swing. The best-ball
+lineup takes the best scorers that fit its slots, and a player counts in a week when he's
+in it.
 
 The starting guess for a player's mean comes from ADP: within a position, the earlier the
 ADP the higher the mean, along a curve from the position's top score down to its floor, with
@@ -37,7 +50,7 @@ from fantasy_api.best_ball.combos import AFC, NFC, RECEIVER, lineup
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.best_ball.odds import Forecast, apply_adjustments
 from fantasy_api.best_ball.player_stats import PlayerForm
-from fantasy_api.best_ball.seeding import PlayoffRun, playoff_runs
+from fantasy_api.best_ball.seeding import HOME_FIELD, PlayoffRun, playoff_runs
 from fantasy_api.cache import Cached
 from fantasy_api.sources.google_sheet import PlayerInfo
 
@@ -45,7 +58,13 @@ RUNS = 2_000
 ROUNDS = 4
 POINTS_CV = 0.5
 PRIOR_GAMES = 3
-TEAM_SD = 0.2
+TOTAL_SD = 0.2
+GAME_SD = 0.1
+TEAM_SD = math.sqrt(TOTAL_SD**2 - GAME_SD**2)
+LEAGUE_TOTAL = 44.0
+MATCHUP_MIN = 0.75
+MATCHUP_MAX = 1.25
+MATCHUP_SHOWN = 0.1  # share of his team's games an opponent needs to be named
 _SEED = 41
 _MIN_VARIANCE = 1e-6
 
@@ -75,6 +94,13 @@ class PlayerPoints:
 
 
 @dataclass(frozen=True)
+class Matchup:
+    opponent: str
+    factor: float  # his points against them over his points against an average team
+    share: float  # share of his team's simulated playoff games against them
+
+
+@dataclass(frozen=True)
 class PlayerSim:
     points: float  # expected best-ball points he'd add over the playoffs
     counted: float  # share of the playoff weeks he'd be in the lineup
@@ -82,33 +108,60 @@ class PlayerSim:
     per_game: float  # the points per game simulated
     season_games: int  # this season's games behind it; 0 for ADP alone
     injury_status: str | None
+    best_matchup: Matchup | None = None  # his easiest likely opponent
+    worst_matchup: Matchup | None = None  # and toughest, when it's a different team
 
 
 @dataclass(frozen=True)
 class PlayoffSamples:
     teams: tuple[str, ...]
     plays: npt.NDArray[np.bool_]  # (runs, ROUNDS, teams): whether the team plays that round
+    opponent: npt.NDArray[np.int8]  # (runs, ROUNDS, teams): index of the team it plays, or -1
+    matchup: npt.NDArray[np.float64]  # (runs, ROUNDS, teams): matchup factor; 1 when off
 
     @property
     def runs(self) -> int:
         return int(self.plays.shape[0])
 
 
-def playoff_samples(runs: Sequence[PlayoffRun]) -> PlayoffSamples:
+def playoff_samples(
+    runs: Sequence[PlayoffRun], ratings: Mapping[str, float] | None = None
+) -> PlayoffSamples:
+    """The runs as arrays; without ratings every matchup factor is 1."""
     teams = tuple(sorted(AFC | NFC))
     index = {team: i for i, team in enumerate(teams)}
-    plays = np.zeros((len(runs), ROUNDS, len(teams)), dtype=bool)
+    shape = (len(runs), ROUNDS, len(teams))
+    plays = np.zeros(shape, dtype=bool)
+    opponent = np.full(shape, -1, dtype=np.int8)
+    matchup = np.ones(shape)
     for run, result in enumerate(runs):
         for week, playing in enumerate(result.rounds):
             plays[run, week, [index[team] for team in playing]] = True
-    return PlayoffSamples(teams, plays)
+        for week, games in enumerate(result.games):
+            for game in games:
+                home, away = index[game.home], index[game.away]
+                opponent[run, week, home], opponent[run, week, away] = away, home
+                if ratings is not None:
+                    home_field = 0.0 if game.neutral else HOME_FIELD
+                    margin = ratings[game.home] - ratings[game.away] + home_field
+                    matchup[run, week, home] = matchup_factor(ratings[game.home], margin)
+                    matchup[run, week, away] = matchup_factor(ratings[game.away], -margin)
+    return PlayoffSamples(teams, plays, opponent, matchup)
+
+
+def matchup_factor(rating: float, margin: float) -> float:
+    """A team's expected points with this margin over its expected points against an
+    average team on a neutral field."""
+    half = LEAGUE_TOTAL / 2
+    factor = (half + margin / 2) / (half + rating / 2)
+    return min(MATCHUP_MAX, max(MATCHUP_MIN, factor))
 
 
 def sample_forecast(forecast: Forecast, runs: int = RUNS) -> PlayoffSamples:
     """Playoff runs from the forecast's schedule, ratings and adjustments."""
     games, ratings = apply_adjustments(forecast.games, forecast.ratings, forecast.adjustments)
     every_team = {team: 0.0 for team in AFC | NFC} | ratings
-    return playoff_samples(playoff_runs(games, runs, random.Random(_SEED), every_team))
+    return playoff_samples(playoff_runs(games, runs, random.Random(_SEED), every_team), every_team)
 
 
 class PlayoffSamplesCache:
@@ -201,10 +254,9 @@ def simulate_picks(
     shape = np.where(scored, mean**2 / variance, 1.0)
     scale = np.where(scored, variance / np.where(scored, mean, 1.0), 0.0)
     draws = rng.gamma(shape, scale, size=plays.shape)
-    team_factor = rng.lognormal(
-        -(TEAM_SD**2) / 2, TEAM_SD, size=(*plays.shape[:2], len(team_index))
-    )
-    points = np.where(plays, draws * team_factor[:, :, columns], 0.0)
+    team_factor = rng.lognormal(-(TEAM_SD**2) / 2, TEAM_SD, size=samples.matchup.shape)
+    factor = samples.matchup * team_factor * _game_factor(samples, rng)
+    points = np.where(plays, draws * factor[:, :, columns], 0.0)
 
     slots = sorted(lineup(platform), key=len)
     positions = [info.position for info in players]
@@ -225,9 +277,42 @@ def simulate_picks(
                 per_game=expected[column].mean,
                 season_games=expected[column].season_games,
                 injury_status=expected[column].injury_status,
+                **_matchups(samples, columns[column]),
             )
         )
     return results
+
+
+def _game_factor(samples: PlayoffSamples, rng: np.random.Generator) -> npt.NDArray[np.float64]:
+    """A lognormal factor per game, the same for both teams in it; a team with no known
+    opponent gets one of its own."""
+    draws = rng.lognormal(-(GAME_SD**2) / 2, GAME_SD, size=samples.matchup.shape)
+    own = np.arange(len(samples.teams))
+    game = np.where(samples.opponent >= 0, np.minimum(own, samples.opponent), own)
+    return np.take_along_axis(draws, game, axis=-1)
+
+
+def _matchups(samples: PlayoffSamples, column: int) -> dict[str, Matchup | None]:
+    """The easiest and toughest opponents his team meets in at least MATCHUP_SHOWN of its
+    games."""
+    if column < 0:
+        return {}
+    opponents = samples.opponent[:, :, column]
+    known = samples.plays[:, :, column] & (opponents >= 0)
+    if not known.any():
+        return {}
+    faced = opponents[known].astype(np.intp)
+    count = np.bincount(faced, minlength=len(samples.teams))
+    total = np.bincount(faced, samples.matchup[:, :, column][known], len(samples.teams))
+    shown = [
+        Matchup(samples.teams[i], float(total[i] / count[i]), float(count[i] / faced.size))
+        for i in np.flatnonzero(count >= MATCHUP_SHOWN * faced.size)
+    ]
+    if not shown:
+        return {}
+    best = max(shown, key=lambda matchup: matchup.factor)
+    worst = min(shown, key=lambda matchup: matchup.factor)
+    return {"best_matchup": best, "worst_matchup": None if worst is best else worst}
 
 
 def _best_ball(
