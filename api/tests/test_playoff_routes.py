@@ -32,7 +32,7 @@ from fantasy_api.sources.google_sheet import (
     SheetLayoutError,
     SkippedBlock,
 )
-from fantasy_api.sources.sleeper import SeasonStats, SleeperError, StatLine
+from fantasy_api.sources.sleeper import PlayerStatus, SeasonStats, SleeperError, StatLine
 
 FETCHED_AT = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
 SIMULATION_RUNS = 50
@@ -872,11 +872,12 @@ SMITH_WEEKS = [
         position="WR",
         team="PHI",
         week=week,
-        stats={"rec": 6.0, "rec_yd": 80.0},
+        stats={"rec": 6.0, "rec_yd": 80.0, "rec_tgt": 8.0},
         injury_status="Questionable",
     )
     for week in (1, 2, 3)
 ]
+SMITH_QUESTIONABLE = PlayerStatus("DeVonta Smith", "WR", "PHI", "Questionable")
 
 
 def simulate_one_away(client: TestClient) -> dict[str, Any]:
@@ -895,7 +896,9 @@ def by_name(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def test_simulation_blends_sleeper_stats_into_points_per_game() -> None:
     async def three_weeks() -> SeasonStats:
-        return SeasonStats(season=2026, through_week=3, lines=SMITH_WEEKS)
+        return SeasonStats(
+            season=2026, through_week=3, lines=SMITH_WEEKS, statuses=[SMITH_QUESTIONABLE]
+        )
 
     stats = RefreshableCache(three_weeks)
     with client_with_sheet(FakeSheet([]), odds=kc_phi_favored, stats=stats) as client:
@@ -906,7 +909,35 @@ def test_simulation_blends_sleeper_stats_into_points_per_game() -> None:
     hurts = by_name(body)["Jalen Hurts"]["simulation"]
     assert smith["season_games"] == 3
     assert smith["injury_status"] == "Questionable"
+    assert smith["recent"]["games"] == 3
+    assert smith["recent"]["share"] == 1.0
+    assert smith["recent"]["share_of"] == "targets"
     assert hurts["season_games"] == 0
+    assert hurts["recent"] is None
+
+
+def test_players_on_ir_are_counted_out_unless_listed_as_returning() -> None:
+    async def smith_on_ir() -> SeasonStats:
+        status = PlayerStatus("DeVonta Smith", "WR", "PHI", "IR")
+        return SeasonStats(season=2026, through_week=3, lines=SMITH_WEEKS, statuses=[status])
+
+    stats = RefreshableCache(smith_on_ir)
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored, stats=stats) as client:
+        out = by_name(simulate_one_away(client))["DeVonta Smith"]["simulation"]
+        back = client.post(
+            "/best-ball/playoff/suggestions",
+            json={
+                "platform": "DraftKings",
+                "picks": ONE_AWAY,
+                "simulation_weight": 1,
+                "returning": [" devonta smith ", ""],
+            },
+        ).json()
+
+    returning = by_name(back)["DeVonta Smith"]["simulation"]
+    assert (out["ruled_out"], out["per_game"], out["points"]) == (True, 0.0, 0.0)
+    assert (returning["ruled_out"], returning["injury_status"]) == (False, "IR")
+    assert returning["per_game"] > 0
 
 
 def test_simulation_uses_adp_alone_when_sleeper_is_down() -> None:

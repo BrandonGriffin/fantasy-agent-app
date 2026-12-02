@@ -25,6 +25,7 @@ from fantasy_api.best_ball.lineup_sim import (
     roster_seed,
     simulate_picks,
     with_form,
+    with_injury,
 )
 from fantasy_api.best_ball.models import (
     DraftsResponse,
@@ -44,7 +45,12 @@ from fantasy_api.best_ball.odds import (
     odds_response,
 )
 from fantasy_api.best_ball.ownership import OwnershipSnapshot
-from fantasy_api.best_ball.player_stats import form_for, season_form
+from fantasy_api.best_ball.player_stats import (
+    form_for,
+    injury_statuses,
+    season_form,
+    status_for,
+)
 from fantasy_api.best_ball.playoff import (
     PlayoffCombosResponse,
     PlayoffSheet,
@@ -355,7 +361,8 @@ async def playoff_suggestions(
     With simulation_weight above 0, the top SIMULATED suggestions are re-ranked by lineup
     simulations run on the same odds; if ESPN can't be read, they're left as they are. Points
     per game blend Sleeper's stats for this season with an ADP guess, or use the guess alone
-    if Sleeper can't be read. Every request is saved to the suggestion log with its response.
+    if Sleeper can't be read. Players on IR or PUP count as out unless listed as returning.
+    Every request is saved to the suggestion log with its response.
     """
 
     excluded = _excluded_teams(body.exclude)
@@ -406,8 +413,17 @@ async def playoff_suggestions(
         playoffs = await samples.get(forecast_odds)
         season = await _season_stats(stats)
         window = [players[sheet.player_key(s.name)] for s in _top(ranked, SIMULATED)]
+        returning = {sheet.player_key(name) for name in _named(body.returning)}
         simulations = await asyncio.to_thread(
-            _simulate, body.platform, sheet, roster, window, players.values(), season, playoffs
+            _simulate,
+            body.platform,
+            sheet,
+            roster,
+            window,
+            players.values(),
+            season,
+            playoffs,
+            returning,
         )
         ranked = with_simulation(ranked, simulations, body.simulation_weight, body.can_wait_factor)
         simulation_runs = playoffs.runs
@@ -460,13 +476,19 @@ def _simulate(
     pool: Iterable[PlayerInfo],
     season: SeasonStats | None,
     playoffs: PlayoffSamples,
+    returning: Collection[str],
 ) -> dict[str, PlayerSim]:
     guesses = adp_points(pool)
-    forms = season_form(platform, season.lines, sheet.player_key) if season else {}
+    forms = (
+        season_form(platform, season.lines, sheet.player_key, season.through_week) if season else {}
+    )
+    statuses = injury_statuses(season.statuses, sheet.player_key) if season else {}
 
     def points(info: PlayerInfo) -> PlayerPoints:
-        form = form_for(forms, sheet.player_key(info.name), info.nfl_team)
-        return with_form(guesses.get(info, PlayerPoints(mean=0.0, sd=0.0)), form)
+        key = sheet.player_key(info.name)
+        form = form_for(forms, key, info.nfl_team)
+        blended = with_form(guesses.get(info, PlayerPoints(mean=0.0, sd=0.0)), form)
+        return with_injury(blended, status_for(statuses, key, info.nfl_team), key in returning)
 
     per_game = {info: points(info) for info in [*roster, *candidates]}
     results = simulate_picks(platform, roster, candidates, per_game, playoffs, roster_seed(roster))

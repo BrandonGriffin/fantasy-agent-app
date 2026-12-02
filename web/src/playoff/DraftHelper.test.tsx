@@ -154,6 +154,7 @@ describe('DraftHelper', () => {
       adjustments: {},
       position_limits: DEFAULT_LIMITS.Underdog,
       simulation_weight: 1,
+      returning: [],
       complete_bonus: 1,
       ideal_bonus: 0.5,
       wild_card_bonus: 0.25,
@@ -380,6 +381,7 @@ describe('DraftHelper', () => {
               injury_status: 'Questionable',
               best_matchup: { opponent: 'NYG', factor: 1.084, share: 0.5 },
               worst_matchup: { opponent: 'BUF', factor: 0.94, share: 0.45 },
+              recent: { games: 4, mean: 17.24, share: 0.243, share_of: 'targets', usage: 1.08 },
             },
           },
           hurts,
@@ -400,12 +402,55 @@ describe('DraftHelper', () => {
       'In your lineup 62% of playoff weeks · 2.4 games · +12.3 pts · 14.3 pts/game (11 games this season) · Questionable',
     )
     expect(why).toHaveTextContent('Likely matchups vs an average team: NYG +8%, BUF −6%')
+    expect(why).toHaveTextContent('Last 4 games: 17.2 pts/game, 24% of targets (usage +8%)')
     expect(within(second).getAllByText('–').length).toBeGreaterThanOrEqual(2)
     expect(
       screen.getByText(
         /2,000 simulated playoffs, with points per game from Sleeper stats through week 12/,
       ),
     ).toBeInTheDocument()
+  })
+
+  it('says when an injured player is counted out, and sends who is coming back', async () => {
+    const [smith, hurts] = RESPONSE.suggestions
+    const fetch = stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        simulation_runs: 2000,
+        suggestions: [
+          {
+            ...smith,
+            simulation: {
+              points: 0,
+              counted: 0,
+              games: 2.4,
+              per_game: 0,
+              season_games: 9,
+              injury_status: 'IR',
+              ruled_out: true,
+            },
+          },
+          hurts,
+        ],
+      }),
+    )
+
+    const { unmount } = render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.change(screen.getByLabelText('Back for the playoffs (one per line)'), {
+      target: { value: 'Puka Nacua\n\n' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    expect(table).toHaveTextContent('IR: counted as out for the playoffs')
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).returning).toEqual(['Puka Nacua'])
+    unmount()
+
+    render(<DraftHelper excluded={[]} />)
+    expect(screen.getByLabelText('Back for the playoffs (one per line)')).toHaveValue(
+      'Puka Nacua\n\n',
+    )
   })
 
   it('says when points per game come from ADP alone', async () => {

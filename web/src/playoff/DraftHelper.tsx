@@ -37,6 +37,7 @@ interface Draft {
   valueWeight: number
   oddsWeight: number
   laterPick: string
+  returning: string
   simulationWeight: number
   bonuses: Bonuses
 }
@@ -50,6 +51,7 @@ const EMPTY_DRAFT: Draft = {
   valueWeight: DEFAULT_VALUE_WEIGHT,
   oddsWeight: DEFAULT_ODDS_WEIGHT,
   laterPick: '',
+  returning: '',
   simulationWeight: DEFAULT_SIMULATION_WEIGHT,
   bonuses: DEFAULT_BONUSES,
 }
@@ -80,6 +82,7 @@ function loadDraft(): Draft {
       valueWeight,
       oddsWeight,
       laterPick,
+      returning,
       simulationWeight,
       simulate,
       bonuses,
@@ -99,6 +102,7 @@ function loadDraft(): Draft {
           ? oddsWeight
           : DEFAULT_ODDS_WEIGHT,
       laterPick: typeof laterPick === 'string' ? laterPick : '',
+      returning: typeof returning === 'string' ? returning : '',
       simulationWeight:
         typeof simulationWeight === 'number' &&
         simulationWeight >= 0 &&
@@ -172,7 +176,7 @@ function wildCardReason(gain: number): string {
 }
 
 function simulationReason(simulation: PlayerSim): string {
-  const { counted, games, points, per_game, season_games, injury_status } = simulation
+  const { counted, games, points, per_game, season_games, injury_status, ruled_out } = simulation
   const form =
     season_games > 0
       ? `${per_game.toFixed(1)} pts/game (${season_games} ${season_games === 1 ? 'game' : 'games'} this season)`
@@ -182,8 +186,18 @@ function simulationReason(simulation: PlayerSim): string {
     `${games.toFixed(1)} games`,
     `+${points.toFixed(1)} pts`,
     form,
-    ...(injury_status ? [injury_status] : []),
+    ...(injury_status
+      ? [ruled_out ? `${injury_status}: counted as out for the playoffs` : injury_status]
+      : []),
   ].join(' · ')
+}
+
+function recentReason({ recent }: PlayerSim): string | null {
+  if (!recent) return null
+  const games = `Last ${recent.games} ${recent.games === 1 ? 'game' : 'games'}`
+  const share = recent.share === null ? '' : `, ${percent(recent.share)} of ${recent.share_of}`
+  const usage = Math.round((recent.usage - 1) * 100) === 0 ? '' : ` (usage ${change(recent.usage)})`
+  return `${games}: ${recent.mean.toFixed(1)} pts/game${share}${usage}`
 }
 
 function matchupReason({ best_matchup, worst_matchup }: PlayerSim): string | null {
@@ -268,6 +282,7 @@ function DraftHelper({
         later_pick: pickNumber(current.laterPick),
         position_limits: limits[current.platform],
         simulation_weight: current.simulationWeight,
+        returning: lines(current.returning),
         complete_bonus: current.bonuses.completeBonus,
         ideal_bonus: current.bonuses.idealBonus,
         wild_card_bonus: current.bonuses.wildCardBonus,
@@ -314,9 +329,11 @@ function DraftHelper({
 
   function reasons(suggestion: Suggestion): string[] {
     const matchups = suggestion.simulation ? matchupReason(suggestion.simulation) : null
+    const recent = suggestion.simulation ? recentReason(suggestion.simulation) : null
     return [
       ...(suggestion.capped ? [suggestion.capped] : []),
       ...(suggestion.simulation ? [simulationReason(suggestion.simulation)] : []),
+      ...(recent ? [recent] : []),
       ...(matchups ? [matchups] : []),
       ...(byes.length > 0 && suggestion.wild_card_gain > 0
         ? [wildCardReason(suggestion.wild_card_gain)]
@@ -394,6 +411,20 @@ function DraftHelper({
                   inputMode="numeric"
                   value={draft.laterPick}
                   onChange={(event) => update({ laterPick: event.target.value })}
+                />
+              </label>
+            </details>
+            <details className="draft-helper-section">
+              <summary>Injuries</summary>
+              <p className="playoff-muted">
+                The simulation counts players on IR or PUP as out for the playoffs.
+              </p>
+              <label>
+                Back for the playoffs (one per line)
+                <textarea
+                  rows={3}
+                  value={draft.returning}
+                  onChange={(event) => update({ returning: event.target.value })}
                 />
               </label>
             </details>

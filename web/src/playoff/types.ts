@@ -45,6 +45,14 @@ export interface Matchup {
   share: number
 }
 
+export interface RecentForm {
+  games: number
+  mean: number
+  share: number | null
+  share_of: string
+  usage: number
+}
+
 export interface PlayerSim {
   points: number
   counted: number
@@ -54,6 +62,8 @@ export interface PlayerSim {
   injury_status: string | null
   best_matchup?: Matchup | null
   worst_matchup?: Matchup | null
+  recent?: RecentForm | null
+  ruled_out?: boolean
 }
 
 export interface Suggestion {
@@ -96,6 +106,7 @@ export interface SuggestionsRequest {
   wild_card_bonus?: number
   can_wait_factor?: number
   bye_over_cap_factor?: number
+  returning?: string[]
   contest_key?: string
 }
 

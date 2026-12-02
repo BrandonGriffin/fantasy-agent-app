@@ -149,6 +149,11 @@ class SuggestionsRequest(BaseModel):
         description="How much simulated playoff lineups count: each top suggestion's points "
         "added, relative to the most any adds, count this many times. 0 skips the simulation.",
     )
+    returning: list[str] = Field(
+        default=[],
+        description="Players on IR or PUP expected back for the playoffs, by name; the "
+        "simulation counts other IR and PUP players as out.",
+    )
     contest_key: str | None = Field(
         default=None,
         pattern=r"^\d+$",

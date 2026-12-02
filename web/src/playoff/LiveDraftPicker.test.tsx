@@ -185,6 +185,7 @@ describe('LiveDraftPicker', () => {
       later_pick: 12,
       position_limits: DEFAULT_LIMITS.DraftKings,
       simulation_weight: 1,
+      returning: [],
       complete_bonus: 1,
       ideal_bonus: 0.5,
       wild_card_bonus: 0.25,
