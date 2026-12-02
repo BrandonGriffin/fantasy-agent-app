@@ -150,6 +150,12 @@ class SuggestionsRequest(BaseModel):
         description="How much simulated playoff lineups count: each top suggestion's points "
         "added, relative to the most any adds, count this many times. 0 skips the simulation.",
     )
+    upcoming_picks: list[int] = Field(
+        default=[],
+        max_length=40,
+        description="Your picks after this one, by overall number; the simulation fills "
+        "them to score finished rosters. Without them, only the later pick is filled.",
+    )
     returning: list[str] = Field(
         default=[],
         description="Players on IR or PUP expected back for the playoffs, by name; the "

@@ -53,6 +53,12 @@ export interface RecentForm {
   usage: number
 }
 
+export interface FuturePick {
+  pick: number
+  name: string
+  position: string
+}
+
 export interface PlayerSim {
   points: number
   counted: number
@@ -64,6 +70,7 @@ export interface PlayerSim {
   worst_matchup?: Matchup | null
   recent?: RecentForm | null
   ruled_out?: boolean
+  future?: FuturePick[]
 }
 
 export interface Suggestion {
@@ -108,6 +115,7 @@ export interface SuggestionsRequest {
   can_wait_factor?: number
   bye_over_cap_factor?: number
   returning?: string[]
+  upcoming_picks?: number[]
   contest_key?: string
 }
 

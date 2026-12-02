@@ -806,6 +806,26 @@ def test_simulated_suggestions_show_lineup_odds_for_each_player() -> None:
     assert all(0 < matchup["share"] <= 1 for matchup in named if matchup)
 
 
+def test_simulation_fills_your_later_picks() -> None:
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions",
+            json={
+                "platform": "DraftKings",
+                "picks": ONE_AWAY,
+                "simulation_weight": 1,
+                "upcoming_picks": [30, 20, 3],
+            },
+        ).json()
+
+    for suggestion in body["suggestions"]:
+        later = suggestion["simulation"]["future"]
+        assert [pick["pick"] for pick in later] == [20, 30][: len(later)]
+        assert suggestion["name"] not in {pick["name"] for pick in later}
+        assert not {pick["name"] for pick in later} & set(ONE_AWAY)
+    assert any(suggestion["simulation"]["future"] for suggestion in body["suggestions"])
+
+
 def test_simulation_is_skipped_when_espn_is_down() -> None:
     with client_with_sheet(FakeSheet([]), odds=espn_down) as client:
         response = client.post(

@@ -30,6 +30,10 @@ PRIOR_GAMES games and his season as its recency-weighted games, so a player with
 recent season is mostly his own numbers and one with a game or two, or none lately, stays
 near the guess. A player counted out of the playoffs (with_injury) scores nothing.
 
+With your later picks filled in (future_picks), each candidate is scored on the finished
+roster he'd lead to, against the roster finished without him, so what he adds includes how
+he changes the rest of the draft. Without them, he's scored on the roster as it is.
+
 Every candidate is scored against the same runs and the same point draws (common random
 numbers), so the gap between two candidates comes from the players rather than luck in
 their own draws. The draws are seeded from the roster, so the same roster ranks the same.
@@ -104,6 +108,13 @@ class Matchup:
 
 
 @dataclass(frozen=True)
+class FuturePick:
+    pick: int  # overall number
+    name: str
+    position: str
+
+
+@dataclass(frozen=True)
 class PlayerSim:
     points: float  # expected best-ball points he'd add over the playoffs
     counted: float  # share of the playoff weeks he'd be in the lineup
@@ -115,6 +126,10 @@ class PlayerSim:
     worst_matchup: Matchup | None = None  # and toughest, when it's a different team
     recent: RecentForm | None = None  # his last few games; None for ADP alone
     ruled_out: bool = False  # counted out of the playoffs for his injury
+    future: tuple[FuturePick, ...] = ()  # the later picks simulated with him
+
+
+type Fill = Sequence[tuple[FuturePick, PlayerInfo]]
 
 
 @dataclass(frozen=True)
@@ -191,6 +206,12 @@ class PlayoffSamplesCache:
         return self._samples[key]
 
 
+def expected_games(samples: PlayoffSamples) -> dict[str, float]:
+    """Each team's expected playoff games."""
+    games = samples.plays.sum(axis=1).mean(axis=0)
+    return {team: float(games[i]) for i, team in enumerate(samples.teams)}
+
+
 def adp_points(players: Iterable[PlayerInfo]) -> dict[PlayerInfo, PlayerPoints]:
     """Each player's points per game guessed from his ADP rank within his position."""
     by_position: defaultdict[str, list[PlayerInfo]] = defaultdict(list)
@@ -251,9 +272,24 @@ def simulate_picks(
     per_game: Mapping[PlayerInfo, PlayerPoints],
     samples: PlayoffSamples,
     seed: int,
+    fills: Sequence[Fill] | None = None,
+    base_fills: Sequence[Fill] | None = None,
 ) -> list[PlayerSim]:
-    """What each candidate would add to the roster's best-ball lineups, in candidate order."""
+    """What each candidate would add to the roster's best-ball lineups, in candidate order.
+
+    With fills, each candidate's roster is finished with his fill and compared with the
+    roster finished with his base fill, the later picks made without him.
+    """
+    fills = fills if fills is not None else [()] * len(candidates)
+    base_fills = base_fills if base_fills is not None else [()] * len(candidates)
     players = [*roster, *candidates]
+    known = set(players)
+    for fill in [*base_fills, *fills]:
+        for _, info in fill:
+            if info not in known:
+                known.add(info)
+                players.append(info)
+    index = {info: i for i, info in enumerate(players)}
     team_index = {team: i for i, team in enumerate(samples.teams)}
     columns = [team_index.get(info.nfl_team, -1) for info in players]
     on_a_team = np.array([column >= 0 for column in columns])
@@ -274,17 +310,24 @@ def simulate_picks(
     slots = sorted(lineup(platform), key=len)
     positions = [info.position for info in players]
     base = len(roster)
-    roster_points = _best_ball(points[:, :, :base], positions[:base], slots)[0].sum(axis=1)
+    baselines: dict[tuple[int, ...], npt.NDArray[np.float64]] = {}
+
+    def baseline_points(fill: Fill) -> npt.NDArray[np.float64]:
+        without = (*range(base), *(index[info] for _, info in fill))
+        if without not in baselines:
+            totals = _best_ball(points[:, :, without], [positions[i] for i in without], slots)[0]
+            baselines[without] = totals.sum(axis=1)
+        return baselines[without]
 
     results = []
-    for offset in range(len(candidates)):
+    for offset, (fill, base_fill) in enumerate(zip(fills, base_fills, strict=True)):
         column = base + offset
-        chosen = [*range(base), column]
+        chosen = [*range(base), *(index[info] for _, info in fill), column]
         totals, used = _best_ball(points[:, :, chosen], [positions[i] for i in chosen], slots)
         counted = used[:, :, -1] & plays[:, :, column] & scored[column]
         results.append(
             PlayerSim(
-                points=float((totals.sum(axis=1) - roster_points).mean()),
+                points=float((totals.sum(axis=1) - baseline_points(base_fill)).mean()),
                 counted=float(counted.mean()),
                 games=float(plays[:, :, column].sum(axis=1).mean()),
                 per_game=expected[column].mean,
@@ -293,6 +336,7 @@ def simulate_picks(
                 **_matchups(samples, columns[column]),
                 recent=expected[column].recent,
                 ruled_out=expected[column].ruled_out,
+                future=tuple(future for future, _ in fill),
             )
         )
     return results

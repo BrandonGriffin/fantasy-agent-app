@@ -386,6 +386,13 @@ describe('DraftHelper', () => {
               best_matchup: { opponent: 'NYG', factor: 1.084, share: 0.5 },
               worst_matchup: { opponent: 'BUF', factor: 0.94, share: 0.45 },
               recent: { games: 4, mean: 17.24, share: 0.243, share_of: 'targets', usage: 1.08 },
+              future: [
+                { pick: 20, name: 'Emmett Johnson', position: 'RB' },
+                { pick: 29, name: 'Deebo Samuel Sr.', position: 'WR' },
+                { pick: 32, name: 'T.J. Hockenson', position: 'TE' },
+                { pick: 41, name: 'Chuba Hubbard', position: 'RB' },
+                { pick: 44, name: 'Kyler Murray', position: 'QB' },
+              ],
             },
           },
           hurts,
@@ -407,6 +414,9 @@ describe('DraftHelper', () => {
     )
     expect(why).toHaveTextContent('Likely matchups vs an average team: NYG +8%, BUF −6%')
     expect(why).toHaveTextContent('Last 4 games: 17.2 pts/game, 24% of targets (usage +8%)')
+    expect(why).toHaveTextContent(
+      'Simulated with your later picks: Emmett Johnson (RB, 20), Deebo Samuel Sr. (WR, 29), T.J. Hockenson (TE, 32), Chuba Hubbard (RB, 41), +1 more',
+    )
     expect(within(second).getAllByText('–').length).toBeGreaterThanOrEqual(2)
     expect(
       screen.getByText(
