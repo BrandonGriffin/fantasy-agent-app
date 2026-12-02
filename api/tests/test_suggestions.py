@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from fantasy_api.best_ball.availability import availability
@@ -10,6 +12,7 @@ from fantasy_api.best_ball.suggestions import (
     CAN_WAIT_DISCOUNT,
     COMPLETE_BONUS,
     IDEAL_BONUS,
+    TEAMMATE_DISCOUNT,
     WILD_CARD_BONUS,
     PairImpact,
     PositionLimit,
@@ -62,7 +65,8 @@ def by_name(suggestions: list[Suggestion]) -> dict[str, Suggestion]:
 def test_completing_a_gap_scores_closeness_gained_plus_the_bonus() -> None:
     [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH])
 
-    assert smith.score == pytest.approx((1 - 1 / 2) + COMPLETE_BONUS)
+    assert smith.combo == pytest.approx((1 - 1 / 2) + COMPLETE_BONUS)
+    assert smith.score == pytest.approx(1.0)
     assert smith.impacts == [
         PairImpact(
             main="KC",
@@ -81,7 +85,7 @@ def test_pairs_other_rosters_already_have_are_worth_less() -> None:
 
     [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH], coverage=covered)
 
-    assert smith.score == pytest.approx(((1 - 1 / 2) + COMPLETE_BONUS) / 2)
+    assert smith.combo == pytest.approx(((1 - 1 / 2) + COMPLETE_BONUS) / 2)
     assert smith.impacts[0].rosters == 1
 
 
@@ -113,7 +117,7 @@ def test_secondary_quarterback_for_a_complete_combo_earns_the_ideal_bonus() -> N
     assert impacts["KC", "PHI"].ideal is True
     assert impacts["KC", "PHI"].value == pytest.approx(IDEAL_BONUS)
     assert impacts["PHI", "KC"].need_after == 0
-    assert hurts.score == pytest.approx(IDEAL_BONUS + (1 - 1 / 2) + COMPLETE_BONUS)
+    assert hurts.combo == pytest.approx(IDEAL_BONUS + (1 - 1 / 2) + COMPLETE_BONUS)
 
 
 def test_ideal_bonus_shrinks_when_other_rosters_already_have_both_quarterbacks() -> None:
@@ -198,7 +202,7 @@ def test_value_weight_adds_each_players_value_relative_to_the_best_available() -
     assert suggestions["Khalil Shakir"].value == 1.0
     assert suggestions["Khalil Shakir"].score == pytest.approx(1.0)
     assert suggestions["DeVonta Smith"].value == 0.25
-    assert suggestions["DeVonta Smith"].score == pytest.approx(0.5 + COMPLETE_BONUS + 0.25)
+    assert suggestions["DeVonta Smith"].score == pytest.approx(1.0 + 0.25)
 
 
 def test_a_high_enough_value_weight_ranks_the_best_player_over_a_stack_piece() -> None:
@@ -214,7 +218,7 @@ def test_players_without_a_value_add_nothing_for_it() -> None:
     [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH], value_weight=1.0)
 
     assert smith.value == 0.0
-    assert smith.score == pytest.approx(0.5 + COMPLETE_BONUS)
+    assert smith.score == pytest.approx(1.0)
 
 
 def test_players_likely_still_there_at_the_later_pick_can_wait() -> None:
@@ -233,7 +237,7 @@ def test_players_likely_still_there_at_the_later_pick_can_wait() -> None:
     assert suggestions["Late Pick"].availability == odds
     assert suggestions["Nobody's Pick"].availability == 1.0
     assert suggestions["Late Pick"].score == pytest.approx(
-        (0.5 + COMPLETE_BONUS) * (1 - odds * (1 - CAN_WAIT_DISCOUNT))
+        1.0 * (1 - odds * (1 - CAN_WAIT_DISCOUNT))
     )
 
 
@@ -405,7 +409,7 @@ def test_combo_value_is_weighted_by_its_super_bowl_odds() -> None:
         odds_weight=0.5,
     )
 
-    assert weighted.score == pytest.approx(plain.score * (0.4 / 0.25) ** 0.5)
+    assert weighted.combo == pytest.approx(plain.combo * (0.4 / 0.25) ** 0.5)
     [kc_phi] = [i for i in weighted.impacts if (i.main, i.secondary) == ("KC", "PHI")]
     assert kc_phi.super_bowl_odds == 0.4
 
@@ -434,7 +438,7 @@ def test_a_zero_odds_weight_reports_the_odds_without_changing_scores() -> None:
         odds_weight=0,
     )
 
-    assert unweighted.score == pytest.approx(plain.score)
+    assert unweighted.combo == pytest.approx(plain.combo)
     assert unweighted.impacts[0].super_bowl_odds == 0.4
 
 
@@ -450,6 +454,72 @@ def test_a_combo_that_cannot_happen_adds_nothing() -> None:
 
     assert smith.impacts == []
     assert smith.score == 0
+
+
+def test_combos_count_only_teams_already_on_the_roster() -> None:
+    [kelce] = suggest_picks(Platform.DRAFTKINGS, [MAHOMES, BROWN], [KELCE])
+
+    assert [(impact.main, impact.secondary) for impact in kelce.impacts] == [("KC", "PHI")]
+
+
+def test_without_a_team_from_the_other_conference_a_teammate_starts_no_combo() -> None:
+    [kelce] = suggest_picks(Platform.DRAFTKINGS, [MAHOMES], [KELCE])
+
+    assert kelce.impacts == []
+    assert kelce.combo == 0
+
+
+def test_only_the_best_two_combos_count() -> None:
+    lions = player("Amon-Ra St. Brown", "WR", "DET", 8.0)
+    niners = player("Christian McCaffrey", "RB", "SF", 5.0)
+
+    [kelce] = suggest_picks(Platform.DRAFTKINGS, [MAHOMES, BROWN, lions, niners], [KELCE])
+
+    assert len(kelce.impacts) == 3
+    assert kelce.combo == pytest.approx(sum(impact.value for impact in kelce.impacts[:2]))
+
+
+def test_combo_scores_are_relative_to_the_best_combo_available() -> None:
+    suggestions = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH, HURTS, SHAKIR])
+
+    best = max(suggestion.combo for suggestion in suggestions)
+    assert {s.name: s.score for s in suggestions} == pytest.approx(
+        {s.name: s.combo / best for s in suggestions}
+    )
+    assert by_name(suggestions)["DeVonta Smith"].score == pytest.approx(1.0)
+    assert 0 < by_name(suggestions)["Jalen Hurts"].score < 1
+
+
+FOUR_KC = [MAHOMES, KELCE, WORTHY, player("Hollywood Brown", "WR", "KC", 80.0)]
+
+
+@pytest.mark.parametrize(
+    ("roster", "factor"),
+    [
+        (FOUR_KC[:3], 1.0),
+        (FOUR_KC, TEAMMATE_DISCOUNT),
+        ([*FOUR_KC, player("Kareem Hunt", "RB", "KC", 120.0)], TEAMMATE_DISCOUNT**2),
+    ],
+)
+def test_each_teammate_past_three_discounts_the_score(
+    roster: list[PlayerInfo], factor: float
+) -> None:
+    [pacheco] = suggest_picks(
+        Platform.DRAFTKINGS, roster, [valued(PACHECO, 10.0)], value_weight=1.0
+    )
+
+    assert pacheco.teammates == len(roster)
+    assert pacheco.stack_factor == pytest.approx(factor)
+    assert pacheco.score == pytest.approx(factor)
+
+
+def test_teammates_from_other_teams_do_not_count() -> None:
+    [barkley] = suggest_picks(
+        Platform.DRAFTKINGS, FOUR_KC, [valued(BARKLEY, 10.0)], value_weight=1.0
+    )
+
+    assert barkley.teammates == 0
+    assert barkley.stack_factor == 1.0
 
 
 DK_LIMITS = {
@@ -590,6 +660,14 @@ def test_simulation_bonus_is_discounted_for_a_player_who_can_wait() -> None:
     assert maybe.score == pytest.approx(1.5 * (1 - 0.5 * (1 - CAN_WAIT_DISCOUNT)))
 
 
+def test_simulation_bonus_is_discounted_for_teammates_like_the_rest_of_the_score() -> None:
+    stacked = replace(ranked("Fifth Chief", 0.0), stack_factor=0.75)
+
+    [player] = with_simulation([stacked], {"Fifth Chief": sim(5.0)}, 2.0)
+
+    assert player.score == pytest.approx(2.0 * 0.75)
+
+
 def test_simulation_never_takes_points_away() -> None:
     [player] = with_simulation([ranked("Backup", 1.0)], {"Backup": sim(-0.1)}, 1.0)
 
@@ -603,6 +681,7 @@ def test_each_bonus_and_factor_can_be_set() -> None:
         wild_card_bonus=0.75,
         can_wait_factor=0.25,
         bye_over_cap_factor=0.5,
+        teammate_factor=0.5,
     )
     full_roster = [MAHOMES, KELCE, WORTHY, BARKLEY, BROWN, SMITH]
     late = player("Late Pick", "WR", "PHI", 200.0)
@@ -617,10 +696,12 @@ def test_each_bonus_and_factor_can_be_set() -> None:
     [pacheco_on_bye] = suggest_picks(
         Platform.DRAFTKINGS, ONE_AWAY, [PACHECO], byes={"KC"}, weights=weights
     )
+    [fifth] = suggest_picks(Platform.DRAFTKINGS, FOUR_KC, [valued(PACHECO, 10.0)], weights=weights)
 
-    assert smith.score == pytest.approx(0.5 + 2.0)
-    assert hurts.score == pytest.approx(1.5 + 0.5 + 2.0)
-    assert waiting.score == pytest.approx((0.5 + 2.0) * 0.25)
+    assert smith.combo == pytest.approx(0.5 + 2.0)
+    assert hurts.combo == pytest.approx(1.5 + 0.5 + 2.0)
+    assert waiting.score == pytest.approx(1.0 * 0.25)
+    assert fifth.stack_factor == 0.5
     assert shakir.score == pytest.approx(0.75)
     assert pacheco_on_bye.score == pytest.approx(pacheco.score * 0.5)
 

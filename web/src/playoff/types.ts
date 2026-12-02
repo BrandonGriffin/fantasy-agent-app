@@ -88,6 +88,9 @@ export interface Suggestion {
   wild_card_gain: number
   capped: string | null
   simulation: PlayerSim | null
+  combo?: number
+  teammates?: number
+  stack_factor?: number
   score: number
   impacts: PairImpact[]
 }
@@ -114,6 +117,7 @@ export interface SuggestionsRequest {
   wild_card_bonus?: number
   can_wait_factor?: number
   bye_over_cap_factor?: number
+  teammate_factor?: number
   returning?: string[]
   upcoming_picks?: number[]
   contest_key?: string

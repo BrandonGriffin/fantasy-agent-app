@@ -153,7 +153,7 @@ describe('DraftHelper', () => {
       exclude: ['NYJ'],
       byes: [],
       value_weight: 1,
-      odds_weight: 0.5,
+      odds_weight: 1,
       adjustments: {},
       position_limits: DEFAULT_LIMITS.Underdog,
       simulation_weight: 1,
@@ -163,6 +163,7 @@ describe('DraftHelper', () => {
       wild_card_bonus: 0.25,
       can_wait_factor: 0.5,
       bye_over_cap_factor: 0.8,
+      teammate_factor: 0.75,
     })
   })
 
@@ -423,6 +424,24 @@ describe('DraftHelper', () => {
         /2,000 simulated playoffs, with points per game from Sleeper stats through week 12/,
       ),
     ).toBeInTheDocument()
+  })
+
+  it('says when a player is discounted for the teammates already on the roster', async () => {
+    const [smith, hurts] = RESPONSE.suggestions
+    stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        suggestions: [{ ...smith, teammates: 4, stack_factor: 0.75 }, hurts],
+      }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const [, , why] = within(table).getAllByRole('row')
+    expect(why).toHaveTextContent(`You already have 4 ${smith.nfl_team} players: score × 0.75`)
   })
 
   it('says when an injured player is counted out, and sends who is coming back', async () => {

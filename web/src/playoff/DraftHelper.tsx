@@ -19,7 +19,7 @@ const REASONS_SHOWN = 3
 const FUTURE_SHOWN = 4
 const DEFAULT_VALUE_WEIGHT = 1
 const MAX_VALUE_WEIGHT = 3
-const DEFAULT_ODDS_WEIGHT = 0.5
+const DEFAULT_ODDS_WEIGHT = 1
 const DEFAULT_SIMULATION_WEIGHT = 1
 const MAX_SIMULATION_WEIGHT = 3
 const FORM_ID = 'draft-helper-form'
@@ -178,6 +178,11 @@ function drafts(count: number): string {
   return count === 1 ? '1 finished draft' : `${count} finished drafts`
 }
 
+function stackReason({ nfl_team, teammates, stack_factor }: Suggestion): string | null {
+  if (stack_factor === undefined || stack_factor >= 1) return null
+  return `You already have ${teammates ?? 0} ${nfl_team} players: score × ${stack_factor.toFixed(2)}`
+}
+
 function wildCardReason(gain: number): string {
   return `+${gain} Wild Card ${gain === 1 ? 'starter' : 'starters'}`
 }
@@ -310,6 +315,7 @@ function DraftHelper({
         wild_card_bonus: current.bonuses.wildCardBonus,
         can_wait_factor: current.bonuses.canWaitFactor,
         bye_over_cap_factor: current.bonuses.byeOverCapFactor,
+        teammate_factor: current.bonuses.teammateFactor,
         ...(current.fromDraftKings && current.contestKey
           ? { contest_key: current.contestKey }
           : {}),
@@ -357,8 +363,10 @@ function DraftHelper({
     const matchups = suggestion.simulation ? matchupReason(suggestion.simulation) : null
     const recent = suggestion.simulation ? recentReason(suggestion.simulation) : null
     const future = suggestion.simulation ? futureReason(suggestion.simulation) : null
+    const stack = stackReason(suggestion)
     return [
       ...(suggestion.capped ? [suggestion.capped] : []),
+      ...(stack ? [stack] : []),
       ...(suggestion.simulation ? [simulationReason(suggestion.simulation)] : []),
       ...(recent ? [recent] : []),
       ...(matchups ? [matchups] : []),

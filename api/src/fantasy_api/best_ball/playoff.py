@@ -14,6 +14,7 @@ from fantasy_api.best_ball.suggestions import (
     CAN_WAIT_DISCOUNT,
     COMPLETE_BONUS,
     IDEAL_BONUS,
+    TEAMMATE_DISCOUNT,
     WILD_CARD_BONUS,
     RosterGrid,
     ScoreWeights,
@@ -86,7 +87,8 @@ class SuggestionsRequest(BaseModel):
         default=1.0,
         ge=0,
         le=10,
-        description="How much a player's ADP value counts next to combo coverage; 0 ignores it.",
+        description="How much a player's ADP value counts next to his combo score, which is "
+        "0 to 1; 0 ignores it.",
     )
     odds_weight: float = Field(
         default=0.0,
@@ -125,6 +127,13 @@ class SuggestionsRequest(BaseModel):
         ge=0,
         le=1,
         description="Multiplies the score of a bye-team player past the bye cap.",
+    )
+    teammate_factor: float = Field(
+        default=TEAMMATE_DISCOUNT,
+        ge=0,
+        le=1,
+        description="Multiplies the score of a player whose team already has more than 3 "
+        "players on the roster, once per player over 3.",
     )
     adjustments: dict[str, float] = Field(
         default={},
@@ -176,6 +185,7 @@ def score_weights(body: SuggestionsRequest) -> ScoreWeights:
         wild_card_bonus=body.wild_card_bonus,
         can_wait_factor=body.can_wait_factor,
         bye_over_cap_factor=body.bye_over_cap_factor,
+        teammate_factor=body.teammate_factor,
     )
 
 
