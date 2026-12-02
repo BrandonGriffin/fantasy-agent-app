@@ -322,6 +322,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "adp": None,
         "value": 0.0,
         "can_wait": False,
+        "availability": None,
         "ownership": None,
         "exposure": 0.0,
         "field_ownership": None,

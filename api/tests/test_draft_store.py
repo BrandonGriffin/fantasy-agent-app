@@ -254,3 +254,15 @@ def test_a_failed_suggestion_log_write_is_dropped_with_a_warning(
     store.log_suggestions(suggestion_log(0))
 
     assert "could not save a suggestion log" in caplog.text
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_finished_picks_come_only_from_finished_drafts(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    done = [pick(1, "Josh Allen", mine=True), pick(2, "Puka Nacua")]
+    store.record_load(load("100000101", EARLY, done, {}, state="Completed"))
+    store.record_load(load("100000102", EARLY, [pick(1, "Bijan Robinson")], {}))
+
+    assert store.finished_picks() == [("Josh Allen", 1), ("Puka Nacua", 2)]

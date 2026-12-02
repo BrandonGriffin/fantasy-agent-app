@@ -90,6 +90,7 @@ const SUGGESTIONS: SuggestionsResponse = {
   super_bowl_odds_fetched_at: null,
   simulation_runs: null,
   stats_through_week: null,
+  availability_picks: 0,
 }
 
 function stubApi() {

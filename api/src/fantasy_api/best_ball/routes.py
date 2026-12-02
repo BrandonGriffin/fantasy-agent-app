@@ -10,6 +10,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 
 from fantasy_api.best_ball import combos
+from fantasy_api.best_ball.availability import DEFAULT_SPREAD, AdpSpread, fit_spread
 from fantasy_api.best_ball.draft_store import (
     DraftLoad,
     DraftStore,
@@ -389,6 +390,7 @@ async def playoff_suggestions(
     gone = {sheet.player_key(name) for name in [*picks, *taken]}
     players = sheet.players.get(body.platform, {})
     roster = [players[key] for key in map(sheet.player_key, picks) if key in players]
+    spread = _adp_spread(body.platform, sheet, players, store)
 
     ranked = suggest_picks(
         body.platform,
@@ -406,6 +408,8 @@ async def playoff_suggestions(
             for position, limit in body.position_limits.items()
         },
         weights=score_weights(body),
+        current_pick=len(picks) + len(taken) + 1,
+        spread=spread,
     )
     simulation_runs = None
     stats_through_week = None
@@ -441,6 +445,7 @@ async def playoff_suggestions(
         super_bowl_odds_fetched_at=weighting_odds.fetched_at if weighting_odds else None,
         simulation_runs=simulation_runs,
         stats_through_week=stats_through_week,
+        availability_picks=spread.picks,
     )
     store.log_suggestions(
         SuggestionLog(
@@ -453,6 +458,24 @@ async def playoff_suggestions(
         )
     )
     return response
+
+
+def _adp_spread(
+    platform: Platform,
+    sheet: PlayoffSheet,
+    players: Mapping[str, PlayerInfo],
+    store: DraftStore,
+) -> AdpSpread:
+    """How far DraftKings picks land from ADP in your finished drafts, which are all
+    DraftKings drafts; the defaults for other sites."""
+    if platform != Platform.DRAFTKINGS:
+        return DEFAULT_SPREAD
+    adp_and_pick = []
+    for name, overall in store.finished_picks():
+        info = players.get(sheet.player_key(name))
+        if info is not None and info.adp is not None:
+            adp_and_pick.append((info.adp, overall))
+    return fit_spread(adp_and_pick)
 
 
 async def _season_stats(cache: RefreshableCache[SeasonStats]) -> SeasonStats | None:
