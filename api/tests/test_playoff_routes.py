@@ -330,7 +330,10 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "wild_card_gain": 1,
         "capped": None,
         "simulation": None,
-        "score": 1.5,
+        "combo": 1.5,
+        "teammates": 2,
+        "stack_factor": 1.0,
+        "score": 1.0,
         "impacts": [
             {
                 "main": "KC",
@@ -353,7 +356,7 @@ def test_suggestions_value_pairs_existing_rosters_already_have_less() -> None:
         ).json()
 
     [smith] = [s for s in body["suggestions"] if s["name"] == "DeVonta Smith"]
-    assert smith["score"] == 0.75
+    assert smith["combo"] == 0.75
     assert smith["impacts"][0]["rosters"] == 1
 
 
@@ -423,23 +426,29 @@ def test_suggestions_reject_a_contest_key_that_isnt_a_number() -> None:
 
 
 def test_suggestions_use_the_bonuses_and_factors_sent() -> None:
-    def smith_score(**weights: float) -> float:
+    def smith_combo(**weights: float) -> float:
         body = client.post(
             "/best-ball/playoff/suggestions",
             json={"platform": "DraftKings", "picks": ONE_AWAY, "value_weight": 0, **weights},
         ).json()
-        score: float = body["suggestions"][0]["score"]
-        return score
+        combo: float = body["suggestions"][0]["combo"]
+        return combo
 
     with client_with_sheet(FakeSheet([])) as client:
-        default, doubled = smith_score(), smith_score(complete_bonus=2.0)
+        default, doubled = smith_combo(), smith_combo(complete_bonus=2.0)
 
     assert default == pytest.approx(1.5)
     assert doubled == pytest.approx(2.5)
 
 
 @pytest.mark.parametrize(
-    "weights", [{"can_wait_factor": 1.5}, {"bye_over_cap_factor": -0.1}, {"complete_bonus": 6}]
+    "weights",
+    [
+        {"can_wait_factor": 1.5},
+        {"bye_over_cap_factor": -0.1},
+        {"complete_bonus": 6},
+        {"teammate_factor": 1.5},
+    ],
 )
 def test_suggestions_reject_weights_out_of_range(weights: dict[str, float]) -> None:
     with client_with_sheet(FakeSheet([])) as client:
@@ -709,7 +718,7 @@ def test_suggestions_mark_players_who_can_wait_until_the_later_pick() -> None:
         ).json()
 
     assert all(s["can_wait"] for s in body["suggestions"])
-    assert body["suggestions"][0]["score"] == 0.75
+    assert body["suggestions"][0]["score"] == 0.5
 
 
 def test_suggestions_reject_a_negative_value_weight() -> None:

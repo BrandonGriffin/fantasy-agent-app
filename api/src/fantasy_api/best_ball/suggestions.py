@@ -5,13 +5,19 @@ For each (main, secondary) combo a player touches, the roster's closeness to tha
 combo is worth far more than an early step toward one, plus a complete bonus when it
 completes the combo. A secondary-team QB for a complete combo earns an ideal bonus.
 
-Only combos whose main QB is on the roster count, or whose main QB is the player being
-scored. Each combo's value is divided by 1 + the number of existing rosters that already
-have it (for the ideal bonus, rosters that already have it with both QBs), so gaps in the
-portfolio count most.
+Only combos between teams on the roster (counting the player being scored) count, and
+only those whose main QB is on the roster or is the player being scored: a roster builds
+one or two stacks, not one for every team the player's team could meet. Each combo's value
+is divided by 1 + the number of existing rosters that already have it (for the ideal bonus,
+rosters that already have it with both QBs), so gaps in the portfolio count most.
 
-On top of combo coverage, a player's ADP value (relative to the best available player)
-counts value_weight times, so strong players at their price rank well without a combo.
+A player's combo total is his best COMBOS_COUNTED combos, and his combo score is that total
+relative to the best total of any available player, from 0 to 1. On top of it, his ADP
+value (relative to the best available player) counts value_weight times, so strong players
+at their price rank well without a combo.
+
+Past FULL_TEAMMATES players from one team, each more from it has his score multiplied by
+the teammate factor once for every teammate over, so a stack doesn't grow without end.
 With your later pick, each player gets the odds he's still there then (availability), and
 his score is discounted toward the can-wait factor by those odds: a player sure to be there
 is multiplied by the factor, one sure to be gone keeps his score.
@@ -32,7 +38,8 @@ starters. Underdog lists receivers as W/T, so its limits are on QB, RB and W/T, 
 
 With a simulation weight, the top suggestions also get a lineup simulation (see
 lineup_sim), and the points a player would add, relative to the most any of them would,
-count that many times, discounted like the rest of his score by his availability.
+count that many times, discounted like the rest of his score by his availability and his
+teammates.
 """
 
 from collections import Counter
@@ -57,6 +64,9 @@ from fantasy_api.best_ball.models import Platform
 from fantasy_api.sources.google_sheet import PlayerInfo
 
 COMPLETE_BONUS = 1.0
+COMBOS_COUNTED = 2
+FULL_TEAMMATES = 3
+TEAMMATE_DISCOUNT = 0.75
 IDEAL_BONUS = 0.5
 CAN_WAIT_DISCOUNT = 0.5
 WILD_CARD_BONUS = 0.25
@@ -102,6 +112,9 @@ class Suggestion:
     capped: str | None = None  # why a position limit says not to take him, if one does
     simulation: PlayerSim | None = None  # None when simulation is off or he wasn't simulated
     availability: float | None = None  # odds he's there at the later pick; None without one
+    combo: float = 0.0  # his best COMBOS_COUNTED combos' values, before scaling
+    teammates: int = 0  # roster players already on his team
+    stack_factor: float = 1.0  # what his score is multiplied by for those teammates
 
 
 def wait_discount(availability: float | None, can_wait_factor: float) -> float:
@@ -119,6 +132,7 @@ class ScoreWeights:
     wild_card_bonus: float = WILD_CARD_BONUS
     can_wait_factor: float = CAN_WAIT_DISCOUNT
     bye_over_cap_factor: float = BYE_OVER_CAP_DISCOUNT
+    teammate_factor: float = TEAMMATE_DISCOUNT
 
 
 DEFAULT_WEIGHTS = ScoreWeights()
@@ -128,6 +142,11 @@ DEFAULT_WEIGHTS = ScoreWeights()
 class PositionLimit:
     min: int
     max: int
+
+
+def stack_factor(teammates: int, teammate_factor: float) -> float:
+    """What a player's score is multiplied by when the roster already has teammates of his."""
+    return teammate_factor ** max(0, teammates - FULL_TEAMMATES)
 
 
 def draft_rounds(platform: Platform) -> int:
@@ -306,12 +325,13 @@ def suggest_picks(
     matchup_weights = _matchup_weights(super_bowl_odds or {}, playable, odds_weight)
     position_counts = Counter(limit_position(platform, player.position) for player in roster)
     picks_left = draft_rounds(platform) - len(roster)
+    held = Counter(player.nfl_team for player in roster)
 
-    suggestions = []
+    scored = []
     for candidate in candidates:
         with_candidate = positions_by_team([*roster, candidate])
         impacts = []
-        for main, secondary in _touched_pairs(candidate, positions, playable):
+        for main, secondary in _touched_pairs(candidate, positions, playable, held):
             impact = _impact(
                 candidate, main, secondary, slots, positions, with_candidate, counts, weights
             )
@@ -325,13 +345,19 @@ def suggest_picks(
             if impact.value > 0:
                 impacts.append(impact)
         impacts.sort(key=lambda impact: impact.value, reverse=True)
+        combo = sum(impact.value for impact in impacts[:COMBOS_COUNTED])
+        scored.append((candidate, impacts, combo))
+
+    best_combo = max((combo for _, _, combo in scored), default=0.0)
+    suggestions = []
+    for candidate, impacts, combo in scored:
         value = (candidate.value or 0.0) / best_value if best_value > 0 else 0.0
         odds = (
             availability(candidate.adp, current_pick, later_pick, spread)
             if later_pick is not None
             else None
         )
-        score = sum(impact.value for impact in impacts) + value_weight * value
+        score = (combo / best_combo if best_combo > 0 else 0.0) + value_weight * value
         with_wild_card = wild_card_lineup(platform, [*roster, candidate], byes, excluded)
         wild_card_gain = with_wild_card.filled - wild_card.filled
         on_bye = candidate.nfl_team in byes
@@ -339,6 +365,9 @@ def suggest_picks(
             score += weights.wild_card_bonus * wild_card_gain
         if on_bye and with_wild_card.bye_players > BYE_CAP:
             score *= weights.bye_over_cap_factor
+        teammates = held[candidate.nfl_team]
+        stack = stack_factor(teammates, weights.teammate_factor)
+        score *= stack
         suggestions.append(
             Suggestion(
                 name=candidate.name,
@@ -346,12 +375,15 @@ def suggest_picks(
                 nfl_team=candidate.nfl_team,
                 adp=candidate.adp,
                 value=value,
+                combo=combo,
                 can_wait=odds is not None and odds >= 0.5,
                 availability=odds,
                 score=score * wait_discount(odds, weights.can_wait_factor),
                 impacts=impacts,
                 on_bye=on_bye,
                 wild_card_gain=wild_card_gain,
+                teammates=teammates,
+                stack_factor=stack,
                 capped=capped_reason(
                     limit_position(platform, candidate.position),
                     position_counts,
@@ -387,6 +419,7 @@ def with_simulation(
             continue
         bonus = weight * max(simulation.points, 0.0) / best if best > 0 else 0.0
         bonus *= wait_discount(suggestion.availability, can_wait_factor)
+        bonus *= suggestion.stack_factor
         scored.append(replace(suggestion, score=suggestion.score + bonus, simulation=simulation))
     scored.sort(key=_rank)
     return scored
@@ -407,11 +440,16 @@ def _matchup_weights(
 
 
 def _touched_pairs(
-    candidate: PlayerInfo, positions: dict[str, Counter[str]], playable: frozenset[str]
+    candidate: PlayerInfo,
+    positions: dict[str, Counter[str]],
+    playable: frozenset[str],
+    held: Counter[str],
 ) -> Iterable[tuple[str, str]]:
-    """Combos with the candidate's team on either side whose main QB is rostered or is them."""
+    """Combos of the candidate's team and a rostered team whose main QB is rostered or is them."""
     team = candidate.nfl_team
     for other in sorted(opponents(team) & playable):
+        if held[other] == 0:
+            continue
         for main, secondary in ((team, other), (other, team)):
             is_main_qb = candidate.position == "QB" and main == team
             if positions[main]["QB"] > 0 or is_main_qb:

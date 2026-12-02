@@ -181,7 +181,7 @@ describe('LiveDraftPicker', () => {
       exclude: ['NYJ'],
       byes: [],
       value_weight: 1,
-      odds_weight: 0.5,
+      odds_weight: 1,
       adjustments: {},
       later_pick: 12,
       position_limits: DEFAULT_LIMITS.DraftKings,
@@ -192,6 +192,7 @@ describe('LiveDraftPicker', () => {
       wild_card_bonus: 0.25,
       can_wait_factor: 0.5,
       bye_over_cap_factor: 0.8,
+      teammate_factor: 0.75,
       contest_key: '100000102',
       upcoming_picks: [12],
     })
