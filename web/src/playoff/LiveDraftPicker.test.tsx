@@ -190,6 +190,7 @@ describe('LiveDraftPicker', () => {
       wild_card_bonus: 0.25,
       can_wait_factor: 0.5,
       bye_over_cap_factor: 0.8,
+      contest_key: '100000102',
     })
   })
 

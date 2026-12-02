@@ -33,6 +33,7 @@ interface Draft {
   picks: string
   taken: string
   fromDraftKings: boolean
+  contestKey: string
   valueWeight: number
   oddsWeight: number
   laterPick: string
@@ -45,6 +46,7 @@ const EMPTY_DRAFT: Draft = {
   picks: '',
   taken: '',
   fromDraftKings: false,
+  contestKey: '',
   valueWeight: DEFAULT_VALUE_WEIGHT,
   oddsWeight: DEFAULT_ODDS_WEIGHT,
   laterPick: '',
@@ -74,6 +76,7 @@ function loadDraft(): Draft {
       picks,
       taken,
       fromDraftKings,
+      contestKey,
       valueWeight,
       oddsWeight,
       laterPick,
@@ -86,6 +89,7 @@ function loadDraft(): Draft {
       picks: typeof picks === 'string' ? picks : '',
       taken: typeof taken === 'string' ? taken : '',
       fromDraftKings: fromDraftKings === true,
+      contestKey: typeof contestKey === 'string' ? contestKey : '',
       valueWeight:
         typeof valueWeight === 'number' && valueWeight >= 0 && valueWeight <= MAX_VALUE_WEIGHT
           ? valueWeight
@@ -257,6 +261,9 @@ function DraftHelper({
         wild_card_bonus: current.bonuses.wildCardBonus,
         can_wait_factor: current.bonuses.canWaitFactor,
         bye_over_cap_factor: current.bonuses.byeOverCapFactor,
+        ...(current.fromDraftKings && current.contestKey
+          ? { contest_key: current.contestKey }
+          : {}),
       })
       setResult({ status: 'loaded', data })
       setOpen(null)
@@ -272,7 +279,7 @@ function DraftHelper({
     void runSuggestions(draft)
   }
 
-  function loadFromDraftKings({ draft: live }: LiveDraftResponse) {
+  function loadFromDraftKings({ contest_key, draft: live }: LiveDraftResponse) {
     const names = (mine: boolean) =>
       live.picks
         .filter((pick) => pick.mine === mine)
@@ -285,6 +292,7 @@ function DraftHelper({
       picks: names(true),
       taken: names(false),
       fromDraftKings: true,
+      contestKey: contest_key,
       laterPick: later === undefined ? '' : String(later),
     }
     setDraft(next)

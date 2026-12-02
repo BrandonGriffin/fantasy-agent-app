@@ -88,6 +88,7 @@ export interface SuggestionsRequest {
   wild_card_bonus?: number
   can_wait_factor?: number
   bye_over_cap_factor?: number
+  contest_key?: string
 }
 
 export interface SuggestionsResponse {

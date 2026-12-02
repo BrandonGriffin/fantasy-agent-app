@@ -5,11 +5,16 @@ the boards and ownership history build up for later analysis (running ownership 
 pods, how ownership moves once the playoff field is set). Without it, only the latest
 ownership snapshot is kept, in memory.
 
+Each request for suggestions is logged with what came back, so a decision can later be
+matched to the pick actually made and replayed with other settings once the playoffs
+are played.
+
 The SQLite store opens a connection per call. Calls are sub-millisecond local writes, so
 they run on the event loop rather than in a thread, and a fresh connection sidesteps
 sqlite3's rule that a connection stays on the thread that opened it.
 """
 
+import logging
 import sqlite3
 from collections import Counter
 from contextlib import closing
@@ -22,7 +27,9 @@ from fantasy_api.best_ball.models import LiveDraft
 from fantasy_api.best_ball.ownership import OwnershipSnapshot
 from fantasy_api.config import Settings
 
-_SCHEMA_VERSION = 1
+logger = logging.getLogger(__name__)
+
+_SCHEMA_VERSION = 2
 FINISHED = "Completed"  # DraftKings' draftLifecycleState for a draft with every pick made
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS draft_loads (
@@ -47,6 +54,17 @@ CREATE TABLE IF NOT EXISTS picks (
     mine INTEGER NOT NULL,
     PRIMARY KEY (contest_key, overall)
 );
+CREATE TABLE IF NOT EXISTS suggestion_log (
+    id INTEGER PRIMARY KEY,
+    logged_at TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    contest_key TEXT,
+    roster_size INTEGER NOT NULL,
+    request TEXT NOT NULL,
+    response TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS suggestion_log_by_draft
+    ON suggestion_log (contest_key, roster_size);
 """
 
 
@@ -68,6 +86,18 @@ class FieldOwnership:
     by_name: dict[str, float]  # DraftKings display name -> share of those drafts, 0 to 1
 
 
+@dataclass(frozen=True)
+class SuggestionLog:
+    """One request for suggestions and the response it got, both as JSON."""
+
+    logged_at: datetime
+    platform: str
+    contest_key: str | None  # the DraftKings draft it was for, when loaded from one
+    roster_size: int  # your picks so far; the pick being decided is the next one
+    request: str
+    response: str
+
+
 class DraftStore(Protocol):
     def record_load(self, load: DraftLoad) -> None: ...
 
@@ -79,6 +109,12 @@ class DraftStore(Protocol):
 
     def field_ownership(self) -> FieldOwnership: ...
 
+    def log_suggestions(self, log: SuggestionLog) -> None: ...
+
+    def suggestion_logs(self) -> list[SuggestionLog]:
+        """Every logged request, oldest first."""
+        ...
+
 
 class MemoryDraftStore:
     """Keeps only the latest ownership snapshot; lost when the API restarts."""
@@ -86,6 +122,7 @@ class MemoryDraftStore:
     def __init__(self) -> None:
         self._latest: OwnershipSnapshot | None = None
         self._boards: dict[str, tuple[str, frozenset[str]]] = {}  # contest -> state, players
+        self._logs: list[SuggestionLog] = []
 
     def record_load(self, load: DraftLoad) -> None:
         names = frozenset(pick.name for pick in load.draft.picks)
@@ -108,6 +145,12 @@ class MemoryDraftStore:
             drafts=len(finished),
             by_name={name: count / len(finished) for name, count in counts.items()},
         )
+
+    def log_suggestions(self, log: SuggestionLog) -> None:
+        self._logs.append(log)
+
+    def suggestion_logs(self) -> list[SuggestionLog]:
+        return list(self._logs)
 
 
 class SqliteDraftStore:
@@ -194,6 +237,44 @@ class SqliteDraftStore:
         return FieldOwnership(
             drafts=drafts, by_name={player: count / drafts for player, count in rows}
         )
+
+    def log_suggestions(self, log: SuggestionLog) -> None:
+        """Saves the log; a failed write is logged and dropped, never failing the request."""
+        try:
+            with closing(self._connect()) as db, db:
+                db.execute(
+                    "INSERT INTO suggestion_log"
+                    " (logged_at, platform, contest_key, roster_size, request, response)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        log.logged_at.isoformat(),
+                        log.platform,
+                        log.contest_key,
+                        log.roster_size,
+                        log.request,
+                        log.response,
+                    ),
+                )
+        except sqlite3.Error:
+            logger.warning("could not save a suggestion log", exc_info=True)
+
+    def suggestion_logs(self) -> list[SuggestionLog]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT logged_at, platform, contest_key, roster_size, request, response"
+                " FROM suggestion_log ORDER BY id"
+            ).fetchall()
+        return [
+            SuggestionLog(
+                logged_at=datetime.fromisoformat(logged_at),
+                platform=platform,
+                contest_key=contest_key,
+                roster_size=roster_size,
+                request=request,
+                response=response,
+            )
+            for logged_at, platform, contest_key, roster_size, request, response in rows
+        ]
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._path)

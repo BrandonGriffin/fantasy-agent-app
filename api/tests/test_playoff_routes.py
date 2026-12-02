@@ -1,3 +1,4 @@
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -378,6 +379,46 @@ def test_suggestions_respect_the_limit() -> None:
         ).json()
 
     assert [s["name"] for s in body["suggestions"]] == ["DeVonta Smith"]
+
+
+def test_suggestions_are_logged_with_the_draft_they_were_for() -> None:
+    store = MemoryDraftStore()
+    request = {"platform": "DraftKings", "picks": ONE_AWAY, "limit": 1, "contest_key": "100000101"}
+
+    with client_with_sheet(FakeSheet([]), store) as client:
+        body = client.post("/best-ball/playoff/suggestions", json=request).json()
+
+    [log] = store.suggestion_logs()
+    assert log.platform == "DraftKings"
+    assert log.contest_key == "100000101"
+    assert log.roster_size == len(ONE_AWAY)
+    assert json.loads(log.request)["picks"] == ONE_AWAY
+    assert json.loads(log.request)["value_weight"] == 1.0
+    assert json.loads(log.response) == body
+
+
+def test_suggestions_without_a_draft_are_logged_without_one() -> None:
+    store = MemoryDraftStore()
+
+    with client_with_sheet(FakeSheet([]), store) as client:
+        client.post("/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": []})
+
+    [log] = store.suggestion_logs()
+    assert log.contest_key is None
+    assert log.roster_size == 0
+
+
+def test_suggestions_reject_a_contest_key_that_isnt_a_number() -> None:
+    store = MemoryDraftStore()
+
+    with client_with_sheet(FakeSheet([]), store) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": [], "contest_key": "../1"},
+        )
+
+    assert response.status_code == 422
+    assert store.suggestion_logs() == []
 
 
 def test_suggestions_use_the_bonuses_and_factors_sent() -> None:
