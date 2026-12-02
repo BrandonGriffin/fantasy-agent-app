@@ -17,12 +17,14 @@ from fantasy_api.best_ball.draft_store import (
     FieldOwnership,
     SuggestionLog,
 )
+from fantasy_api.best_ball.future_picks import DraftPlan, fill_picks
 from fantasy_api.best_ball.lineup_sim import (
     PlayerPoints,
     PlayerSim,
     PlayoffSamples,
     PlayoffSamplesCache,
     adp_points,
+    expected_games,
     roster_seed,
     simulate_picks,
     with_form,
@@ -390,12 +392,18 @@ async def playoff_suggestions(
     gone = {sheet.player_key(name) for name in [*picks, *taken]}
     players = sheet.players.get(body.platform, {})
     roster = [players[key] for key in map(sheet.player_key, picks) if key in players]
+    available = [info for key, info in players.items() if key not in gone]
     spread = _adp_spread(body.platform, sheet, players, store)
+    limits: dict[str, PositionLimit] = {
+        position: PositionLimit(min=limit.min, max=limit.max)
+        for position, limit in body.position_limits.items()
+    }
+    current_pick = len(picks) + len(taken) + 1
 
     ranked = suggest_picks(
         body.platform,
         roster,
-        [info for key, info in players.items() if key not in gone],
+        available,
         coverage.counts,
         excluded,
         value_weight=body.value_weight,
@@ -403,12 +411,9 @@ async def playoff_suggestions(
         byes=byes,
         super_bowl_odds=weighting_odds.value.odds.super_bowls if weighting_odds else None,
         odds_weight=body.odds_weight,
-        limits={
-            position: PositionLimit(min=limit.min, max=limit.max)
-            for position, limit in body.position_limits.items()
-        },
+        limits=limits,
         weights=score_weights(body),
-        current_pick=len(picks) + len(taken) + 1,
+        current_pick=current_pick,
         spread=spread,
     )
     simulation_runs = None
@@ -428,6 +433,14 @@ async def playoff_suggestions(
             season,
             playoffs,
             returning,
+            available,
+            DraftPlan(
+                platform=body.platform,
+                picks=_later_picks(body, current_pick),
+                current_pick=current_pick,
+                spread=spread,
+                limits=limits,
+            ),
         )
         ranked = with_simulation(ranked, simulations, body.simulation_weight, body.can_wait_factor)
         simulation_runs = playoffs.runs
@@ -500,6 +513,8 @@ def _simulate(
     season: SeasonStats | None,
     playoffs: PlayoffSamples,
     returning: Collection[str],
+    available: list[PlayerInfo],
+    plan: DraftPlan,
 ) -> dict[str, PlayerSim]:
     guesses = adp_points(pool)
     forms = (
@@ -513,9 +528,27 @@ def _simulate(
         blended = with_form(guesses.get(info, PlayerPoints(mean=0.0, sd=0.0)), form)
         return with_injury(blended, status_for(statuses, key, info.nfl_team), key in returning)
 
-    per_game = {info: points(info) for info in [*roster, *candidates]}
-    results = simulate_picks(platform, roster, candidates, per_game, playoffs, roster_seed(roster))
+    per_game = {info: points(info) for info in [*roster, *candidates, *available]}
+    games = expected_games(playoffs)
+    value = {info: p.mean * games.get(info.nfl_team, 0.0) for info, p in per_game.items()}
+    shared = fill_picks(plan, roster, available, value)
+    fills = []
+    base_fills = []
+    for candidate in candidates:
+        others = [info for info in available if info != candidate]
+        fills.append(fill_picks(plan, [*roster, candidate], others, value))
+        taken_later = any(info == candidate for _, info in shared)
+        base_fills.append(fill_picks(plan, roster, others, value) if taken_later else shared)
+    results = simulate_picks(
+        platform, roster, candidates, per_game, playoffs, roster_seed(roster), fills, base_fills
+    )
     return {info.name: result for info, result in zip(candidates, results, strict=True)}
+
+
+def _later_picks(body: SuggestionsRequest, current_pick: int) -> list[int]:
+    """Your picks after the current one: those sent, or the later pick alone."""
+    picks = body.upcoming_picks or ([body.later_pick] if body.later_pick else [])
+    return sorted(pick for pick in set(picks) if pick > current_pick)
 
 
 def _top(ranked: list[Suggestion], limit: int) -> list[Suggestion]:

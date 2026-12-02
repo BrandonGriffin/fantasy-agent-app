@@ -10,6 +10,7 @@ from fantasy_api.best_ball.lineup_sim import (
     POINTS_CURVES,
     POINTS_CV,
     PRIOR_GAMES,
+    FuturePick,
     PlayerPoints,
     PlayoffSamplesCache,
     _game_factor,
@@ -323,3 +324,48 @@ def test_the_easiest_and_toughest_likely_opponents_are_named() -> None:
     assert (result.best_matchup.opponent, result.best_matchup.share) == ("NYG", 0.5)
     assert (result.worst_matchup.opponent, result.worst_matchup.share) == ("BUF", 0.45)
     assert result.best_matchup.factor > 1 > result.worst_matchup.factor
+
+
+def future(pick: int, info: PlayerInfo) -> tuple[FuturePick, PlayerInfo]:
+    return FuturePick(pick=pick, name=info.name, position=info.position), info
+
+
+def test_a_candidate_who_crowds_out_a_stronger_later_pick_adds_less() -> None:
+    samples = playoff_samples([run(*FOUR_ROUNDS)] * 300)
+    quarterback = player("QB", "QB")
+    crowder, fits = player("Crowder", "WR"), player("Fits", "RB")
+    strong, weak = player("Strong Later", "RB"), player("Weak Later", "TE")
+    means = {info: pts(15.0) for info in [quarterback, crowder, fits]} | {
+        strong: pts(20.0),
+        weak: pts(2.0),
+    }
+    shared = [future(30, strong)]
+
+    crowded, fine = simulate_picks(
+        Platform.DRAFTKINGS,
+        [quarterback],
+        [crowder, fits],
+        means,
+        samples,
+        seed=1,
+        fills=[[future(30, weak)], [future(30, strong)]],
+        base_fills=[shared, shared],
+    )
+
+    assert crowded.points < fine.points
+    assert crowded.future == (FuturePick(30, "Weak Later", "TE"),)
+
+
+def test_without_fills_a_candidate_is_scored_on_the_roster_as_it_is() -> None:
+    samples = playoff_samples([run(*FOUR_ROUNDS)] * 50)
+    roster = [player("QB", "QB")]
+    candidate = player("RB", "RB")
+    means = {roster[0]: pts(15.0), candidate: pts(15.0)}
+
+    [plain] = simulate_picks(Platform.DRAFTKINGS, roster, [candidate], means, samples, seed=1)
+    [empty] = simulate_picks(
+        Platform.DRAFTKINGS, roster, [candidate], means, samples, 1, fills=[[]], base_fills=[[]]
+    )
+
+    assert plain == empty
+    assert plain.future == ()

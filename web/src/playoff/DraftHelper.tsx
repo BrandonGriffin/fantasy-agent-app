@@ -16,6 +16,7 @@ import type {
 
 const DRAFT_KEY = 'playoff-draft-in-progress'
 const REASONS_SHOWN = 3
+const FUTURE_SHOWN = 4
 const DEFAULT_VALUE_WEIGHT = 1
 const MAX_VALUE_WEIGHT = 3
 const DEFAULT_ODDS_WEIGHT = 0.5
@@ -34,6 +35,7 @@ interface Draft {
   taken: string
   fromDraftKings: boolean
   contestKey: string
+  upcomingPicks: number[]
   valueWeight: number
   oddsWeight: number
   laterPick: string
@@ -48,6 +50,7 @@ const EMPTY_DRAFT: Draft = {
   taken: '',
   fromDraftKings: false,
   contestKey: '',
+  upcomingPicks: [],
   valueWeight: DEFAULT_VALUE_WEIGHT,
   oddsWeight: DEFAULT_ODDS_WEIGHT,
   laterPick: '',
@@ -79,6 +82,7 @@ function loadDraft(): Draft {
       taken,
       fromDraftKings,
       contestKey,
+      upcomingPicks,
       valueWeight,
       oddsWeight,
       laterPick,
@@ -93,6 +97,9 @@ function loadDraft(): Draft {
       taken: typeof taken === 'string' ? taken : '',
       fromDraftKings: fromDraftKings === true,
       contestKey: typeof contestKey === 'string' ? contestKey : '',
+      upcomingPicks: Array.isArray(upcomingPicks)
+        ? upcomingPicks.filter((pick): pick is number => Number.isInteger(pick) && pick > 0)
+        : [],
       valueWeight:
         typeof valueWeight === 'number' && valueWeight >= 0 && valueWeight <= MAX_VALUE_WEIGHT
           ? valueWeight
@@ -190,6 +197,15 @@ function simulationReason(simulation: PlayerSim): string {
       ? [ruled_out ? `${injury_status}: counted as out for the playoffs` : injury_status]
       : []),
   ].join(' · ')
+}
+
+function futureReason({ future }: PlayerSim): string | null {
+  if (!future || future.length === 0) return null
+  const shown = future
+    .slice(0, FUTURE_SHOWN)
+    .map((pick) => `${pick.name} (${pick.position}, ${pick.pick})`)
+  const more = future.length > FUTURE_SHOWN ? `, +${future.length - FUTURE_SHOWN} more` : ''
+  return `Simulated with your later picks: ${shown.join(', ')}${more}`
 }
 
 function recentReason({ recent }: PlayerSim): string | null {
@@ -297,6 +313,9 @@ function DraftHelper({
         ...(current.fromDraftKings && current.contestKey
           ? { contest_key: current.contestKey }
           : {}),
+        ...(current.fromDraftKings && current.upcomingPicks.length > 0
+          ? { upcoming_picks: current.upcomingPicks }
+          : {}),
       })
       setResult({ status: 'loaded', data })
       setOpen(null)
@@ -326,6 +345,7 @@ function DraftHelper({
       taken: names(false),
       fromDraftKings: true,
       contestKey: contest_key,
+      upcomingPicks: live.my_upcoming_picks.slice(1),
       laterPick: later === undefined ? '' : String(later),
     }
     setDraft(next)
@@ -336,11 +356,13 @@ function DraftHelper({
   function reasons(suggestion: Suggestion): string[] {
     const matchups = suggestion.simulation ? matchupReason(suggestion.simulation) : null
     const recent = suggestion.simulation ? recentReason(suggestion.simulation) : null
+    const future = suggestion.simulation ? futureReason(suggestion.simulation) : null
     return [
       ...(suggestion.capped ? [suggestion.capped] : []),
       ...(suggestion.simulation ? [simulationReason(suggestion.simulation)] : []),
       ...(recent ? [recent] : []),
       ...(matchups ? [matchups] : []),
+      ...(future ? [future] : []),
       ...(byes.length > 0 && suggestion.wild_card_gain > 0
         ? [wildCardReason(suggestion.wild_card_gain)]
         : []),

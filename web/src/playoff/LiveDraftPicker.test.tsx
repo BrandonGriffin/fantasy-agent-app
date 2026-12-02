@@ -193,6 +193,7 @@ describe('LiveDraftPicker', () => {
       can_wait_factor: 0.5,
       bye_over_cap_factor: 0.8,
       contest_key: '100000102',
+      upcoming_picks: [12],
     })
   })
 
