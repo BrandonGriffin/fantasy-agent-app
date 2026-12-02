@@ -26,8 +26,9 @@ a spread of POINTS_CV times the mean. An ADP of 0, Underdog's for an undrafted p
 counts as none. ADP already leans toward likely playoff teams, so on
 its own it counts team strength a little twice. With this season's games (player_stats), the
 mean and variance are each a blend of his season's and the guess's, the guess counting as
-PRIOR_GAMES games, so a player with a full season is mostly his own numbers and one with a
-game or two stays near the guess.
+PRIOR_GAMES games and his season as its recency-weighted games, so a player with a full,
+recent season is mostly his own numbers and one with a game or two, or none lately, stays
+near the guess. A player counted out of the playoffs (with_injury) scores nothing.
 
 Every candidate is scored against the same runs and the same point draws (common random
 numbers), so the gap between two candidates comes from the players rather than luck in
@@ -40,7 +41,7 @@ import random
 import zlib
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 import numpy as np
@@ -49,7 +50,7 @@ import numpy.typing as npt
 from fantasy_api.best_ball.combos import AFC, NFC, RECEIVER, lineup
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.best_ball.odds import Forecast, apply_adjustments
-from fantasy_api.best_ball.player_stats import PlayerForm
+from fantasy_api.best_ball.player_stats import OUT_FOR_PLAYOFFS, PlayerForm, RecentForm
 from fantasy_api.best_ball.seeding import HOME_FIELD, PlayoffRun, playoff_runs
 from fantasy_api.cache import Cached
 from fantasy_api.sources.google_sheet import PlayerInfo
@@ -91,6 +92,8 @@ class PlayerPoints:
     sd: float
     season_games: int = 0  # this season's games behind the numbers; 0 for ADP alone
     injury_status: str | None = None
+    recent: RecentForm | None = None
+    ruled_out: bool = False  # counted out of the playoffs for his injury
 
 
 @dataclass(frozen=True)
@@ -110,6 +113,8 @@ class PlayerSim:
     injury_status: str | None
     best_matchup: Matchup | None = None  # his easiest likely opponent
     worst_matchup: Matchup | None = None  # and toughest, when it's a different team
+    recent: RecentForm | None = None  # his last few games; None for ADP alone
+    ruled_out: bool = False  # counted out of the playoffs for his injury
 
 
 @dataclass(frozen=True)
@@ -204,19 +209,27 @@ def adp_points(players: Iterable[PlayerInfo]) -> dict[PlayerInfo, PlayerPoints]:
 
 
 def with_form(guess: PlayerPoints, form: PlayerForm | None) -> PlayerPoints:
-    """The guess blended with this season's games, the guess counting as PRIOR_GAMES."""
+    """The guess blended with this season's games, the guess counting as PRIOR_GAMES and
+    the season as its recency-weighted games."""
     if form is None or form.games == 0:
         return guess
-    games = form.games
+    games = form.weight
     weight = PRIOR_GAMES + games
     mean = (games * form.mean + PRIOR_GAMES * guess.mean) / weight
     variance = (games * form.variance + PRIOR_GAMES * guess.sd**2) / weight
     return PlayerPoints(
         mean=max(mean, 0.0),
         sd=math.sqrt(variance),
-        season_games=games,
-        injury_status=form.injury_status,
+        season_games=form.games,
+        recent=form.recent,
     )
+
+
+def with_injury(points: PlayerPoints, status: str | None, returning: bool) -> PlayerPoints:
+    """The points with his injury status; zero if it rules him out and he isn't returning."""
+    if status in OUT_FOR_PLAYOFFS and not returning:
+        return replace(points, mean=0.0, sd=0.0, injury_status=status, ruled_out=True)
+    return replace(points, injury_status=status)
 
 
 _NO_POINTS = PlayerPoints(mean=0.0, sd=0.0)
@@ -268,7 +281,7 @@ def simulate_picks(
         column = base + offset
         chosen = [*range(base), column]
         totals, used = _best_ball(points[:, :, chosen], [positions[i] for i in chosen], slots)
-        counted = used[:, :, -1] & plays[:, :, column]
+        counted = used[:, :, -1] & plays[:, :, column] & scored[column]
         results.append(
             PlayerSim(
                 points=float((totals.sum(axis=1) - roster_points).mean()),
@@ -278,6 +291,8 @@ def simulate_picks(
                 season_games=expected[column].season_games,
                 injury_status=expected[column].injury_status,
                 **_matchups(samples, columns[column]),
+                recent=expected[column].recent,
+                ruled_out=expected[column].ruled_out,
             )
         )
     return results

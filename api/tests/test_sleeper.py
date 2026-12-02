@@ -4,7 +4,13 @@ from typing import Any
 import httpx
 import pytest
 
-from fantasy_api.sources.sleeper import SleeperError, fetch_season, parse_week
+from fantasy_api.sources.sleeper import (
+    PlayerStatus,
+    SleeperError,
+    fetch_season,
+    parse_statuses,
+    parse_week,
+)
 
 
 def row(
@@ -51,6 +57,21 @@ def test_parse_week_keeps_offensive_players_who_played() -> None:
     assert (williams.position, williams.team, williams.week) == ("QB", "CHI", 12)
     assert walker.team == "JAX"
     assert walker.injury_status == "Out"
+    assert walker.played_for == "JAX"
+
+
+def test_parse_statuses_reads_players_who_did_not_play_too() -> None:
+    rows = [
+        row("Caleb", "Williams", "QB", "CHI", 12, {"gp": 1.0}),
+        row("Puka", "Nacua", "WR", "LAR", 12, {}, "IR"),
+        row("Kenneth", "Walker", "RB", "JAC", 12, {"gp": 1.0}, "Questionable"),
+        row("Some", "Lineman", "OL", "CHI", 12, {}, "IR"),
+    ]
+
+    assert parse_statuses(json.dumps(rows)) == [
+        PlayerStatus("Puka Nacua", "WR", "LAR", "IR"),
+        PlayerStatus("Kenneth Walker", "RB", "JAX", "Questionable"),
+    ]
 
 
 @pytest.mark.parametrize("text", ["not json", '{"week": 1}', '[{"stats": {}}]'])
@@ -90,6 +111,23 @@ async def test_fetch_season_reads_each_week_through_the_one_in_progress() -> Non
     assert season.season == 2026
     assert season.through_week == 2
     assert [line.week for line in season.lines] == [1, 2]
+
+
+@pytest.mark.anyio
+async def test_fetch_season_keeps_one_status_per_player() -> None:
+    state = {"season": "2026", "week": 2, "season_type": "regular"}
+    weeks = {
+        1: [
+            row("Puka", "Nacua", "WR", "LAR", 1, {}, "IR"),
+            row("Josh", "Allen", "QB", "BUF", 1, ALLEN),
+        ],
+        2: [row("Puka", "Nacua", "WR", "LAR", 2, {}, "IR")],
+    }
+
+    async with sleeper(state, weeks) as client:
+        season = await fetch_season(client)
+
+    assert season.statuses == [PlayerStatus("Puka Nacua", "WR", "LAR", "IR")]
 
 
 @pytest.mark.anyio

@@ -19,10 +19,11 @@ from fantasy_api.best_ball.lineup_sim import (
     roster_seed,
     simulate_picks,
     with_form,
+    with_injury,
 )
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.best_ball.odds import Forecast
-from fantasy_api.best_ball.player_stats import PlayerForm
+from fantasy_api.best_ball.player_stats import PlayerForm, RecentForm
 from fantasy_api.best_ball.seeding import HOME_FIELD, PlayoffGame, PlayoffRun, SeasonOdds
 from fantasy_api.cache import Cached
 from fantasy_api.sources.google_sheet import PlayerInfo
@@ -63,20 +64,30 @@ def test_adp_points_fall_with_adp_rank_within_a_position() -> None:
     assert kicker not in guesses
 
 
-def form(games: int, mean: float, variance: float, status: str | None = None) -> PlayerForm:
-    return PlayerForm(team="KC", games=games, mean=mean, variance=variance, injury_status=status)
+RECENT = RecentForm(games=4, mean=21.0, share=0.25, share_of="targets", usage=1.0)
 
 
-def test_season_form_pulls_the_guess_toward_it_by_games_played() -> None:
+def form(games: int, mean: float, variance: float, weight: float | None = None) -> PlayerForm:
+    return PlayerForm(
+        team="KC",
+        games=games,
+        weight=games if weight is None else weight,
+        mean=mean,
+        variance=variance,
+        recent=RECENT,
+    )
+
+
+def test_season_form_pulls_the_guess_toward_it_by_its_weighted_games() -> None:
     guess = PlayerPoints(mean=10.0, sd=4.0)
 
-    blended = with_form(guess, form(games=9, mean=20.0, variance=36.0, status="Questionable"))
+    blended = with_form(guess, form(games=9, mean=20.0, variance=36.0, weight=6.0))
 
-    weight = PRIOR_GAMES + 9
-    assert blended.mean == pytest.approx((9 * 20 + PRIOR_GAMES * 10) / weight)
-    assert blended.sd == pytest.approx(math.sqrt((9 * 36 + PRIOR_GAMES * 16) / weight))
+    weight = PRIOR_GAMES + 6
+    assert blended.mean == pytest.approx((6 * 20 + PRIOR_GAMES * 10) / weight)
+    assert blended.sd == pytest.approx(math.sqrt((6 * 36 + PRIOR_GAMES * 16) / weight))
     assert blended.season_games == 9
-    assert blended.injury_status == "Questionable"
+    assert blended.recent == RECENT
 
 
 def test_without_season_games_the_guess_stands() -> None:
@@ -84,6 +95,31 @@ def test_without_season_games_the_guess_stands() -> None:
 
     assert with_form(guess, None) is guess
     assert with_form(guess, form(games=0, mean=0.0, variance=0.0)) is guess
+
+
+def test_ir_and_pup_count_as_out_unless_returning() -> None:
+    healthy = PlayerPoints(mean=15.0, sd=6.0, season_games=9)
+
+    out = with_injury(healthy, "IR", returning=False)
+    back = with_injury(healthy, "IR", returning=True)
+    pup = with_injury(healthy, "PUP", returning=False)
+    questionable = with_injury(healthy, "Questionable", returning=False)
+
+    assert (out.mean, out.sd, out.ruled_out, out.injury_status) == (0.0, 0.0, True, "IR")
+    assert (back.mean, back.ruled_out, back.injury_status) == (15.0, False, "IR")
+    assert pup.ruled_out
+    assert (questionable.mean, questionable.ruled_out) == (15.0, False)
+    assert with_injury(healthy, None, returning=False) == healthy
+
+
+def test_a_player_counted_out_adds_nothing() -> None:
+    samples = playoff_samples([run(*FOUR_ROUNDS)] * 20)
+    injured = player("KC WR", "WR")
+    per_game = {injured: with_injury(pts(20.0), "IR", returning=False)}
+
+    [result] = simulate_picks(Platform.DRAFTKINGS, [], [injured], per_game, samples, seed=1)
+
+    assert (result.points, result.counted, result.ruled_out) == (0.0, 0.0, True)
 
 
 def test_a_candidate_whose_team_never_plays_adds_nothing() -> None:
