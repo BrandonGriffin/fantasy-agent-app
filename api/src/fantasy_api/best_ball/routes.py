@@ -10,7 +10,12 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 
 from fantasy_api.best_ball import combos
-from fantasy_api.best_ball.draft_store import DraftLoad, DraftStore, FieldOwnership
+from fantasy_api.best_ball.draft_store import (
+    DraftLoad,
+    DraftStore,
+    FieldOwnership,
+    SuggestionLog,
+)
 from fantasy_api.best_ball.lineup_sim import (
     PlayerPoints,
     PlayerSim,
@@ -350,7 +355,7 @@ async def playoff_suggestions(
     With simulation_weight above 0, the top SIMULATED suggestions are re-ranked by lineup
     simulations run on the same odds; if ESPN can't be read, they're left as they are. Points
     per game blend Sleeper's stats for this season with an ADP guess, or use the guess alone
-    if Sleeper can't be read.
+    if Sleeper can't be read. Every request is saved to the suggestion log with its response.
     """
 
     excluded = _excluded_teams(body.exclude)
@@ -407,7 +412,7 @@ async def playoff_suggestions(
         ranked = with_simulation(ranked, simulations, body.simulation_weight, body.can_wait_factor)
         simulation_runs = playoffs.runs
         stats_through_week = season.through_week if season else None
-    return SuggestionsResponse(
+    response = SuggestionsResponse(
         fetched_at=cached.fetched_at,
         unknown=[name for name in [*picks, *taken] if sheet.player_key(name) not in players],
         suggestions=_with_ownership(
@@ -421,6 +426,17 @@ async def playoff_suggestions(
         simulation_runs=simulation_runs,
         stats_through_week=stats_through_week,
     )
+    store.log_suggestions(
+        SuggestionLog(
+            logged_at=datetime.now(UTC),
+            platform=body.platform,
+            contest_key=body.contest_key,
+            roster_size=len(picks),
+            request=body.model_dump_json(),
+            response=response.model_dump_json(),
+        )
+    )
+    return response
 
 
 async def _season_stats(cache: RefreshableCache[SeasonStats]) -> SeasonStats | None:

@@ -11,6 +11,7 @@ from fantasy_api.best_ball.draft_store import (
     FieldOwnership,
     MemoryDraftStore,
     SqliteDraftStore,
+    SuggestionLog,
 )
 from fantasy_api.best_ball.models import LiveDraft, LivePick
 from fantasy_api.best_ball.ownership import OwnershipSnapshot
@@ -49,6 +50,17 @@ def sqlite_store(tmp_path: Path) -> DraftStore:
 
 def memory_store(tmp_path: Path) -> DraftStore:
     return MemoryDraftStore()
+
+
+def suggestion_log(roster_size: int, logged_at: datetime = EARLY) -> SuggestionLog:
+    return SuggestionLog(
+        logged_at=logged_at,
+        platform="DraftKings",
+        contest_key="100000101",
+        roster_size=roster_size,
+        request='{"picks": []}',
+        response='{"suggestions": []}',
+    )
 
 
 STORES = [pytest.param(memory_store, id="memory"), pytest.param(sqlite_store, id="sqlite")]
@@ -200,3 +212,45 @@ def test_sqlite_creates_the_database_folder(tmp_path: Path) -> None:
     SqliteDraftStore(path)
 
     assert path.exists()
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_suggestion_logs_come_back_oldest_first(new_store: StoreFactory, tmp_path: Path) -> None:
+    store = new_store(tmp_path)
+    store.log_suggestions(suggestion_log(0))
+    store.log_suggestions(suggestion_log(1, LATER))
+
+    assert store.suggestion_logs() == [suggestion_log(0), suggestion_log(1, LATER)]
+
+
+def test_sqlite_keeps_suggestion_logs_across_restarts(tmp_path: Path) -> None:
+    path = tmp_path / "drafts.sqlite3"
+    SqliteDraftStore(path).log_suggestions(suggestion_log(2))
+
+    assert SqliteDraftStore(path).suggestion_logs() == [suggestion_log(2)]
+
+
+def test_sqlite_adds_the_suggestion_log_to_an_older_database(tmp_path: Path) -> None:
+    path = tmp_path / "drafts.sqlite3"
+    SqliteDraftStore(path)
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE suggestion_log")
+        db.execute("PRAGMA user_version = 1")
+
+    store = SqliteDraftStore(path)
+    store.log_suggestions(suggestion_log(0))
+
+    assert store.suggestion_logs() == [suggestion_log(0)]
+
+
+def test_a_failed_suggestion_log_write_is_dropped_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "drafts.sqlite3"
+    store = SqliteDraftStore(path)
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE suggestion_log")
+
+    store.log_suggestions(suggestion_log(0))
+
+    assert "could not save a suggestion log" in caplog.text

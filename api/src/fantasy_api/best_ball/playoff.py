@@ -149,6 +149,12 @@ class SuggestionsRequest(BaseModel):
         description="How much simulated playoff lineups count: each top suggestion's points "
         "added, relative to the most any adds, count this many times. 0 skips the simulation.",
     )
+    contest_key: str | None = Field(
+        default=None,
+        pattern=r"^\d+$",
+        description="The DraftKings draft the picks were loaded from, saved with the "
+        "suggestion log so it can be matched to the pick made.",
+    )
 
 
 def score_weights(body: SuggestionsRequest) -> ScoreWeights:
