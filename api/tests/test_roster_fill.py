@@ -9,6 +9,8 @@ from fantasy_api.best_ball.models import LiveDraft, LivePick
 from fantasy_api.best_ball.roster_fill import (
     NoRosterBlockError,
     RosterFiller,
+    league_names,
+    match_league,
     plan_roster_fill,
 )
 from fantasy_api.sources.sheets_api import SheetsAuth
@@ -131,6 +133,89 @@ def test_plan_fails_when_every_block_is_used() -> None:
         plan_roster_fill(rows, "100000102", DRAFT, league_name=None, today=TODAY)
 
 
+PLAY_ACTION = "400K Play-Action [20 Entry Max]"
+NICKEL = "100K Nickel [10 Entry Max]"
+DK_PLAY_ACTION = "NFL Best Ball Playoffs $400K Play-Action [20 Entry Max]"
+
+
+def test_plan_names_the_league_from_your_list_and_copies_its_fee() -> None:
+    rows = (
+        block({**CLAIMED, "League Name": PLAY_ACTION, "Entry Fee": "$2.00"}, ["Someone"])
+        + block(
+            {
+                **CLAIMED,
+                "League ID (Required)": "100000103",
+                "League Name": NICKEL,
+                "Entry Fee": "$5.00",
+            },
+            ["Someone"],
+        )
+        + block(
+            {
+                **CLAIMED,
+                "League ID (Required)": "100000104",
+                "League Name": PLAY_ACTION,
+                "Entry Fee": "$3.00",
+            },
+            ["Someone"],
+        )
+        + block()
+    )
+
+    plan = plan_roster_fill(
+        rows,
+        "100000102",
+        DRAFT,
+        league_name=DK_PLAY_ACTION,
+        today=TODAY,
+        league_names=[PLAY_ACTION, NICKEL],
+    )
+
+    assert plan.cells["B68"] == PLAY_ACTION
+    assert plan.cells["B69"] == "$3.00"
+
+
+def test_plan_keeps_draftkings_name_and_no_fee_when_nothing_on_your_list_matches() -> None:
+    plan = plan_roster_fill(
+        block(), "100000101", DRAFT, league_name=DK_PLAY_ACTION, today=TODAY, league_names=[NICKEL]
+    )
+
+    assert plan.cells["B5"] == DK_PLAY_ACTION
+    assert "B6" not in plan.cells
+
+
+@pytest.mark.parametrize(
+    ("tournament", "expected"),
+    [
+        (DK_PLAY_ACTION, PLAY_ACTION),
+        ("$400K PLAY ACTION [20 entry max]", PLAY_ACTION),
+        ("NFL $100K Nickel [10 Entry Max]", NICKEL),
+        ("NFL $400K Play-Action [150 Entry Max]", None),
+        ("", None),
+    ],
+)
+def test_a_list_name_matches_when_all_its_words_are_in_draftkings_name(
+    tournament: str, expected: str | None
+) -> None:
+    assert match_league(tournament, [PLAY_ACTION, NICKEL, ""]) == expected
+
+
+def test_the_most_specific_list_name_wins() -> None:
+    assert match_league(DK_PLAY_ACTION, ["Play-Action", PLAY_ACTION]) == PLAY_ACTION
+
+
+def test_league_names_are_column_e_below_the_header() -> None:
+    lists = [
+        ["Tutorial", "", "Fantasy Platform", "League Type", "League Name"],
+        ["", "", "DraftKings", "Playoff", PLAY_ACTION],
+        ["", "", "Underdog", "", NICKEL],
+        ["", "", "", "", ""],
+        ["", ""],
+    ]
+
+    assert league_names(lists) == [PLAY_ACTION, NICKEL]
+
+
 class ValidCredentials:
     valid = True
     token: str | None = "test-token"
@@ -154,17 +239,22 @@ async def test_filler_reads_rosters_then_writes_the_planned_cells() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
-            return httpx.Response(200, json={"valueRanges": [{"values": block(CLAIMED)}]})
+            ranges = [
+                {"values": block(CLAIMED)},
+                {"values": [["", "", "", "", "League Name"], ["", "", "", "", PLAY_ACTION]]},
+            ]
+            return httpx.Response(200, json={"valueRanges": ranges})
         writes.append(json.loads(request.content))
         return httpx.Response(200, json={})
 
-    fill = await filler_with(handler).fill("100000101", DRAFT, None)
+    fill = await filler_with(handler).fill("100000101", DRAFT, DK_PLAY_ACTION)
 
     assert fill.error is None
     assert fill.sheet_row == 1
-    assert fill.written == 6
+    assert fill.written == 7
     [body] = writes
     assert {"range": "'Rosters'!E2", "values": [["Josh Allen"]]} in body["data"]
+    assert {"range": "'Rosters'!B5", "values": [[PLAY_ACTION]]} in body["data"]
 
 
 @pytest.mark.anyio
@@ -181,7 +271,7 @@ async def test_filler_skips_the_write_when_nothing_is_new() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         methods.append(request.method)
         values = block(meta, ["Josh Allen", "Travis Kelce"])
-        return httpx.Response(200, json={"valueRanges": [{"values": values}]})
+        return httpx.Response(200, json={"valueRanges": [{"values": values}, {"values": []}]})
 
     fill = await filler_with(handler).fill("100000101", DRAFT, None)
 
@@ -193,7 +283,8 @@ async def test_filler_skips_the_write_when_nothing_is_new() -> None:
 async def test_filler_reports_sheet_errors_instead_of_raising() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
-            return httpx.Response(200, json={"valueRanges": [{"values": block()}]})
+            ranges = [{"values": block()}, {"values": []}]
+            return httpx.Response(200, json={"valueRanges": ranges})
         return httpx.Response(403, json={"error": {"message": "no permission"}})
 
     fill = await filler_with(handler).fill("100000101", DRAFT, None)
