@@ -3,8 +3,14 @@
 A draft's block is the one whose League ID is the contest key; a new draft claims the first
 unused block. Only blank cells are written, so anything typed by hand is never overwritten,
 and loading the same draft again only adds the picks made since.
+
+The League Name is your name for the league from the Lists tab (column E): the one whose
+words all appear in DraftKings' tournament name, ignoring case and punctuation, the longest
+if several do. Without a match it's DraftKings' name. The Entry Fee is copied from your
+latest other block with the same League Name, since DraftKings' contest list has no fee.
 """
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -18,6 +24,8 @@ from fantasy_api.sources.google_sheet import BLOCK_SIZE, PLAYOFF_ROSTERS, SheetE
 from fantasy_api.sources.sheets_api import SheetsAuth, fetch_tabs, update_cells
 
 DRAFT_URL = "https://www.draftkings.com/draft/snake/{contest_key}"
+LISTS_TAB = "Lists"
+LEAGUE_NAMES_COLUMN = 4  # E
 
 _LABELS = PLAYOFF_ROSTERS.meta_labels
 _COLUMNS = PLAYOFF_ROSTERS.columns or {}
@@ -25,6 +33,8 @@ _VALUE = _COLUMNS["Metadata"]
 _NAME = _COLUMNS["Player Name"]
 _LEAGUE_ID_ROW = _LABELS.index("League ID (Required)") + 1
 _PLATFORM_ROW = _LABELS.index("Fantasy Platform") + 1
+_LEAGUE_NAME_ROW = _LABELS.index("League Name") + 1
+_ENTRY_FEE_ROW = _LABELS.index("Entry Fee") + 1
 
 
 class NoRosterBlockError(SheetError):
@@ -44,14 +54,18 @@ def plan_roster_fill(
     *,
     league_name: str | None,
     today: date,
+    league_names: Sequence[str] = (),
 ) -> RosterFillPlan:
-    """The blank cells of the draft's block to fill, from what DraftKings knows about it."""
+    """The blank cells of the draft's block to fill, from what DraftKings knows about it
+    and your names for its leagues."""
     start = _block_start(rows, contest_key)
+    name = (match_league(league_name, league_names) or league_name) if league_name else None
     meta = {
         "Fantasy Platform": "DraftKings",
         "League ID (Required)": contest_key,
         "League Type": "Playoff",
-        "League Name": league_name or "",
+        "League Name": name or "",
+        "Entry Fee": (entry_fee(rows, name, start) or "") if name else "",
         "Draft Start Date": f"{today.month}/{today.day}/{today.year}",
         "Draft Pick": str(_first_pick(draft) or ""),
         "Draft URL": DRAFT_URL.format(contest_key=contest_key),
@@ -68,6 +82,33 @@ def plan_roster_fill(
             cells[_a1(row, _NAME)] = pick.name
 
     return RosterFillPlan(sheet_row=start + 1, cells=cells)
+
+
+def league_names(lists: Sequence[Sequence[str]]) -> list[str]:
+    """The Lists tab's league names, column E below its header."""
+    return [name for row in lists[1:] if (name := _cell([row], 0, LEAGUE_NAMES_COLUMN))]
+
+
+def match_league(tournament_name: str, names: Sequence[str]) -> str | None:
+    """Your name for the league: the longest of names whose words all appear in DraftKings'
+    tournament name; None if none do."""
+    words = set(_words(tournament_name))
+    matches = [name for name in names if _words(name) and set(_words(name)) <= words]
+    return max(matches, key=lambda name: len(_words(name)), default=None)
+
+
+def entry_fee(rows: Sequence[Sequence[str]], league_name: str, skip: int) -> str | None:
+    """The Entry Fee of the last block other than the one at row skip with this League Name."""
+    fee = None
+    for start in range(0, len(rows) - BLOCK_SIZE + 1, BLOCK_SIZE):
+        if start == skip or _cell(rows, start + _LEAGUE_NAME_ROW, _VALUE) != league_name:
+            continue
+        fee = _cell(rows, start + _ENTRY_FEE_ROW, _VALUE) or fee
+    return fee
+
+
+def _words(name: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", name.lower())
 
 
 def _block_start(rows: Sequence[Sequence[str]], contest_key: str) -> int:
@@ -123,9 +164,16 @@ class RosterFiller:
                 self._auth = self._load_auth()
             token = await self._auth.token()
             async with self._new_client() as client:
-                [rows] = await fetch_tabs(client, token, self._spreadsheet_id, [ROSTERS_TAB])
+                rows, lists = await fetch_tabs(
+                    client, token, self._spreadsheet_id, [ROSTERS_TAB, LISTS_TAB]
+                )
                 plan = plan_roster_fill(
-                    rows, contest_key, draft, league_name=league_name, today=self._today()
+                    rows,
+                    contest_key,
+                    draft,
+                    league_name=league_name,
+                    today=self._today(),
+                    league_names=league_names(lists),
                 )
                 if plan.cells:
                     await update_cells(client, token, self._spreadsheet_id, ROSTERS_TAB, plan.cells)
