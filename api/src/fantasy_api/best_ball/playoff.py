@@ -15,6 +15,7 @@ from fantasy_api.best_ball.suggestions import (
     CAN_WAIT_DISCOUNT,
     COMPLETE_BONUS,
     IDEAL_BONUS,
+    NEW_TEAM_DISCOUNT,
     TEAMMATE_DISCOUNT,
     WILD_CARD_BONUS,
     RosterGrid,
@@ -136,6 +137,13 @@ class SuggestionsRequest(BaseModel):
         description="Multiplies the score of a player whose team already has more than 3 "
         "players on the roster, once per player over 3.",
     )
+    new_team_factor: float = Field(
+        default=NEW_TEAM_DISCOUNT,
+        ge=0,
+        le=1,
+        description="Multiplies the score of a player from a team the roster doesn't have "
+        "once it has 4 teams, once per team past 4.",
+    )
     adjustments: dict[str, float] = Field(
         default={},
         description="Points added to teams' ratings and lines for the Super Bowl odds that "
@@ -203,6 +211,7 @@ def score_weights(body: SuggestionsRequest) -> ScoreWeights:
         can_wait_factor=body.can_wait_factor,
         bye_over_cap_factor=body.bye_over_cap_factor,
         teammate_factor=body.teammate_factor,
+        new_team_factor=body.new_team_factor,
     )
 
 

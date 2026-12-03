@@ -11,7 +11,9 @@ from fantasy_api.best_ball.suggestions import (
     BYE_OVER_CAP_DISCOUNT,
     CAN_WAIT_DISCOUNT,
     COMPLETE_BONUS,
+    DEFAULT_WEIGHTS,
     IDEAL_BONUS,
+    NEW_TEAM_DISCOUNT,
     TEAMMATE_DISCOUNT,
     WILD_CARD_BONUS,
     PairImpact,
@@ -523,6 +525,54 @@ def test_teammates_from_other_teams_do_not_count() -> None:
     assert barkley.stack_factor == 1.0
 
 
+ST_BROWN = player("Amon-Ra St. Brown", "WR", "DET", 8.0)
+NACUA = player("Puka Nacua", "WR", "LAR", 10.0)
+FOUR_TEAMS = [MAHOMES, HURTS, SHAKIR, ST_BROWN]
+NO_TEAM_CAP = ScoreWeights(new_team_factor=1.0)
+
+
+def scored(
+    roster: list[PlayerInfo], candidate: PlayerInfo, weights: ScoreWeights = DEFAULT_WEIGHTS
+) -> Suggestion:
+    [suggestion] = suggest_picks(
+        Platform.DRAFTKINGS, roster, [valued(candidate, 10.0)], value_weight=1.0, weights=weights
+    )
+    return suggestion
+
+
+@pytest.mark.parametrize(
+    ("roster", "factor"),
+    [
+        (FOUR_TEAMS[:3], 1.0),
+        (FOUR_TEAMS, NEW_TEAM_DISCOUNT),
+        ([*FOUR_TEAMS, player("Christian McCaffrey", "RB", "SF", 5.0)], NEW_TEAM_DISCOUNT**2),
+    ],
+)
+def test_each_team_past_the_cap_discounts_a_player_from_a_new_team(
+    roster: list[PlayerInfo], factor: float
+) -> None:
+    capped = scored(roster, NACUA)
+    uncapped = scored(roster, NACUA, weights=NO_TEAM_CAP)
+
+    assert capped.teams == len(roster)
+    assert capped.team_factor == pytest.approx(factor)
+    assert capped.score == pytest.approx(uncapped.score * factor)
+
+
+def test_a_player_from_a_team_already_on_the_roster_is_not_discounted() -> None:
+    smith = scored(FOUR_TEAMS, SMITH)
+
+    assert smith.teams == 4
+    assert smith.team_factor == 1.0
+
+
+def test_free_agents_on_the_roster_add_no_team() -> None:
+    nacua = scored([*FOUR_TEAMS[:3], FREE_AGENT], NACUA)
+
+    assert nacua.teams == 3
+    assert nacua.team_factor == 1.0
+
+
 DK_LIMITS = {
     "QB": PositionLimit(min=2, max=2),
     "TE": PositionLimit(min=2, max=2),
@@ -667,6 +717,14 @@ def test_simulation_bonus_is_discounted_for_teammates_like_the_rest_of_the_score
     [player] = with_simulation([stacked], {"Fifth Chief": sim(5.0)}, 2.0)
 
     assert player.score == pytest.approx(2.0 * 0.75)
+
+
+def test_simulation_bonus_is_discounted_for_a_team_past_the_cap() -> None:
+    fifth_team = replace(ranked("Fifth Team", 0.0), team_factor=0.5)
+
+    [player] = with_simulation([fifth_team], {"Fifth Team": sim(5.0)}, 2.0)
+
+    assert player.score == pytest.approx(2.0 * 0.5)
 
 
 def test_the_pod_win_chance_adds_relative_to_the_best_like_the_points() -> None:
