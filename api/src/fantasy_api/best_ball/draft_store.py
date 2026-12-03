@@ -114,6 +114,10 @@ class DraftStore(Protocol):
         never loaded."""
         ...
 
+    def my_picks(self) -> dict[str, list[LivePick]]:
+        """Your picks in each draft loaded here, in pick order."""
+        ...
+
     def finished_picks(self) -> list[tuple[str, int]]:
         """Every pick in the finished drafts loaded here: player name and overall pick."""
         ...
@@ -159,6 +163,12 @@ class MemoryDraftStore:
 
     def contest_picks(self, contest_key: str) -> list[LivePick]:
         return list(self._picks.get(contest_key, []))
+
+    def my_picks(self) -> dict[str, list[LivePick]]:
+        mine = {
+            contest: [pick for pick in picks if pick.mine] for contest, picks in self._picks.items()
+        }
+        return {contest: picks for contest, picks in mine.items() if picks}
 
     def finished_picks(self) -> list[tuple[str, int]]:
         return [
@@ -278,6 +288,26 @@ class SqliteDraftStore:
             )
             for overall, round_number, player, nfl_team, drafter, mine in rows
         ]
+
+    def my_picks(self) -> dict[str, list[LivePick]]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT contest_key, overall, round, player, nfl_team, drafter FROM picks"
+                " WHERE mine = 1 ORDER BY contest_key, overall"
+            ).fetchall()
+        picks: dict[str, list[LivePick]] = {}
+        for contest_key, overall, round_number, player, nfl_team, drafter in rows:
+            picks.setdefault(contest_key, []).append(
+                LivePick(
+                    overall=overall,
+                    round=round_number,
+                    name=player,
+                    nfl_team=nfl_team,
+                    drafter=drafter,
+                    mine=True,
+                )
+            )
+        return picks
 
     def finished_picks(self) -> list[tuple[str, int]]:
         with closing(self._connect()) as db:

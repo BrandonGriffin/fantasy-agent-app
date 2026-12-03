@@ -60,6 +60,7 @@ from fantasy_api.best_ball.combos import (
     positions_by_team,
     unfilled_slots,
 )
+from fantasy_api.best_ball.exposure import overlap_discount
 from fantasy_api.best_ball.lineup_sim import PlayerSim
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.sources.google_sheet import PlayerInfo
@@ -116,6 +117,8 @@ class Suggestion:
     combo: float = 0.0  # his best COMBOS_COUNTED combos' values, before scaling
     teammates: int = 0  # roster players already on his team
     stack_factor: float = 1.0  # what his score is multiplied by for those teammates
+    super_bowl_overlap: float | None = None  # share of your other drafts live in his team's
+    # Super Bowls; None without other drafts or odds
 
 
 def wait_discount(availability: float | None, can_wait_factor: float) -> float:
@@ -426,6 +429,22 @@ def with_simulation(
         bonus *= wait_discount(suggestion.availability, can_wait_factor)
         bonus *= suggestion.stack_factor
         scored.append(replace(suggestion, score=suggestion.score + bonus, simulation=simulation))
+    scored.sort(key=_rank)
+    return scored
+
+
+def with_overlap(
+    ranked: Iterable[Suggestion], overlaps: Mapping[str, float], factor: float
+) -> list[Suggestion]:
+    """The suggestions re-ranked with each score discounted by his team's Super Bowl
+    overlap with your other drafts, keyed by team."""
+    scored = []
+    for suggestion in ranked:
+        overlap = overlaps.get(suggestion.nfl_team)
+        discount = overlap_discount(overlap, factor)
+        scored.append(
+            replace(suggestion, score=suggestion.score * discount, super_bowl_overlap=overlap)
+        )
     scored.sort(key=_rank)
     return scored
 

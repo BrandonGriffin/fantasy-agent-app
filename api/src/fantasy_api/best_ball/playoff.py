@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from fantasy_api import normalize
 from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
+from fantasy_api.best_ball.exposure import SuperBowlExposure
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.best_ball.suggestions import (
     BYE_OVER_CAP_DISCOUNT,
@@ -167,6 +168,14 @@ class SuggestionsRequest(BaseModel):
         "to the best chance any simulated player gives, for a DraftKings draft loaded with its "
         "contest_key. 0 leaves it out of the score.",
     )
+    overlap_factor: float = Field(
+        default=0.5,
+        ge=0,
+        le=1,
+        description="Multiplies the score of a player whose team's Super Bowls every one of "
+        "your other DraftKings drafts is already live in, and in proportion for fewer. 1 "
+        "leaves your other drafts out of the score.",
+    )
     upcoming_picks: list[int] = Field(
         default=[],
         max_length=40,
@@ -210,6 +219,9 @@ class SuggestionsResponse(BaseModel):
     super_bowl_odds_fetched_at: datetime | None  # when the odds weighting combos were read
     simulation_runs: int | None  # playoffs simulated; None when off or ESPN couldn't be read
     pod_opponents: int  # other rosters in the pod simulated for pod win chances; 0 without
+    other_drafts: int  # your other DraftKings drafts the Super Bowl overlap is from; 0 without
+    super_bowl_exposure: list[SuperBowlExposure]  # the likeliest Super Bowls, with how many
+    # of those drafts are live in each
     availability_picks: int  # finished-draft picks the availability odds were fit to; 0 for
     # the defaults
     stats_through_week: int | None  # last week of Sleeper stats simulated; None when ADP alone

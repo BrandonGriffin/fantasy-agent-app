@@ -17,6 +17,7 @@ from fantasy_api.best_ball.draft_store import (
     FieldOwnership,
     SuggestionLog,
 )
+from fantasy_api.best_ball.exposure import exposure, overlaps
 from fantasy_api.best_ball.future_picks import DraftPlan, fill_picks
 from fantasy_api.best_ball.lineup_sim import (
     PlayerPoints,
@@ -37,6 +38,7 @@ from fantasy_api.best_ball.models import (
     LeaderboardsResponse,
     LiveDraft,
     LiveDraftResponse,
+    LivePick,
     Platform,
     SheetFill,
 )
@@ -71,6 +73,7 @@ from fantasy_api.best_ball.suggestions import (
     roster_grid,
     suggest_picks,
     wild_card_lineup,
+    with_overlap,
     with_simulation,
 )
 from fantasy_api.cache import Cached, RefreshableCache
@@ -381,18 +384,19 @@ async def playoff_suggestions(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
 
     cached = await _read_playoff_sheet(cache.get)
+    sheet = cached.value
+    players = sheet.players.get(body.platform, {})
+    others = _other_drafts(body, sheet, players, store)
     forecast_odds = (
         await _super_bowl_odds(odds, adjusted, adjustments)
-        if body.odds_weight > 0 or body.simulation_weight > 0
+        if body.odds_weight > 0 or body.simulation_weight > 0 or others
         else None
     )
     weighting_odds = forecast_odds if body.odds_weight > 0 else None
-    sheet = cached.value
     coverage = _coverage(sheet, excluded)
     picks = _named(body.picks)
     taken = _named(body.taken)
     gone = {sheet.player_key(name) for name in [*picks, *taken]}
-    players = sheet.players.get(body.platform, {})
     roster = [players[key] for key in map(sheet.player_key, picks) if key in players]
     available = [info for key, info in players.items() if key not in gone]
     spread = _adp_spread(body.platform, sheet, players, store)
@@ -455,6 +459,9 @@ async def playoff_suggestions(
         )
         simulation_runs = playoffs.runs
         stats_through_week = season.through_week if season else None
+    super_bowls = forecast_odds.value.odds.super_bowls if forecast_odds and others else {}
+    if super_bowls:
+        ranked = with_overlap(ranked, overlaps(others, super_bowls), body.overlap_factor)
     response = SuggestionsResponse(
         fetched_at=cached.fetched_at,
         unknown=[name for name in [*picks, *taken] if sheet.player_key(name) not in players],
@@ -468,6 +475,8 @@ async def playoff_suggestions(
         super_bowl_odds_fetched_at=weighting_odds.fetched_at if weighting_odds else None,
         simulation_runs=simulation_runs,
         pod_opponents=len(opponents) if simulation_runs is not None else 0,
+        other_drafts=len(others) if super_bowls else 0,
+        super_bowl_exposure=exposure(others, super_bowls),
         stats_through_week=stats_through_week,
         availability_picks=spread.picks,
     )
@@ -593,6 +602,30 @@ def _pod(
         current_pick,
         draft_rounds(body.platform),
     )
+
+
+def _other_drafts(
+    body: SuggestionsRequest,
+    sheet: PlayoffSheet,
+    players: Mapping[str, PlayerInfo],
+    store: DraftStore,
+) -> list[list[str]]:
+    """Your rosters in the other DraftKings drafts loaded here, as their players' NFL
+    teams; none for a draft on another site."""
+    if body.platform != Platform.DRAFTKINGS:
+        return []
+    rosters = []
+    for contest_key, picks in store.my_picks().items():
+        if contest_key == body.contest_key:
+            continue
+        rosters.append([_nfl_team(pick, sheet, players) for pick in picks])
+    return rosters
+
+
+def _nfl_team(pick: LivePick, sheet: PlayoffSheet, players: Mapping[str, PlayerInfo]) -> str:
+    """The sheet's team for the player, so it matches the odds; DraftKings' otherwise."""
+    info = players.get(sheet.player_key(pick.name))
+    return info.nfl_team if info is not None else pick.nfl_team
 
 
 def _later_picks(body: SuggestionsRequest, current_pick: int) -> list[int]:

@@ -92,6 +92,7 @@ export interface Suggestion {
   combo?: number
   teammates?: number
   stack_factor?: number
+  super_bowl_overlap?: number | null
   score: number
   impacts: PairImpact[]
 }
@@ -122,6 +123,7 @@ export interface SuggestionsRequest {
   returning?: string[]
   upcoming_picks?: number[]
   pod_weight?: number
+  overlap_factor?: number
   contest_key?: string
 }
 
@@ -136,8 +138,17 @@ export interface SuggestionsResponse {
   super_bowl_odds_fetched_at: string | null
   simulation_runs: number | null
   pod_opponents?: number
+  other_drafts?: number
+  super_bowl_exposure?: SuperBowlExposure[]
   availability_picks: number
   stats_through_week: number | null
+}
+
+export interface SuperBowlExposure {
+  afc: string
+  nfc: string
+  odds: number
+  rosters: number
 }
 
 export interface RosterSpot {
