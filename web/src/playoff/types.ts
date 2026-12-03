@@ -179,6 +179,7 @@ export interface EnteredDraft {
   contest_key: string
   entry_key: string
   tournament_name: string | null
+  entry_fee: number | null
   draft_group_id: number
   in_sheet: boolean
   state: string | null

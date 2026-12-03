@@ -9,7 +9,12 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from fantasy_api.best_ball.models import EnteredContest, LeaderboardEntry, LivePick
+from fantasy_api.best_ball.models import (
+    EnteredContest,
+    LeaderboardEntry,
+    LivePick,
+    UpcomingContest,
+)
 from fantasy_api.sources import draftkings
 from fantasy_api.sources.draftkings import DraftKingsAuthError, DraftKingsResponseError
 
@@ -204,6 +209,32 @@ def test_parse_live_contests_rejects_unexpected_contests(live: str) -> None:
         draftkings.parse_live_contests(mycontests_page(live), BEST_BALL_DRAFT_GROUPS)
 
 
+def test_parse_upcoming_contests_names_each_draft_with_its_buy_in() -> None:
+    page = load_fixture("draftkings_mycontests.html")
+
+    assert draftkings.parse_upcoming_contests(page) == {
+        "100000101": UpcomingContest(
+            name="NFL Best Ball Playoffs $5K Fixture Cup [20 Entry Max] (Tournament)",
+            entry_fee=3.0,
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        pytest.param("<html><script>var contests = { live: [] };</script></html>", id="no list"),
+        pytest.param(
+            '<html><script>var contests = { upcoming: [{"ContestId": 7}] };</script></html>',
+            id="contest missing fields",
+        ),
+    ],
+)
+def test_parse_upcoming_contests_rejects_unexpected_contests(page: str) -> None:
+    with pytest.raises(DraftKingsResponseError, match="could not read the upcoming contests"):
+        draftkings.parse_upcoming_contests(page)
+
+
 def leaderboard_response(contest_id: str) -> str:
     entry = {"MegaContestKey": contest_id, "Rank": 1, "UserName": "fixture-me", "FantasyPoints": 1}
     return json.dumps({"Leaderboard": [entry]})
@@ -315,13 +346,11 @@ def test_parse_entered_contests_lists_each_contest_with_its_entry_key() -> None:
         EnteredContest(
             contest_key="100000101",
             entry_key="200000101",
-            tournament_name="PO $3 [20]",
             draft_group_id=900003,
         ),
         EnteredContest(
             contest_key="100000102",
             entry_key="200000102",
-            tournament_name=None,
             draft_group_id=900003,
         ),
     ]

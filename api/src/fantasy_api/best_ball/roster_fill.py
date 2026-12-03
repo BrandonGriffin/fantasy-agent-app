@@ -6,8 +6,8 @@ and loading the same draft again only adds the picks made since.
 
 The League Name is your name for the league from the Lists tab (column E): the one whose
 words all appear in DraftKings' tournament name, ignoring case and punctuation, the longest
-if several do. Without a match it's DraftKings' name. The Entry Fee is copied from your
-latest other block with the same League Name, since DraftKings' contest list has no fee.
+if several do. Without a match it's DraftKings' name. The Entry Fee is DraftKings' buy-in,
+or without one it's copied from your latest other block with the same League Name.
 
 DraftKings doesn't say whether a draft is fast or slow, so Draft Speed is set by hand: the
 fill reports it, and set_speed writes it to a draft's block when it's blank.
@@ -64,6 +64,7 @@ def plan_roster_fill(
     league_name: str | None,
     today: date,
     league_names: Sequence[str] = (),
+    entry_fee: float | None = None,
 ) -> RosterFillPlan:
     """The blank cells of the draft's block to fill, from what DraftKings knows about it
     and your names for its leagues."""
@@ -74,7 +75,7 @@ def plan_roster_fill(
         "League ID (Required)": contest_key,
         "League Type": "Playoff",
         "League Name": name or "",
-        "Entry Fee": (entry_fee(rows, name, start) or "") if name else "",
+        "Entry Fee": _fee(entry_fee, rows, name, start),
         "Draft Start Date": f"{today.month}/{today.day}/{today.year}",
         "Draft Pick": str(_first_pick(draft) or ""),
         "Draft URL": DRAFT_URL.format(contest_key=contest_key),
@@ -128,6 +129,14 @@ def entry_fee(rows: Sequence[Sequence[str]], league_name: str, skip: int) -> str
             continue
         fee = _cell(rows, start + _ENTRY_FEE_ROW, _VALUE) or fee
     return fee
+
+
+def _fee(
+    dk_fee: float | None, rows: Sequence[Sequence[str]], league_name: str | None, start: int
+) -> str:
+    if dk_fee is not None:
+        return f"${dk_fee:,.2f}"
+    return (entry_fee(rows, league_name, start) or "") if league_name else ""
 
 
 def _words(name: str) -> list[str]:
@@ -192,7 +201,13 @@ class RosterFiller:
         self._new_client = new_client
         self._today = today
 
-    async def fill(self, contest_key: str, draft: LiveDraft, league_name: str | None) -> SheetFill:
+    async def fill(
+        self,
+        contest_key: str,
+        draft: LiveDraft,
+        league_name: str | None,
+        entry_fee: float | None = None,
+    ) -> SheetFill:
         def plan(tabs: Sequence[Sequence[Sequence[str]]]) -> RosterFillPlan:
             rows, lists = tabs
             return plan_roster_fill(
@@ -202,6 +217,7 @@ class RosterFiller:
                 league_name=league_name,
                 today=self._today(),
                 league_names=league_names(lists),
+                entry_fee=entry_fee,
             )
 
         return await self._write([ROSTERS_TAB, LISTS_TAB], plan)
