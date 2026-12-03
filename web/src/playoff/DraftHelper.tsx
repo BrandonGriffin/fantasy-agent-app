@@ -12,6 +12,7 @@ import type {
   RosterGrid,
   Suggestion,
   SuggestionsResponse,
+  SuperBowlExposure,
 } from './types'
 
 const DRAFT_KEY = 'playoff-draft-in-progress'
@@ -219,6 +220,23 @@ function podReason({ pod_win }: PlayerSim, opponents: number): string | null {
   return `Wins your pod in ${percent(pod_win)} of Wild Card weeks against the other ${opponents} rosters`
 }
 
+function overlapReason(
+  { nfl_team, super_bowl_overlap }: Suggestion,
+  otherDrafts: number,
+  factor: number,
+): string | null {
+  if (super_bowl_overlap == null || super_bowl_overlap === 0 || otherDrafts === 0) return null
+  const discount = 1 - super_bowl_overlap * (1 - factor)
+  return `When ${nfl_team} makes the Super Bowl, ${percent(super_bowl_overlap)} of your other ${otherDrafts} drafts already have 3+ players in it: score × ${discount.toFixed(2)}`
+}
+
+function exposureLine(exposure: SuperBowlExposure[], otherDrafts: number): string {
+  const matchups = exposure.map(
+    ({ afc, nfc, odds, rosters }) => `${afc}–${nfc} ${percent(odds)}: ${rosters}`,
+  )
+  return `Your other ${otherDrafts} drafts with 3+ players in the likeliest Super Bowls: ${matchups.join(' · ')}`
+}
+
 function futureReason({ future }: PlayerSim): string | null {
   if (!future || future.length === 0) return null
   const shown = future
@@ -332,6 +350,7 @@ function DraftHelper({
         can_wait_factor: current.bonuses.canWaitFactor,
         bye_over_cap_factor: current.bonuses.byeOverCapFactor,
         teammate_factor: current.bonuses.teammateFactor,
+        overlap_factor: current.bonuses.overlapFactor,
         ...(current.fromDraftKings && current.contestKey
           ? { contest_key: current.contestKey }
           : {}),
@@ -380,11 +399,14 @@ function DraftHelper({
     const recent = suggestion.simulation ? recentReason(suggestion.simulation) : null
     const future = suggestion.simulation ? futureReason(suggestion.simulation) : null
     const stack = stackReason(suggestion)
+    const otherDrafts = result.status === 'loaded' ? (result.data.other_drafts ?? 0) : 0
+    const overlap = overlapReason(suggestion, otherDrafts, draft.bonuses.overlapFactor)
     const opponents = result.status === 'loaded' ? (result.data.pod_opponents ?? 0) : 0
     const pod = suggestion.simulation ? podReason(suggestion.simulation, opponents) : null
     return [
       ...(suggestion.capped ? [suggestion.capped] : []),
       ...(stack ? [stack] : []),
+      ...(overlap ? [overlap] : []),
       ...(suggestion.simulation ? [simulationReason(suggestion.simulation)] : []),
       ...(pod ? [pod] : []),
       ...(recent ? [recent] : []),
@@ -613,6 +635,11 @@ function DraftHelper({
               {result.data.unknown.length > 0 && (
                 <p className="draft-helper-unknown">
                   {`Not on the ADP tab: ${result.data.unknown.join(', ')}`}
+                </p>
+              )}
+              {(result.data.other_drafts ?? 0) > 0 && result.data.super_bowl_exposure && (
+                <p className="playoff-muted draft-helper-exposure">
+                  {exposureLine(result.data.super_bowl_exposure, result.data.other_drafts ?? 0)}
                 </p>
               )}
               {byes.length > 0 && (

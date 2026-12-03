@@ -333,6 +333,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "combo": 1.5,
         "teammates": 2,
         "stack_factor": 1.0,
+        "super_bowl_overlap": None,
         "score": 1.0,
         "impacts": [
             {
@@ -866,6 +867,36 @@ def test_a_loaded_draft_simulates_each_players_chance_to_win_the_pod() -> None:
     assert all(0 <= s["simulation"]["pod_win"] <= 1 for s in loaded["suggestions"])
     assert typed["pod_opponents"] == 0
     assert all(s["simulation"]["pod_win"] is None for s in typed["suggestions"])
+
+
+def test_your_other_loaded_drafts_discount_players_from_super_bowls_they_cover() -> None:
+    store = MemoryDraftStore()
+    for contest_key, names in [
+        ("100000101", ["Patrick Mahomes", "Travis Kelce", "Xavier Worthy"]),
+        ("100000102", ["Saquon Barkley"]),
+    ]:
+        picks = [
+            LivePick(overall=i, round=1, name=name, nfl_team="KC", drafter="me", mine=True)
+            for i, name in enumerate(names, start=1)
+        ]
+        draft = LiveDraft(
+            state="Completed", next_pick_deadline=None, picks=picks, my_upcoming_picks=[]
+        )
+        store.record_load(
+            DraftLoad(contest_key=contest_key, fetched_at=FETCHED_AT, draft=draft, ownership={})
+        )
+    request = {"platform": "DraftKings", "picks": ["Saquon Barkley"], "contest_key": "100000102"}
+
+    with client_with_sheet(FakeSheet([]), store, odds=kc_phi_favored) as client:
+        body = client.post("/best-ball/playoff/suggestions", json=request).json()
+
+    assert body["other_drafts"] == 1
+    assert body["super_bowl_exposure"] == [
+        {"afc": "BUF", "nfc": "DET", "odds": 0.5, "rosters": 0},
+        {"afc": "KC", "nfc": "PHI", "odds": 0.5, "rosters": 1},
+    ]
+    overlap = {s["nfl_team"]: s["super_bowl_overlap"] for s in body["suggestions"]}
+    assert overlap["PHI"] == 1.0
 
 
 def test_simulation_is_skipped_when_espn_is_down() -> None:

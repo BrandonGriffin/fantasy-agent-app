@@ -283,3 +283,19 @@ def test_contest_picks_are_a_drafts_latest_board_in_pick_order(
         pick(2, "Puka Nacua"),
     ]
     assert store.contest_picks("100000999") == []
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_my_picks_are_each_drafts_picks_of_mine_in_pick_order(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    first = [pick(12, "Puka Nacua", mine=True), pick(1, "Josh Allen", mine=True), pick(2, "X")]
+    store.record_load(load("100000101", EARLY, first, {}))
+    store.record_load(load("100000102", EARLY, [pick(1, "Bijan Robinson")], {}))
+    store.record_load(load("100000103", EARLY, [pick(3, "Ja'Marr Chase", mine=True)], {}))
+
+    assert store.my_picks() == {
+        "100000101": [pick(1, "Josh Allen", mine=True), pick(12, "Puka Nacua", mine=True)],
+        "100000103": [pick(3, "Ja'Marr Chase", mine=True)],
+    }

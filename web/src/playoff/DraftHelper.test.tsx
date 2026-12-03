@@ -165,6 +165,7 @@ describe('DraftHelper', () => {
       can_wait_factor: 0.5,
       bye_over_cap_factor: 0.8,
       teammate_factor: 0.75,
+      overlap_factor: 0.5,
     })
   })
 
@@ -480,6 +481,40 @@ describe('DraftHelper', () => {
     )
     expect(second).toHaveTextContent('–')
     expect(screen.getByText(/outscores the other 5 rosters in your draft/)).toBeInTheDocument()
+  })
+
+  it('shows how your other drafts cover each Super Bowl and discounts overlap', async () => {
+    const [smith, hurts] = RESPONSE.suggestions
+    stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        other_drafts: 4,
+        super_bowl_exposure: [
+          { afc: 'KC', nfc: 'PHI', odds: 0.18, rosters: 3 },
+          { afc: 'BUF', nfc: 'DET', odds: 0.12, rosters: 0 },
+        ],
+        suggestions: [
+          { ...smith, super_bowl_overlap: 0.6 },
+          { ...hurts, super_bowl_overlap: null },
+        ],
+      }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const [, , why] = within(table).getAllByRole('row')
+    expect(why).toHaveTextContent(
+      `When ${smith.nfl_team} makes the Super Bowl, 60% of your other 4 drafts already have 3+ players in it: score × 0.70`,
+    )
+    expect(within(table).getAllByText(/makes the Super Bowl/)).toHaveLength(1)
+    expect(
+      screen.getByText(
+        'Your other 4 drafts with 3+ players in the likeliest Super Bowls: KC–PHI 18%: 3 · BUF–DET 12%: 0',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('leaves out the pod column without a loaded draft', async () => {

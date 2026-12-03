@@ -27,6 +27,7 @@ from fantasy_api.best_ball.suggestions import (
     roster_grid,
     suggest_picks,
     wild_card_lineup,
+    with_overlap,
     with_simulation,
 )
 from fantasy_api.sources.google_sheet import PlayerInfo
@@ -687,6 +688,22 @@ def test_a_zero_pod_weight_leaves_the_pod_out_of_the_score() -> None:
     )
 
     assert player.score == pytest.approx(1.0)
+
+
+def test_overlap_with_your_other_drafts_discounts_the_score_and_reranks() -> None:
+    covered = ranked("Covered", 1.0)
+    uncovered = replace(ranked("Uncovered", 0.8), nfl_team="DET")
+    unknown = replace(ranked("Unknown", 0.5), nfl_team="NYG")
+
+    result = with_overlap([covered, uncovered, unknown], {"KC": 0.8, "DET": 0.0}, 0.5)
+
+    assert [s.name for s in result] == ["Uncovered", "Covered", "Unknown"]
+    scores = by_name(result)
+    assert scores["Covered"].score == pytest.approx(1.0 * (1 - 0.8 * 0.5))
+    assert scores["Covered"].super_bowl_overlap == 0.8
+    assert scores["Uncovered"].score == pytest.approx(0.8)
+    assert scores["Unknown"].score == 0.5
+    assert scores["Unknown"].super_bowl_overlap is None
 
 
 def test_simulation_never_takes_points_away() -> None:

@@ -5,6 +5,7 @@ export interface Bonuses {
   canWaitFactor: number
   byeOverCapFactor: number
   teammateFactor: number
+  overlapFactor: number
 }
 
 export const DEFAULT_BONUSES: Bonuses = {
@@ -14,6 +15,7 @@ export const DEFAULT_BONUSES: Bonuses = {
   canWaitFactor: 0.5,
   byeOverCapFactor: 0.8,
   teammateFactor: 0.75,
+  overlapFactor: 0.5,
 }
 
 interface BonusSlider {
@@ -51,6 +53,13 @@ export const BONUS_SLIDERS: BonusSlider[] = [
   {
     key: 'teammateFactor',
     label: 'Each player past 3 from one team',
+    max: 1,
+    step: 0.05,
+    factor: true,
+  },
+  {
+    key: 'overlapFactor',
+    label: 'Super Bowls your other drafts already cover',
     max: 1,
     step: 0.05,
     factor: true,
