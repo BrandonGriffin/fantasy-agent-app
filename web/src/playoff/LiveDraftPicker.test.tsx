@@ -249,6 +249,46 @@ describe('LiveDraftPicker', () => {
     expect(await screen.findByText('Sheet: filled 3 cells at row 22')).toBeInTheDocument()
   })
 
+  it('asks whether a draft is fast or slow and saves the answer', async () => {
+    const fetch = stubApi()
+    fetch.mockImplementation(async (input: string, init?: RequestInit) => {
+      if (input === '/best-ball/drafts?live=true') return Response.json(DRAFTS)
+      if (input === '/best-ball/drafts/100000102/speed' && init?.method === 'PUT') {
+        return Response.json({ sheet_row: 22, written: 1, error: null, draft_speed: 'Slow' })
+      }
+      if (input.startsWith('/best-ball/drafts/')) return Response.json(LIVE)
+      return Response.json(SUGGESTIONS)
+    })
+    render(<DraftHelper excluded={[]} />)
+    const fresh = await loadDrafts()
+    fireEvent.click(within(fresh).getByRole('button', { name: 'PO $3 [20] · 100000102' }))
+
+    const speed = await screen.findByRole('group', { name: 'Draft speed' })
+    fireEvent.click(within(speed).getByRole('button', { name: 'Slow' }))
+
+    expect(await screen.findByText('Sheet: filled 3 cells at row 22 · Slow')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Draft speed' })).not.toBeInTheDocument()
+    const put = fetch.mock.calls.find(([url]) => url === '/best-ball/drafts/100000102/speed')
+    expect(put?.[1]?.body).toBe(JSON.stringify({ speed: 'Slow' }))
+  })
+
+  it('does not ask about speed when the sheet already has it', async () => {
+    const fetch = stubApi()
+    fetch.mockImplementation(async (input: string) => {
+      if (input === '/best-ball/drafts?live=true') return Response.json(DRAFTS)
+      if (input.startsWith('/best-ball/drafts/')) {
+        return Response.json({ ...LIVE, sheet: { ...LIVE.sheet, draft_speed: 'Fast' } })
+      }
+      return Response.json(SUGGESTIONS)
+    })
+    render(<DraftHelper excluded={[]} />)
+    const fresh = await loadDrafts()
+    fireEvent.click(within(fresh).getByRole('button', { name: 'PO $3 [20] · 100000102' }))
+
+    expect(await screen.findByText('Sheet: filled 3 cells at row 22 · Fast')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Draft speed' })).not.toBeInTheDocument()
+  })
+
   it('shows why the sheet could not be filled', async () => {
     const fetch = stubApi()
     fetch.mockImplementation(async (input: string) => {

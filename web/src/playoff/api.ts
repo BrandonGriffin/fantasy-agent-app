@@ -1,8 +1,10 @@
 import type {
+  DraftSpeed,
   DraftsResponse,
   LiveDraftResponse,
   PlayoffCombos,
   PlayoffOdds,
+  SheetFill,
   SuggestionsRequest,
   SuggestionsResponse,
 } from './types'
@@ -37,6 +39,15 @@ export async function fetchPlayoffCombos(excluded: readonly string[]): Promise<P
   const query = params.size > 0 ? `?${params}` : ''
   const response = await request(`/best-ball/playoff/combos${query}`)
   return (await response.json()) as PlayoffCombos
+}
+
+export async function setDraftSpeed(contestKey: string, speed: DraftSpeed): Promise<SheetFill> {
+  const response = await request(`/best-ball/drafts/${contestKey}/speed`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ speed }),
+  })
+  return (await response.json()) as SheetFill
 }
 
 export async function refreshPlayoffSheet(): Promise<void> {

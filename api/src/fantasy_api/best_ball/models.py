@@ -87,6 +87,16 @@ class SheetFill(BaseModel):
     sheet_row: int | None  # the block's first sheet row; None when the write failed
     written: int  # cells filled in; cells that already had a value are never changed
     error: str | None
+    draft_speed: str | None = None  # the block's Draft Speed after the write; None if blank
+
+
+class DraftSpeed(StrEnum):
+    FAST = "Fast"
+    SLOW = "Slow"
+
+
+class DraftSpeedRequest(BaseModel):
+    speed: DraftSpeed
 
 
 class LiveDraftResponse(BaseModel):

@@ -32,6 +32,7 @@ from fantasy_api.best_ball.lineup_sim import (
     with_injury,
 )
 from fantasy_api.best_ball.models import (
+    DraftSpeedRequest,
     DraftsResponse,
     EnteredContest,
     EnteredDraft,
@@ -260,6 +261,24 @@ async def live_draft(
     )
     fill = await _fill_sheet(filler, sheet, contest_key, draft, name) if live else None
     return LiveDraftResponse(contest_key=contest_key, entry_key=entry_key, draft=draft, sheet=fill)
+
+
+@router.put("/drafts/{contest_key}/speed")
+async def set_draft_speed(
+    body: DraftSpeedRequest,
+    filler: Annotated[RosterFiller | None, Depends(sheet_filler)],
+    contest_key: Annotated[
+        str, Path(pattern=r"^\d+$", description="The number in the draft room's URL.")
+    ],
+) -> SheetFill:
+    """Marks a draft fast or slow in its Rosters block, if its Draft Speed is blank."""
+    if filler is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The playoff sheet isn't writable: set GOOGLE_SERVICE_ACCOUNT_FILE and "
+            "GOOGLE_SHEET_PLAYOFF_ID",
+        )
+    return await filler.set_speed(contest_key, body.speed)
 
 
 async def _fill_sheet(

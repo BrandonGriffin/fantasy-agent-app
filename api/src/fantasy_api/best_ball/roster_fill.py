@@ -8,6 +8,9 @@ The League Name is your name for the league from the Lists tab (column E): the o
 words all appear in DraftKings' tournament name, ignoring case and punctuation, the longest
 if several do. Without a match it's DraftKings' name. The Entry Fee is copied from your
 latest other block with the same League Name, since DraftKings' contest list has no fee.
+
+DraftKings doesn't say whether a draft is fast or slow, so Draft Speed is set by hand: the
+fill reports it, and set_speed writes it to a draft's block when it's blank.
 """
 
 import re
@@ -17,7 +20,7 @@ from datetime import date
 
 import httpx
 
-from fantasy_api.best_ball.models import LiveDraft, SheetFill
+from fantasy_api.best_ball.models import DraftSpeed, LiveDraft, SheetFill
 from fantasy_api.best_ball.playoff import ROSTERS_TAB
 from fantasy_api.config import Settings
 from fantasy_api.sources.google_sheet import BLOCK_SIZE, PLAYOFF_ROSTERS, SheetError
@@ -35,16 +38,22 @@ _LEAGUE_ID_ROW = _LABELS.index("League ID (Required)") + 1
 _PLATFORM_ROW = _LABELS.index("Fantasy Platform") + 1
 _LEAGUE_NAME_ROW = _LABELS.index("League Name") + 1
 _ENTRY_FEE_ROW = _LABELS.index("Entry Fee") + 1
+_SPEED_ROW = _LABELS.index("Draft Speed") + 1
 
 
 class NoRosterBlockError(SheetError):
     """Every block on the Rosters tab belongs to another draft."""
 
 
+class DraftNotInSheetError(SheetError):
+    """No block on the Rosters tab has the draft's League ID."""
+
+
 @dataclass(frozen=True)
 class RosterFillPlan:
     sheet_row: int  # 1-based row of the block's header
     cells: dict[str, str]  # A1 cell, e.g. "E23" -> value
+    draft_speed: str | None = None  # the block's Draft Speed once written; None if blank
 
 
 def plan_roster_fill(
@@ -81,7 +90,21 @@ def plan_roster_fill(
         if pick.mine and 1 <= pick.round < BLOCK_SIZE and _cell(rows, row, _NAME) == "":
             cells[_a1(row, _NAME)] = pick.name
 
-    return RosterFillPlan(sheet_row=start + 1, cells=cells)
+    return RosterFillPlan(sheet_row=start + 1, cells=cells, draft_speed=_speed(rows, start))
+
+
+def plan_speed(
+    rows: Sequence[Sequence[str]], contest_key: str, speed: DraftSpeed
+) -> RosterFillPlan:
+    """The draft's Draft Speed cell to write, unless it already has one."""
+    start = _own_block(rows, contest_key)
+    if start is None:
+        raise DraftNotInSheetError(f"draft {contest_key} isn't on the Rosters tab; load it first")
+    current = _speed(rows, start)
+    if current is not None:
+        return RosterFillPlan(sheet_row=start + 1, cells={}, draft_speed=current)
+    cell = _a1(start + _SPEED_ROW, _VALUE)
+    return RosterFillPlan(sheet_row=start + 1, cells={cell: speed.value}, draft_speed=speed.value)
 
 
 def league_names(lists: Sequence[Sequence[str]]) -> list[str]:
@@ -113,16 +136,27 @@ def _words(name: str) -> list[str]:
 
 def _block_start(rows: Sequence[Sequence[str]], contest_key: str) -> int:
     """0-based row of the draft's own block, or else of the first unused one."""
-    starts = range(0, len(rows) - BLOCK_SIZE + 1, BLOCK_SIZE)
-    for start in starts:
-        if _cell(rows, start + _LEAGUE_ID_ROW, _VALUE) == contest_key:
-            return start
-    for start in starts:
+    own = _own_block(rows, contest_key)
+    if own is not None:
+        return own
+    for start in range(0, len(rows) - BLOCK_SIZE + 1, BLOCK_SIZE):
         no_platform = _cell(rows, start + _PLATFORM_ROW, _VALUE) == ""
         no_picks = all(_cell(rows, start + r, _NAME) == "" for r in range(1, BLOCK_SIZE))
         if no_platform and no_picks:
             return start
     raise NoRosterBlockError("every Rosters block is in use; add more blocks to the sheet")
+
+
+def _own_block(rows: Sequence[Sequence[str]], contest_key: str) -> int | None:
+    """0-based row of the block whose League ID is the contest key; None if there's none."""
+    for start in range(0, len(rows) - BLOCK_SIZE + 1, BLOCK_SIZE):
+        if _cell(rows, start + _LEAGUE_ID_ROW, _VALUE) == contest_key:
+            return start
+    return None
+
+
+def _speed(rows: Sequence[Sequence[str]], start: int) -> str | None:
+    return _cell(rows, start + _SPEED_ROW, _VALUE) or None
 
 
 def _first_pick(draft: LiveDraft) -> int | None:
@@ -159,27 +193,47 @@ class RosterFiller:
         self._today = today
 
     async def fill(self, contest_key: str, draft: LiveDraft, league_name: str | None) -> SheetFill:
+        def plan(tabs: Sequence[Sequence[Sequence[str]]]) -> RosterFillPlan:
+            rows, lists = tabs
+            return plan_roster_fill(
+                rows,
+                contest_key,
+                draft,
+                league_name=league_name,
+                today=self._today(),
+                league_names=league_names(lists),
+            )
+
+        return await self._write([ROSTERS_TAB, LISTS_TAB], plan)
+
+    async def set_speed(self, contest_key: str, speed: DraftSpeed) -> SheetFill:
+        """Writes the draft's Draft Speed if it's blank; one already there is kept."""
+        return await self._write(
+            [ROSTERS_TAB], lambda tabs: plan_speed(tabs[0], contest_key, speed)
+        )
+
+    async def _write(
+        self,
+        tabs: Sequence[str],
+        plan_for: Callable[[Sequence[Sequence[Sequence[str]]]], RosterFillPlan],
+    ) -> SheetFill:
+        """Reads the tabs, plans the Rosters cells from them and writes any there are."""
         try:
             if self._auth is None:
                 self._auth = self._load_auth()
             token = await self._auth.token()
             async with self._new_client() as client:
-                rows, lists = await fetch_tabs(
-                    client, token, self._spreadsheet_id, [ROSTERS_TAB, LISTS_TAB]
-                )
-                plan = plan_roster_fill(
-                    rows,
-                    contest_key,
-                    draft,
-                    league_name=league_name,
-                    today=self._today(),
-                    league_names=league_names(lists),
-                )
+                plan = plan_for(await fetch_tabs(client, token, self._spreadsheet_id, tabs))
                 if plan.cells:
                     await update_cells(client, token, self._spreadsheet_id, ROSTERS_TAB, plan.cells)
         except SheetError as err:
             return SheetFill(sheet_row=None, written=0, error=str(err))
-        return SheetFill(sheet_row=plan.sheet_row, written=len(plan.cells), error=None)
+        return SheetFill(
+            sheet_row=plan.sheet_row,
+            written=len(plan.cells),
+            error=None,
+            draft_speed=plan.draft_speed,
+        )
 
 
 def roster_filler(settings: Settings) -> RosterFiller | None:
