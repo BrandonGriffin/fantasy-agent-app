@@ -266,3 +266,20 @@ def test_finished_picks_come_only_from_finished_drafts(
     store.record_load(load("100000102", EARLY, [pick(1, "Bijan Robinson")], {}))
 
     assert store.finished_picks() == [("Josh Allen", 1), ("Puka Nacua", 2)]
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_contest_picks_are_a_drafts_latest_board_in_pick_order(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    store.record_load(load("100000101", EARLY, [pick(1, "Josh Allen", mine=True)], {}))
+    later = [pick(2, "Puka Nacua"), pick(1, "Josh Allen", mine=True)]
+    store.record_load(load("100000101", LATER, later, {}))
+    store.record_load(load("100000102", LATER, [pick(1, "Bijan Robinson")], {}))
+
+    assert store.contest_picks("100000101") == [
+        pick(1, "Josh Allen", mine=True),
+        pick(2, "Puka Nacua"),
+    ]
+    assert store.contest_picks("100000999") == []

@@ -39,7 +39,8 @@ starters. Underdog lists receivers as W/T, so its limits are on QB, RB and W/T, 
 With a simulation weight, the top suggestions also get a lineup simulation (see
 lineup_sim), and the points a player would add, relative to the most any of them would,
 count that many times, discounted like the rest of his score by his availability and his
-teammates.
+teammates. So does his pod win chance, relative to the best any of them has, pod_weight
+times.
 """
 
 from collections import Counter
@@ -404,6 +405,7 @@ def with_simulation(
     simulations: Mapping[str, PlayerSim],
     weight: float,
     can_wait_factor: float = CAN_WAIT_DISCOUNT,
+    pod_weight: float = 0.0,
 ) -> list[Suggestion]:
     """The suggestions re-ranked with their lineup simulations, keyed by player name.
 
@@ -411,6 +413,7 @@ def with_simulation(
     player below it pass one in it.
     """
     best = max((simulation.points for simulation in simulations.values()), default=0.0)
+    best_pod = max((s.pod_win or 0.0 for s in simulations.values()), default=0.0)
     scored = []
     for suggestion in ranked:
         simulation = simulations.get(suggestion.name)
@@ -418,6 +421,8 @@ def with_simulation(
             scored.append(suggestion)
             continue
         bonus = weight * max(simulation.points, 0.0) / best if best > 0 else 0.0
+        if best_pod > 0:
+            bonus += pod_weight * (simulation.pod_win or 0.0) / best_pod
         bonus *= wait_discount(suggestion.availability, can_wait_factor)
         bonus *= suggestion.stack_factor
         scored.append(replace(suggestion, score=suggestion.score + bonus, simulation=simulation))

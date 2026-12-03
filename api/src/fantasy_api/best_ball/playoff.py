@@ -159,6 +159,14 @@ class SuggestionsRequest(BaseModel):
         description="How much simulated playoff lineups count: each top suggestion's points "
         "added, relative to the most any adds, count this many times. 0 skips the simulation.",
     )
+    pod_weight: float = Field(
+        default=1.0,
+        ge=0,
+        le=10,
+        description="How much the chance of winning your pod in Wild Card week counts, relative "
+        "to the best chance any simulated player gives, for a DraftKings draft loaded with its "
+        "contest_key. 0 leaves it out of the score.",
+    )
     upcoming_picks: list[int] = Field(
         default=[],
         max_length=40,
@@ -201,6 +209,7 @@ class SuggestionsResponse(BaseModel):
     roster: RosterGrid  # the roster being drafted, by lineup slot and NFL team
     super_bowl_odds_fetched_at: datetime | None  # when the odds weighting combos were read
     simulation_runs: int | None  # playoffs simulated; None when off or ESPN couldn't be read
+    pod_opponents: int  # other rosters in the pod simulated for pod win chances; 0 without
     availability_picks: int  # finished-draft picks the availability odds were fit to; 0 for
     # the defaults
     stats_through_week: int | None  # last week of Sleeper stats simulated; None when ADP alone

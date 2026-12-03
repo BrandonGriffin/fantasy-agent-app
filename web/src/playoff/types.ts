@@ -71,6 +71,7 @@ export interface PlayerSim {
   recent?: RecentForm | null
   ruled_out?: boolean
   future?: FuturePick[]
+  pod_win?: number | null
 }
 
 export interface Suggestion {
@@ -120,6 +121,7 @@ export interface SuggestionsRequest {
   teammate_factor?: number
   returning?: string[]
   upcoming_picks?: number[]
+  pod_weight?: number
   contest_key?: string
 }
 
@@ -133,6 +135,7 @@ export interface SuggestionsResponse {
   roster: RosterGrid
   super_bowl_odds_fetched_at: string | null
   simulation_runs: number | null
+  pod_opponents?: number
   availability_picks: number
   stats_through_week: number | null
 }

@@ -157,6 +157,7 @@ describe('DraftHelper', () => {
       adjustments: {},
       position_limits: DEFAULT_LIMITS.Underdog,
       simulation_weight: 1,
+      pod_weight: 1,
       returning: [],
       complete_bonus: 1,
       ideal_bonus: 0.5,
@@ -442,6 +443,54 @@ describe('DraftHelper', () => {
     const table = await screen.findByRole('table', { name: 'Suggested picks' })
     const [, , why] = within(table).getAllByRole('row')
     expect(why).toHaveTextContent(`You already have 4 ${smith.nfl_team} players: score × 0.75`)
+  })
+
+  it('shows each player’s chance to win the pod for a loaded draft', async () => {
+    const [smith, hurts] = RESPONSE.suggestions
+    const simulation = {
+      points: 12.34,
+      counted: 0.62,
+      games: 2.4,
+      per_game: 14.26,
+      season_games: 11,
+      injury_status: null,
+    }
+    stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        simulation_runs: 2000,
+        pod_opponents: 5,
+        suggestions: [
+          { ...smith, simulation: { ...simulation, pod_win: 0.31 } },
+          { ...hurts, simulation: { ...simulation, pod_win: null } },
+        ],
+      }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const [header, first, why, second] = within(table).getAllByRole('row')
+    expect(header).toHaveTextContent('Pod')
+    expect(first).toHaveTextContent('31%')
+    expect(why).toHaveTextContent(
+      'Wins your pod in 31% of Wild Card weeks against the other 5 rosters',
+    )
+    expect(second).toHaveTextContent('–')
+    expect(screen.getByText(/outscores the other 5 rosters in your draft/)).toBeInTheDocument()
+  })
+
+  it('leaves out the pod column without a loaded draft', async () => {
+    stubSuggestions(async () => Response.json({ ...RESPONSE, simulation_runs: 2000 }))
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    expect(within(table).getAllByRole('row')[0]).not.toHaveTextContent('Pod')
   })
 
   it('says when an injured player is counted out, and sends who is coming back', async () => {

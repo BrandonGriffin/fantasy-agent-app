@@ -369,3 +369,42 @@ def test_without_fills_a_candidate_is_scored_on_the_roster_as_it_is() -> None:
 
     assert plain == empty
     assert plain.future == ()
+
+
+def test_a_roster_wins_the_pod_when_nobody_else_can_score() -> None:
+    samples = playoff_samples([run(*FOUR_ROUNDS)] * 50)
+    roster, candidate = [player("QB", "QB")], player("RB", "RB")
+    benched = player("Benched", "WR", team="")
+    means = {roster[0]: pts(15.0), candidate: pts(15.0), benched: pts(15.0)}
+
+    [result] = simulate_picks(
+        Platform.DRAFTKINGS, roster, [candidate], means, samples, seed=1, pods=[[[benched]]]
+    )
+
+    assert result.pod_win == 1.0
+
+
+def test_only_wild_card_week_decides_the_pod() -> None:
+    samples = playoff_samples([run("PHI", ("KC", "PHI"), ("KC", "PHI"), ("KC", "PHI"))] * 400)
+    on_bye, playing = player("Bye Back", "RB", team="KC"), player("Wild Card Back", "RB", "PHI")
+    rival = player("Rival", "RB", team="PHI")
+    means = {info: pts(15.0) for info in [on_bye, playing, rival]}
+
+    bye, wild_card = simulate_picks(
+        Platform.DRAFTKINGS, [], [on_bye, playing], means, samples, 1, pods=[[[rival]]] * 2
+    )
+
+    assert bye.pod_win == 0.0
+    assert wild_card.pod_win is not None
+    assert 0.35 < wild_card.pod_win < 0.65
+
+
+def test_without_a_pod_there_is_no_pod_win_chance() -> None:
+    samples = playoff_samples([run(*FOUR_ROUNDS)] * 20)
+    candidate = player("RB", "RB")
+
+    [result] = simulate_picks(
+        Platform.DRAFTKINGS, [], [candidate], {candidate: pts(10.0)}, samples, seed=1
+    )
+
+    assert result.pod_win is None
