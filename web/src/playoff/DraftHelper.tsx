@@ -22,6 +22,8 @@ const MAX_VALUE_WEIGHT = 3
 const DEFAULT_ODDS_WEIGHT = 1
 const DEFAULT_SIMULATION_WEIGHT = 1
 const MAX_SIMULATION_WEIGHT = 3
+const DEFAULT_POD_WEIGHT = 1
+const MAX_POD_WEIGHT = 3
 const FORM_ID = 'draft-helper-form'
 const FILTERS: Record<Platform, string[]> = {
   DraftKings: ['All', ...POSITIONS.DraftKings],
@@ -41,6 +43,7 @@ interface Draft {
   laterPick: string
   returning: string
   simulationWeight: number
+  podWeight: number
   bonuses: Bonuses
 }
 
@@ -56,6 +59,7 @@ const EMPTY_DRAFT: Draft = {
   laterPick: '',
   returning: '',
   simulationWeight: DEFAULT_SIMULATION_WEIGHT,
+  podWeight: DEFAULT_POD_WEIGHT,
   bonuses: DEFAULT_BONUSES,
 }
 
@@ -63,6 +67,7 @@ const DEFAULT_WEIGHTS = {
   valueWeight: DEFAULT_VALUE_WEIGHT,
   oddsWeight: DEFAULT_ODDS_WEIGHT,
   simulationWeight: DEFAULT_SIMULATION_WEIGHT,
+  podWeight: DEFAULT_POD_WEIGHT,
   bonuses: DEFAULT_BONUSES,
 }
 
@@ -88,6 +93,7 @@ function loadDraft(): Draft {
       laterPick,
       returning,
       simulationWeight,
+      podWeight,
       simulate,
       bonuses,
     } = saved as Partial<Record<keyof Draft | 'simulate', unknown>>
@@ -118,6 +124,10 @@ function loadDraft(): Draft {
           : simulate === false
             ? 0
             : DEFAULT_SIMULATION_WEIGHT,
+      podWeight:
+        typeof podWeight === 'number' && podWeight >= 0 && podWeight <= MAX_POD_WEIGHT
+          ? podWeight
+          : DEFAULT_POD_WEIGHT,
       bonuses: loadBonuses(bonuses),
     }
   } catch {
@@ -202,6 +212,11 @@ function simulationReason(simulation: PlayerSim): string {
       ? [ruled_out ? `${injury_status}: counted as out for the playoffs` : injury_status]
       : []),
   ].join(' · ')
+}
+
+function podReason({ pod_win }: PlayerSim, opponents: number): string | null {
+  if (pod_win == null) return null
+  return `Wins your pod in ${percent(pod_win)} of Wild Card weeks against the other ${opponents} rosters`
 }
 
 function futureReason({ future }: PlayerSim): string | null {
@@ -309,6 +324,7 @@ function DraftHelper({
         later_pick: pickNumber(current.laterPick),
         position_limits: limits[current.platform],
         simulation_weight: current.simulationWeight,
+        pod_weight: current.podWeight,
         returning: lines(current.returning),
         complete_bonus: current.bonuses.completeBonus,
         ideal_bonus: current.bonuses.idealBonus,
@@ -364,10 +380,13 @@ function DraftHelper({
     const recent = suggestion.simulation ? recentReason(suggestion.simulation) : null
     const future = suggestion.simulation ? futureReason(suggestion.simulation) : null
     const stack = stackReason(suggestion)
+    const opponents = result.status === 'loaded' ? (result.data.pod_opponents ?? 0) : 0
+    const pod = suggestion.simulation ? podReason(suggestion.simulation, opponents) : null
     return [
       ...(suggestion.capped ? [suggestion.capped] : []),
       ...(stack ? [stack] : []),
       ...(suggestion.simulation ? [simulationReason(suggestion.simulation)] : []),
+      ...(pod ? [pod] : []),
       ...(recent ? [recent] : []),
       ...(matchups ? [matchups] : []),
       ...(future ? [future] : []),
@@ -385,7 +404,8 @@ function DraftHelper({
       : []
   const top = shown.find((suggestion) => suggestion.capped === null) ?? shown[0]
   const simulated = result.status === 'loaded' && result.data.simulation_runs !== null
-  const columns = simulated ? 9 : 7
+  const podded = simulated && (result.data.pod_opponents ?? 0) > 0
+  const columns = 7 + (simulated ? 2 : 0) + (podded ? 1 : 0)
 
   return (
     <section className="draft-helper" aria-labelledby="draft-helper-heading">
@@ -511,6 +531,21 @@ function DraftHelper({
                   <span>lean on them</span>
                 </span>
               </label>
+              <label>
+                Winning your pod (Wild Card week)
+                <input
+                  type="range"
+                  min={0}
+                  max={MAX_POD_WEIGHT}
+                  step={0.25}
+                  value={draft.podWeight}
+                  onChange={(event) => update({ podWeight: Number(event.target.value) })}
+                />
+                <span className="range-ends">
+                  <span>ignore</span>
+                  <span>lean on it</span>
+                </span>
+              </label>
               <p className="weighting-subheading">Bonuses and discounts</p>
               {BONUS_SLIDERS.map(({ key, label, max, step, factor }) => (
                 <label key={key}>
@@ -611,6 +646,13 @@ function DraftHelper({
                           </th>
                         </>
                       )}
+                      {podded && (
+                        <th scope="col">
+                          <abbr title="Chance your finished roster wins your pod in Wild Card week">
+                            Pod
+                          </abbr>
+                        </th>
+                      )}
                       <th scope="col">DK own</th>
                       <th scope="col">Field</th>
                       <th scope="col">Mine</th>
@@ -666,6 +708,13 @@ function DraftHelper({
                                 <td>{suggestion.simulation?.points.toFixed(1) ?? '–'}</td>
                               </>
                             )}
+                            {podded && (
+                              <td>
+                                {suggestion.simulation?.pod_win != null
+                                  ? percent(suggestion.simulation.pod_win)
+                                  : '–'}
+                              </td>
+                            )}
                             <td>
                               {suggestion.ownership === null
                                 ? '–'
@@ -704,6 +753,9 @@ function DraftHelper({
                     ? result.data.simulation_runs !== null
                       ? `Lineup and +Pts come from ${result.data.simulation_runs.toLocaleString()} simulated playoffs, with points per game from ${pointsSource(result.data.stats_through_week)}.`
                       : 'Playoff odds unavailable, so lineups were not simulated.'
+                    : null,
+                  podded
+                    ? `Pod is how often your finished roster outscores the other ${result.data.pod_opponents} rosters in your draft in Wild Card week, their remaining picks filled by ADP; bye-team players score nothing that week.`
                     : null,
                   shown.some((suggestion) => suggestion.availability != null)
                     ? availabilitySource(result.data.availability_picks)

@@ -34,6 +34,10 @@ With your later picks filled in (future_picks), each candidate is scored on the 
 roster he'd lead to, against the roster finished without him, so what he adds includes how
 he changes the rest of the draft. Without them, he's scored on the roster as it is.
 
+With the other rosters in your pod (pod), each candidate also gets his pod win chance: the
+share of runs in which his finished roster's Wild Card week lineup outscores every other
+roster's in the same run, ties split. Players on bye teams score nothing that week.
+
 Every candidate is scored against the same runs and the same point draws (common random
 numbers), so the gap between two candidates comes from the players rather than luck in
 their own draws. The draws are seeded from the roster, so the same roster ranks the same.
@@ -127,9 +131,11 @@ class PlayerSim:
     recent: RecentForm | None = None  # his last few games; None for ADP alone
     ruled_out: bool = False  # counted out of the playoffs for his injury
     future: tuple[FuturePick, ...] = ()  # the later picks simulated with him
+    pod_win: float | None = None  # chance his roster wins the pod in Wild Card week
 
 
 type Fill = Sequence[tuple[FuturePick, PlayerInfo]]
+type Pod = Sequence[Sequence[PlayerInfo]]  # the other rosters in the pod
 
 
 @dataclass(frozen=True)
@@ -274,21 +280,24 @@ def simulate_picks(
     seed: int,
     fills: Sequence[Fill] | None = None,
     base_fills: Sequence[Fill] | None = None,
+    pods: Sequence[Pod] | None = None,
 ) -> list[PlayerSim]:
     """What each candidate would add to the roster's best-ball lineups, in candidate order.
 
     With fills, each candidate's roster is finished with his fill and compared with the
-    roster finished with his base fill, the later picks made without him.
+    roster finished with his base fill, the later picks made without him. With pods, the
+    other rosters each candidate's finished roster would face in Wild Card week.
     """
     fills = fills if fills is not None else [()] * len(candidates)
     base_fills = base_fills if base_fills is not None else [()] * len(candidates)
     players = [*roster, *candidates]
     known = set(players)
-    for fill in [*base_fills, *fills]:
-        for _, info in fill:
-            if info not in known:
-                known.add(info)
-                players.append(info)
+    pod_players = (info for pod in pods or () for other in pod for info in other)
+    fill_players = (info for fill in [*base_fills, *fills] for _, info in fill)
+    for info in [*fill_players, *pod_players]:
+        if info not in known:
+            known.add(info)
+            players.append(info)
     index = {info: i for i, info in enumerate(players)}
     team_index = {team: i for i, team in enumerate(samples.teams)}
     columns = [team_index.get(info.nfl_team, -1) for info in players]
@@ -319,12 +328,31 @@ def simulate_picks(
             baselines[without] = totals.sum(axis=1)
         return baselines[without]
 
+    wild_card: dict[tuple[int, ...], npt.NDArray[np.float64]] = {}
+
+    def best_opponent(pod: Pod) -> npt.NDArray[np.float64]:
+        best = np.full(samples.runs, -np.inf)
+        for other in pod:
+            columns_in = tuple(index[info] for info in other)
+            if columns_in not in wild_card:
+                week = points[:, :1, columns_in]
+                lineups = _best_ball(week, [positions[i] for i in columns_in], slots)[0]
+                wild_card[columns_in] = lineups[:, 0]
+            best = np.maximum(best, wild_card[columns_in])
+        return best
+
     results = []
     for offset, (fill, base_fill) in enumerate(zip(fills, base_fills, strict=True)):
         column = base + offset
         chosen = [*range(base), *(index[info] for _, info in fill), column]
         totals, used = _best_ball(points[:, :, chosen], [positions[i] for i in chosen], slots)
         counted = used[:, :, -1] & plays[:, :, column] & scored[column]
+        pod_win = None
+        if pods is not None and pods[offset]:
+            mine, theirs = totals[:, 0], best_opponent(pods[offset])
+            pod_win = float(
+                np.mean(mine > theirs) + np.mean(mine == theirs) / (len(pods[offset]) + 1)
+            )
         results.append(
             PlayerSim(
                 points=float((totals.sum(axis=1) - baseline_points(base_fill)).mean()),
@@ -337,6 +365,7 @@ def simulate_picks(
                 recent=expected[column].recent,
                 ruled_out=expected[column].ruled_out,
                 future=tuple(future for future, _ in fill),
+                pod_win=pod_win,
             )
         )
     return results

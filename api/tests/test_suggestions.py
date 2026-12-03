@@ -668,6 +668,27 @@ def test_simulation_bonus_is_discounted_for_teammates_like_the_rest_of_the_score
     assert player.score == pytest.approx(2.0 * 0.75)
 
 
+def test_the_pod_win_chance_adds_relative_to_the_best_like_the_points() -> None:
+    likely, unlikely = ranked("Likely", 0.0), ranked("Unlikely", 0.0)
+    simulations = {
+        "Likely": replace(sim(4.0), pod_win=0.4),
+        "Unlikely": replace(sim(4.0), pod_win=0.1),
+    }
+
+    scores = by_name(with_simulation([likely, unlikely], simulations, 1.0, pod_weight=2.0))
+
+    assert scores["Likely"].score == pytest.approx(1.0 + 2.0)
+    assert scores["Unlikely"].score == pytest.approx(1.0 + 2.0 * 0.25)
+
+
+def test_a_zero_pod_weight_leaves_the_pod_out_of_the_score() -> None:
+    [player] = with_simulation(
+        [ranked("Solo", 0.0)], {"Solo": replace(sim(4.0), pod_win=0.5)}, 1.0, pod_weight=0.0
+    )
+
+    assert player.score == pytest.approx(1.0)
+
+
 def test_simulation_never_takes_points_away() -> None:
     [player] = with_simulation([ranked("Backup", 1.0)], {"Backup": sim(-0.1)}, 1.0)
 

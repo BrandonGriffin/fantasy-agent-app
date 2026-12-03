@@ -62,10 +62,12 @@ from fantasy_api.best_ball.playoff import (
     SuggestionsResponse,
     score_weights,
 )
+from fantasy_api.best_ball.pod import Opponent, fill_pod, pod_opponents
 from fantasy_api.best_ball.roster_fill import RosterFiller
 from fantasy_api.best_ball.suggestions import (
     PositionLimit,
     Suggestion,
+    draft_rounds,
     roster_grid,
     suggest_picks,
     wild_card_lineup,
@@ -418,6 +420,7 @@ async def playoff_suggestions(
     )
     simulation_runs = None
     stats_through_week = None
+    opponents = _pod(body, sheet, players, store, current_pick)
     if body.simulation_weight > 0 and forecast_odds is not None:
         playoffs = await samples.get(forecast_odds)
         season = await _season_stats(stats)
@@ -441,8 +444,15 @@ async def playoff_suggestions(
                 spread=spread,
                 limits=limits,
             ),
+            opponents,
         )
-        ranked = with_simulation(ranked, simulations, body.simulation_weight, body.can_wait_factor)
+        ranked = with_simulation(
+            ranked,
+            simulations,
+            body.simulation_weight,
+            body.can_wait_factor,
+            body.pod_weight,
+        )
         simulation_runs = playoffs.runs
         stats_through_week = season.through_week if season else None
     response = SuggestionsResponse(
@@ -457,6 +467,7 @@ async def playoff_suggestions(
         roster=roster_grid(body.platform, roster),
         super_bowl_odds_fetched_at=weighting_odds.fetched_at if weighting_odds else None,
         simulation_runs=simulation_runs,
+        pod_opponents=len(opponents) if simulation_runs is not None else 0,
         stats_through_week=stats_through_week,
         availability_picks=spread.picks,
     )
@@ -515,6 +526,7 @@ def _simulate(
     returning: Collection[str],
     available: list[PlayerInfo],
     plan: DraftPlan,
+    opponents: list[Opponent],
 ) -> dict[str, PlayerSim]:
     guesses = adp_points(pool)
     forms = (
@@ -528,7 +540,8 @@ def _simulate(
         blended = with_form(guesses.get(info, PlayerPoints(mean=0.0, sd=0.0)), form)
         return with_injury(blended, status_for(statuses, key, info.nfl_team), key in returning)
 
-    per_game = {info: points(info) for info in [*roster, *candidates, *available]}
+    pod_rosters = [info for opponent in opponents for info in opponent.roster]
+    per_game = {info: points(info) for info in [*roster, *candidates, *available, *pod_rosters]}
     games = expected_games(playoffs)
     value = {info: p.mean * games.get(info.nfl_team, 0.0) for info, p in per_game.items()}
     shared = fill_picks(plan, roster, available, value)
@@ -539,10 +552,47 @@ def _simulate(
         fills.append(fill_picks(plan, [*roster, candidate], others, value))
         taken_later = any(info == candidate for _, info in shared)
         base_fills.append(fill_picks(plan, roster, others, value) if taken_later else shared)
+    pods = None
+    if opponents:
+        rounds = draft_rounds(platform)
+        pods = []
+        for candidate, fill in zip(candidates, fills, strict=True):
+            yours = {candidate, *(info for _, info in fill)}
+            pool = [info for info in available if info not in yours]
+            pods.append(fill_pod(platform, opponents, pool, plan.limits, rounds))
     results = simulate_picks(
-        platform, roster, candidates, per_game, playoffs, roster_seed(roster), fills, base_fills
+        platform,
+        roster,
+        candidates,
+        per_game,
+        playoffs,
+        roster_seed(roster),
+        fills,
+        base_fills,
+        pods,
     )
     return {info.name: result for info, result in zip(candidates, results, strict=True)}
+
+
+def _pod(
+    body: SuggestionsRequest,
+    sheet: PlayoffSheet,
+    players: Mapping[str, PlayerInfo],
+    store: DraftStore,
+    current_pick: int,
+) -> list[Opponent]:
+    """The other rosters in a loaded DraftKings draft's pod; none for any other draft."""
+    if body.platform != Platform.DRAFTKINGS or body.contest_key is None:
+        return []
+    picks = store.contest_picks(body.contest_key)
+    if not picks:
+        return []
+    return pod_opponents(
+        picks,
+        lambda name: players.get(sheet.player_key(name)),
+        current_pick,
+        draft_rounds(body.platform),
+    )
 
 
 def _later_picks(body: SuggestionsRequest, current_pick: int) -> list[int]:

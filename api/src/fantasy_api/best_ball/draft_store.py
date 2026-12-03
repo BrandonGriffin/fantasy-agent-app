@@ -23,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from fantasy_api.best_ball.models import LiveDraft
+from fantasy_api.best_ball.models import LiveDraft, LivePick
 from fantasy_api.best_ball.ownership import OwnershipSnapshot
 from fantasy_api.config import Settings
 
@@ -109,6 +109,11 @@ class DraftStore(Protocol):
 
     def field_ownership(self) -> FieldOwnership: ...
 
+    def contest_picks(self, contest_key: str) -> list[LivePick]:
+        """Every pick made in a draft as of its last load, in pick order; none if it was
+        never loaded."""
+        ...
+
     def finished_picks(self) -> list[tuple[str, int]]:
         """Every pick in the finished drafts loaded here: player name and overall pick."""
         ...
@@ -126,13 +131,13 @@ class MemoryDraftStore:
     def __init__(self) -> None:
         self._latest: OwnershipSnapshot | None = None
         self._boards: dict[str, tuple[str, frozenset[str]]] = {}  # contest -> state, players
-        self._picks: dict[str, list[tuple[str, int]]] = {}  # contest -> name, overall
+        self._picks: dict[str, list[LivePick]] = {}
         self._logs: list[SuggestionLog] = []
 
     def record_load(self, load: DraftLoad) -> None:
         names = frozenset(pick.name for pick in load.draft.picks)
         self._boards[load.contest_key] = (load.draft.state, names)
-        self._picks[load.contest_key] = [(pick.name, pick.overall) for pick in load.draft.picks]
+        self._picks[load.contest_key] = sorted(load.draft.picks, key=lambda pick: pick.overall)
         if load.ownership:
             self._latest = OwnershipSnapshot(
                 contest_key=load.contest_key, fetched_at=load.fetched_at, by_name=load.ownership
@@ -152,9 +157,12 @@ class MemoryDraftStore:
             by_name={name: count / len(finished) for name, count in counts.items()},
         )
 
+    def contest_picks(self, contest_key: str) -> list[LivePick]:
+        return list(self._picks.get(contest_key, []))
+
     def finished_picks(self) -> list[tuple[str, int]]:
         return [
-            pick
+            (pick.name, pick.overall)
             for contest, (state, _) in self._boards.items()
             if state == FINISHED
             for pick in self._picks[contest]
@@ -251,6 +259,25 @@ class SqliteDraftStore:
         return FieldOwnership(
             drafts=drafts, by_name={player: count / drafts for player, count in rows}
         )
+
+    def contest_picks(self, contest_key: str) -> list[LivePick]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT overall, round, player, nfl_team, drafter, mine FROM picks"
+                " WHERE contest_key = ? ORDER BY overall",
+                (contest_key,),
+            ).fetchall()
+        return [
+            LivePick(
+                overall=overall,
+                round=round_number,
+                name=player,
+                nfl_team=nfl_team,
+                drafter=drafter,
+                mine=bool(mine),
+            )
+            for overall, round_number, player, nfl_team, drafter, mine in rows
+        ]
 
     def finished_picks(self) -> list[tuple[str, int]]:
         with closing(self._connect()) as db:

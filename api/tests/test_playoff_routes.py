@@ -835,6 +835,39 @@ def test_simulation_fills_your_later_picks() -> None:
     assert any(suggestion["simulation"]["future"] for suggestion in body["suggestions"])
 
 
+def test_a_loaded_draft_simulates_each_players_chance_to_win_the_pod() -> None:
+    store = MemoryDraftStore()
+    picks = [
+        LivePick(
+            overall=1, round=1, name="Patrick Mahomes", nfl_team="KC", drafter="me", mine=True
+        ),
+        LivePick(overall=2, round=1, name="Jalen Hurts", nfl_team="PHI", drafter="u2", mine=False),
+    ]
+    draft = LiveDraft(
+        state="InProgress", next_pick_deadline=None, picks=picks, my_upcoming_picks=[]
+    )
+    store.record_load(
+        DraftLoad(contest_key="100000101", fetched_at=FETCHED_AT, draft=draft, ownership={})
+    )
+    request = {
+        "platform": "DraftKings",
+        "picks": ["Patrick Mahomes"],
+        "taken": ["Jalen Hurts"],
+        "simulation_weight": 1,
+    }
+
+    with client_with_sheet(FakeSheet([]), store, odds=kc_phi_favored) as client:
+        loaded = client.post(
+            "/best-ball/playoff/suggestions", json={**request, "contest_key": "100000101"}
+        ).json()
+        typed = client.post("/best-ball/playoff/suggestions", json=request).json()
+
+    assert loaded["pod_opponents"] == 5
+    assert all(0 <= s["simulation"]["pod_win"] <= 1 for s in loaded["suggestions"])
+    assert typed["pod_opponents"] == 0
+    assert all(s["simulation"]["pod_win"] is None for s in typed["suggestions"])
+
+
 def test_simulation_is_skipped_when_espn_is_down() -> None:
     with client_with_sheet(FakeSheet([]), odds=espn_down) as client:
         response = client.post(
