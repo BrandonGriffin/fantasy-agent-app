@@ -45,7 +45,7 @@ two requests per league plus one per new week, paced so DraftKings isn't hammere
 To run it automatically every Tuesday at 8 AM on Windows:
 
 ```powershell
-schtasks /Create /TN "Fantasy league sync" /SC WEEKLY /D TUE /ST 08:00 /TR "cmd /c cd /d E:\Developmentantasy-agent-apppi && uv run sync-leagues >> data\sync.log 2>&1"
+schtasks /Create /TN "Fantasy league sync" /SC WEEKLY /D TUE /ST 08:00 /TR "cmd /c cd /d E:\Development\fantasy-agent-app\api && uv run sync-leagues >> data\sync.log 2>&1"
 ```
 
 ## Checks (run from `api/`, not the repo root)
