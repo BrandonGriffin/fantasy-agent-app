@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 from fastapi.testclient import TestClient
 
-from fantasy_api.best_ball.models import DraftedTeam, LiveDraft, Platform, SheetFill
+from fantasy_api.best_ball.models import DraftedTeam, DraftSpeed, LiveDraft, Platform, SheetFill
 from fantasy_api.best_ball.playoff import PlayoffSheet
 from fantasy_api.best_ball.routes import draftkings_http, optional_playoff_sheet, sheet_filler
 from fantasy_api.cache import RefreshableCache
@@ -351,9 +351,14 @@ class FakeFiller:
     def __init__(self, fill: SheetFill) -> None:
         self.result = fill
         self.calls: list[tuple[str, LiveDraft, str | None]] = []
+        self.speeds: list[tuple[str, DraftSpeed]] = []
 
     async def fill(self, contest_key: str, draft: LiveDraft, league_name: str | None) -> SheetFill:
         self.calls.append((contest_key, draft, league_name))
+        return self.result
+
+    async def set_speed(self, contest_key: str, speed: DraftSpeed) -> SheetFill:
+        self.speeds.append((contest_key, speed))
         return self.result
 
 
@@ -384,12 +389,38 @@ def test_loading_a_live_draft_fills_my_picks_into_the_sheet() -> None:
             params={"entry": "200000101", "live": "true", "name": "PO $3 [20]"},
         )
 
-    assert response.json()["sheet"] == {"sheet_row": 22, "written": 3, "error": None}
+    assert response.json()["sheet"] == {
+        "sheet_row": 22,
+        "written": 3,
+        "error": None,
+        "draft_speed": None,
+    }
     [(contest_key, draft, league_name)] = filler.calls
     assert contest_key == "100000101"
     assert [p.name for p in draft.picks if p.mine] == ["Christian McCaffrey"]
     assert league_name == "PO $3 [20]"
     assert sheet.refreshes == 1
+
+
+def test_marking_a_draft_fast_or_slow_writes_its_speed() -> None:
+    filler = FakeFiller(SheetFill(sheet_row=22, written=1, error=None, draft_speed="Slow"))
+
+    with client_with_filler(filler) as client:
+        response = client.put("/best-ball/drafts/100000101/speed", json={"speed": "Slow"})
+
+    assert response.status_code == 200
+    assert response.json()["draft_speed"] == "Slow"
+    assert filler.speeds == [("100000101", DraftSpeed.SLOW)]
+
+
+def test_a_draft_speed_must_be_fast_or_slow() -> None:
+    filler = FakeFiller(SheetFill(sheet_row=22, written=1, error=None))
+
+    with client_with_filler(filler) as client:
+        response = client.put("/best-ball/drafts/100000101/speed", json={"speed": "Medium"})
+
+    assert response.status_code == 422
+    assert filler.speeds == []
 
 
 def test_saved_drafts_never_write_to_the_sheet() -> None:

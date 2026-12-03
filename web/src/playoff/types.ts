@@ -208,7 +208,10 @@ export interface SheetFill {
   sheet_row: number | null
   written: number
   error: string | null
+  draft_speed?: string | null
 }
+
+export type DraftSpeed = 'Fast' | 'Slow'
 
 export interface LiveDraftResponse {
   contest_key: string

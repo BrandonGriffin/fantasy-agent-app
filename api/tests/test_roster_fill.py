@@ -5,13 +5,15 @@ from typing import Any
 import httpx
 import pytest
 
-from fantasy_api.best_ball.models import LiveDraft, LivePick
+from fantasy_api.best_ball.models import DraftSpeed, LiveDraft, LivePick, SheetFill
 from fantasy_api.best_ball.roster_fill import (
+    DraftNotInSheetError,
     NoRosterBlockError,
     RosterFiller,
     league_names,
     match_league,
     plan_roster_fill,
+    plan_speed,
 )
 from fantasy_api.sources.sheets_api import SheetsAuth
 
@@ -216,6 +218,40 @@ def test_league_names_are_column_e_below_the_header() -> None:
     assert league_names(lists) == [PLAY_ACTION, NICKEL]
 
 
+def test_the_fill_reports_the_drafts_speed() -> None:
+    rows = block({**CLAIMED, "Draft Speed": "Fast"})
+
+    assert plan_roster_fill(
+        rows, "100000101", DRAFT, league_name=None, today=TODAY
+    ).draft_speed == ("Fast")
+    assert (
+        plan_roster_fill(block(), "100000101", DRAFT, league_name=None, today=TODAY).draft_speed
+        is None
+    )
+
+
+def test_a_blank_draft_speed_is_written_to_the_drafts_own_block() -> None:
+    rows = block() + block(CLAIMED)
+
+    plan = plan_speed(rows, "100000101", DraftSpeed.SLOW)
+
+    assert plan.sheet_row == 22
+    assert plan.cells == {"B28": "Slow"}
+    assert plan.draft_speed == "Slow"
+
+
+def test_a_speed_already_in_the_sheet_is_kept() -> None:
+    plan = plan_speed(block({**CLAIMED, "Draft Speed": "Fast"}), "100000101", DraftSpeed.SLOW)
+
+    assert plan.cells == {}
+    assert plan.draft_speed == "Fast"
+
+
+def test_a_draft_not_in_the_sheet_has_no_speed_to_set() -> None:
+    with pytest.raises(DraftNotInSheetError):
+        plan_speed(block(), "100000101", DraftSpeed.FAST)
+
+
 class ValidCredentials:
     valid = True
     token: str | None = "test-token"
@@ -277,6 +313,35 @@ async def test_filler_skips_the_write_when_nothing_is_new() -> None:
 
     assert methods == ["GET"]
     assert fill.written == 0
+
+
+@pytest.mark.anyio
+async def test_filler_writes_a_blank_draft_speed() -> None:
+    writes: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"valueRanges": [{"values": block(CLAIMED)}]})
+        writes.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    fill = await filler_with(handler).set_speed("100000101", DraftSpeed.FAST)
+
+    assert fill == SheetFill(sheet_row=1, written=1, error=None, draft_speed="Fast")
+    [body] = writes
+    assert body["data"] == [{"range": "'Rosters'!B7", "values": [["Fast"]]}]
+
+
+@pytest.mark.anyio
+async def test_filler_reports_a_draft_missing_from_the_sheet() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"valueRanges": [{"values": block()}]})
+
+    fill = await filler_with(handler).set_speed("100000101", DraftSpeed.FAST)
+
+    assert fill.sheet_row is None
+    assert fill.error is not None
+    assert "load it first" in fill.error
 
 
 @pytest.mark.anyio

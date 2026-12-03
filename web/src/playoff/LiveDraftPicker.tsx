@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { ApiError, fetchLiveDraft, fetchMyDrafts } from './api'
-import type { EnteredDraft, LiveDraftResponse, SheetFill } from './types'
+import { ApiError, fetchLiveDraft, fetchMyDrafts, setDraftSpeed } from './api'
+import type { DraftSpeed, EnteredDraft, LiveDraftResponse, SheetFill } from './types'
 
 const SELECTED_KEY = 'playoff-dk-draft'
 export const REFRESH_COOLDOWN_MS = 3000
 const FINISHED = 'Completed'
+const SPEEDS: DraftSpeed[] = ['Fast', 'Slow']
 
 interface Selected {
   contest_key: string
@@ -57,9 +58,15 @@ function formatTime(iso: string): string {
 function sheetStatus(sheet: SheetFill | null): string | null {
   if (sheet === null || sheet.error !== null || sheet.sheet_row === null) return null
   const cells = sheet.written === 1 ? 'cell' : 'cells'
-  return sheet.written > 0
-    ? `Sheet: filled ${sheet.written} ${cells} at row ${sheet.sheet_row}`
-    : `Sheet: up to date at row ${sheet.sheet_row}`
+  const status =
+    sheet.written > 0
+      ? `Sheet: filled ${sheet.written} ${cells} at row ${sheet.sheet_row}`
+      : `Sheet: up to date at row ${sheet.sheet_row}`
+  return sheet.draft_speed ? `${status} · ${sheet.draft_speed}` : status
+}
+
+function needsSpeed(sheet: SheetFill | null | undefined): boolean {
+  return !!sheet && sheet.error === null && sheet.sheet_row !== null && !sheet.draft_speed
 }
 
 function draftLabel(draft: EnteredDraft): string {
@@ -107,6 +114,8 @@ function LiveDraftPicker({ onLoad }: LiveDraftPickerProps) {
   const [loading, setLoading] = useState(false)
   const [coolingDown, setCoolingDown] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [marking, setMarking] = useState(false)
+  const [speedError, setSpeedError] = useState<string | null>(null)
   const cooldown = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(
@@ -142,6 +151,33 @@ function LiveDraftPicker({ onLoad }: LiveDraftPickerProps) {
       setCoolingDown(true)
       if (cooldown.current !== null) clearTimeout(cooldown.current)
       cooldown.current = setTimeout(() => setCoolingDown(false), REFRESH_COOLDOWN_MS)
+    }
+  }
+
+  async function markSpeed(contestKey: string, speed: DraftSpeed) {
+    setMarking(true)
+    setSpeedError(null)
+    try {
+      const result = await setDraftSpeed(contestKey, speed)
+      if (result.error !== null) {
+        setSpeedError(result.error)
+        return
+      }
+      setLoaded((previous) =>
+        previous?.draft.contest_key === contestKey && previous.draft.sheet
+          ? {
+              ...previous,
+              draft: {
+                ...previous.draft,
+                sheet: { ...previous.draft.sheet, draft_speed: result.draft_speed ?? null },
+              },
+            }
+          : previous,
+      )
+    } catch (error) {
+      setSpeedError(errorMessage(error))
+    } finally {
+      setMarking(false)
     }
   }
 
@@ -233,6 +269,22 @@ function LiveDraftPicker({ onLoad }: LiveDraftPickerProps) {
           )}
         </p>
       )}
+      {current && needsSpeed(current.draft.sheet) && (
+        <div className="live-draft-buttons" role="group" aria-label="Draft speed">
+          <span className="live-draft-label">Fast or slow draft?</span>
+          {SPEEDS.map((speed) => (
+            <button
+              key={speed}
+              type="button"
+              disabled={marking}
+              onClick={() => void markSpeed(current.draft.contest_key, speed)}
+            >
+              {speed}
+            </button>
+          ))}
+        </div>
+      )}
+      {speedError && <p role="alert">{`Speed not saved: ${speedError}`}</p>}
     </section>
   )
 }
