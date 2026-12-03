@@ -5,6 +5,7 @@ export interface Bonuses {
   canWaitFactor: number
   byeOverCapFactor: number
   teammateFactor: number
+  newTeamFactor: number
   overlapFactor: number
 }
 
@@ -15,6 +16,7 @@ export const DEFAULT_BONUSES: Bonuses = {
   canWaitFactor: 0.5,
   byeOverCapFactor: 0.8,
   teammateFactor: 0.75,
+  newTeamFactor: 0.5,
   overlapFactor: 0.5,
 }
 
@@ -53,6 +55,13 @@ export const BONUS_SLIDERS: BonusSlider[] = [
   {
     key: 'teammateFactor',
     label: 'Each player past 3 from one team',
+    max: 1,
+    step: 0.05,
+    factor: true,
+  },
+  {
+    key: 'newTeamFactor',
+    label: 'Each team past 4',
     max: 1,
     step: 0.05,
     factor: true,

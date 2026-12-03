@@ -194,6 +194,12 @@ function stackReason({ nfl_team, teammates, stack_factor }: Suggestion): string 
   return `You already have ${teammates ?? 0} ${nfl_team} players: score × ${stack_factor.toFixed(2)}`
 }
 
+function teamReason({ nfl_team, teams, team_factor }: Suggestion): string | null {
+  if (team_factor === undefined || team_factor >= 1) return null
+  const count = teams ?? 0
+  return `You already have ${count} teams; ${nfl_team} would be team ${count + 1}: score × ${team_factor.toFixed(2)}`
+}
+
 function wildCardReason(gain: number): string {
   return `+${gain} Wild Card ${gain === 1 ? 'starter' : 'starters'}`
 }
@@ -350,6 +356,7 @@ function DraftHelper({
         can_wait_factor: current.bonuses.canWaitFactor,
         bye_over_cap_factor: current.bonuses.byeOverCapFactor,
         teammate_factor: current.bonuses.teammateFactor,
+        new_team_factor: current.bonuses.newTeamFactor,
         overlap_factor: current.bonuses.overlapFactor,
         ...(current.fromDraftKings && current.contestKey
           ? { contest_key: current.contestKey }
@@ -399,6 +406,7 @@ function DraftHelper({
     const recent = suggestion.simulation ? recentReason(suggestion.simulation) : null
     const future = suggestion.simulation ? futureReason(suggestion.simulation) : null
     const stack = stackReason(suggestion)
+    const team = teamReason(suggestion)
     const otherDrafts = result.status === 'loaded' ? (result.data.other_drafts ?? 0) : 0
     const overlap = overlapReason(suggestion, otherDrafts, draft.bonuses.overlapFactor)
     const opponents = result.status === 'loaded' ? (result.data.pod_opponents ?? 0) : 0
@@ -406,6 +414,7 @@ function DraftHelper({
     return [
       ...(suggestion.capped ? [suggestion.capped] : []),
       ...(stack ? [stack] : []),
+      ...(team ? [team] : []),
       ...(overlap ? [overlap] : []),
       ...(suggestion.simulation ? [simulationReason(suggestion.simulation)] : []),
       ...(pod ? [pod] : []),

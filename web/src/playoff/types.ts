@@ -92,6 +92,8 @@ export interface Suggestion {
   combo?: number
   teammates?: number
   stack_factor?: number
+  teams?: number
+  team_factor?: number
   super_bowl_overlap?: number | null
   score: number
   impacts: PairImpact[]
@@ -120,6 +122,7 @@ export interface SuggestionsRequest {
   can_wait_factor?: number
   bye_over_cap_factor?: number
   teammate_factor?: number
+  new_team_factor?: number
   returning?: string[]
   upcoming_picks?: number[]
   pod_weight?: number

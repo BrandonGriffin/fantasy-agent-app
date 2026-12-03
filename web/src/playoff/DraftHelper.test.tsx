@@ -165,6 +165,7 @@ describe('DraftHelper', () => {
       can_wait_factor: 0.5,
       bye_over_cap_factor: 0.8,
       teammate_factor: 0.75,
+      new_team_factor: 0.5,
       overlap_factor: 0.5,
     })
   })
@@ -444,6 +445,26 @@ describe('DraftHelper', () => {
     const table = await screen.findByRole('table', { name: 'Suggested picks' })
     const [, , why] = within(table).getAllByRole('row')
     expect(why).toHaveTextContent(`You already have 4 ${smith.nfl_team} players: score × 0.75`)
+  })
+
+  it('says when a player would add a team past the cap', async () => {
+    const [smith, hurts] = RESPONSE.suggestions
+    stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        suggestions: [{ ...smith, teams: 4, team_factor: 0.5 }, hurts],
+      }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const [, , why] = within(table).getAllByRole('row')
+    expect(why).toHaveTextContent(
+      `You already have 4 teams; ${smith.nfl_team} would be team 5: score × 0.50`,
+    )
   })
 
   it('shows each player’s chance to win the pod for a loaded draft', async () => {

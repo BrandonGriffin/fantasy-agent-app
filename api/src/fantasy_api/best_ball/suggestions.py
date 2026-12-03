@@ -18,6 +18,9 @@ at their price rank well without a combo.
 
 Past FULL_TEAMMATES players from one team, each more from it has his score multiplied by
 the teammate factor once for every teammate over, so a stack doesn't grow without end.
+Once the roster has players from TEAM_CAP teams, a player from a team it doesn't have yet
+has his score multiplied by the new-team factor once for every team he'd take it past the
+cap, so a roster stays built around a few teams.
 With your later pick, each player gets the odds he's still there then (availability), and
 his score is discounted toward the can-wait factor by those odds: a player sure to be there
 is multiplied by the factor, one sure to be gone keeps his score.
@@ -69,6 +72,8 @@ COMPLETE_BONUS = 1.0
 COMBOS_COUNTED = 2
 FULL_TEAMMATES = 3
 TEAMMATE_DISCOUNT = 0.75
+TEAM_CAP = 4
+NEW_TEAM_DISCOUNT = 0.5
 IDEAL_BONUS = 0.5
 CAN_WAIT_DISCOUNT = 0.5
 WILD_CARD_BONUS = 0.25
@@ -117,6 +122,8 @@ class Suggestion:
     combo: float = 0.0  # his best COMBOS_COUNTED combos' values, before scaling
     teammates: int = 0  # roster players already on his team
     stack_factor: float = 1.0  # what his score is multiplied by for those teammates
+    teams: int = 0  # NFL teams on the roster before him
+    team_factor: float = 1.0  # what his score is multiplied by for adding a team past the cap
     super_bowl_overlap: float | None = None  # share of your other drafts live in his team's
     # Super Bowls; None without other drafts or odds
 
@@ -137,6 +144,7 @@ class ScoreWeights:
     can_wait_factor: float = CAN_WAIT_DISCOUNT
     bye_over_cap_factor: float = BYE_OVER_CAP_DISCOUNT
     teammate_factor: float = TEAMMATE_DISCOUNT
+    new_team_factor: float = NEW_TEAM_DISCOUNT
 
 
 DEFAULT_WEIGHTS = ScoreWeights()
@@ -151,6 +159,13 @@ class PositionLimit:
 def stack_factor(teammates: int, teammate_factor: float) -> float:
     """What a player's score is multiplied by when the roster already has teammates of his."""
     return teammate_factor ** max(0, teammates - FULL_TEAMMATES)
+
+
+def team_factor(teams: int, new_team: bool, new_team_factor: float) -> float:
+    """What a player's score is multiplied by when his team would be one too many."""
+    if not new_team:
+        return 1.0
+    return new_team_factor ** max(0, teams + 1 - TEAM_CAP)
 
 
 def draft_rounds(platform: Platform) -> int:
@@ -330,6 +345,7 @@ def suggest_picks(
     position_counts = Counter(limit_position(platform, player.position) for player in roster)
     picks_left = draft_rounds(platform) - len(roster)
     held = Counter(player.nfl_team for player in roster)
+    teams = len(held.keys() & (AFC | NFC))
 
     scored = []
     for candidate in candidates:
@@ -371,7 +387,8 @@ def suggest_picks(
             score *= weights.bye_over_cap_factor
         teammates = held[candidate.nfl_team]
         stack = stack_factor(teammates, weights.teammate_factor)
-        score *= stack
+        extra = team_factor(teams, teammates == 0, weights.new_team_factor)
+        score *= stack * extra
         suggestions.append(
             Suggestion(
                 name=candidate.name,
@@ -388,6 +405,8 @@ def suggest_picks(
                 wild_card_gain=wild_card_gain,
                 teammates=teammates,
                 stack_factor=stack,
+                teams=teams,
+                team_factor=extra,
                 capped=capped_reason(
                     limit_position(platform, candidate.position),
                     position_counts,
@@ -427,7 +446,7 @@ def with_simulation(
         if best_pod > 0:
             bonus += pod_weight * (simulation.pod_win or 0.0) / best_pod
         bonus *= wait_discount(suggestion.availability, can_wait_factor)
-        bonus *= suggestion.stack_factor
+        bonus *= suggestion.stack_factor * suggestion.team_factor
         scored.append(replace(suggestion, score=suggestion.score + bonus, simulation=simulation))
     scored.sort(key=_rank)
     return scored

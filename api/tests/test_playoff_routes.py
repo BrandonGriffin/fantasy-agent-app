@@ -333,6 +333,8 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "combo": 1.5,
         "teammates": 2,
         "stack_factor": 1.0,
+        "teams": 2,
+        "team_factor": 1.0,
         "super_bowl_overlap": None,
         "score": 1.0,
         "impacts": [
