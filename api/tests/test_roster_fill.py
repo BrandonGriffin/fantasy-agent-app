@@ -177,6 +177,24 @@ def test_plan_names_the_league_from_your_list_and_copies_its_fee() -> None:
     assert plan.cells["B69"] == "$3.00"
 
 
+def test_draftkings_buy_in_is_the_entry_fee_over_a_copied_one() -> None:
+    rows = (
+        block({**CLAIMED, "League Name": PLAY_ACTION, "Entry Fee": "$2.00"}, ["Someone"]) + block()
+    )
+
+    plan = plan_roster_fill(
+        rows,
+        "100000102",
+        DRAFT,
+        league_name=DK_PLAY_ACTION,
+        today=TODAY,
+        league_names=[PLAY_ACTION],
+        entry_fee=1500.0,
+    )
+
+    assert plan.cells["B27"] == "$1,500.00"
+
+
 def test_plan_keeps_draftkings_name_and_no_fee_when_nothing_on_your_list_matches() -> None:
     plan = plan_roster_fill(
         block(), "100000101", DRAFT, league_name=DK_PLAY_ACTION, today=TODAY, league_names=[NICKEL]

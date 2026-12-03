@@ -88,9 +88,11 @@ export async function fetchLiveDraft(
   contestKey: string,
   entryKey: string,
   name?: string,
+  fee?: number,
 ): Promise<LiveDraftResponse> {
   const params = new URLSearchParams({ entry: entryKey, live: 'true' })
   if (name) params.set('name', name)
+  if (fee !== undefined) params.set('fee', String(fee))
   const response = await request(`/best-ball/drafts/${encodeURIComponent(contestKey)}?${params}`)
   return (await response.json()) as LiveDraftResponse
 }

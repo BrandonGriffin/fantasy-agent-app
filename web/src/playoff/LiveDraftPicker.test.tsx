@@ -11,6 +11,7 @@ const DRAFTS: DraftsResponse = {
       contest_key: '100000102',
       entry_key: '200000102',
       tournament_name: 'PO $3 [20]',
+      entry_fee: 3,
       draft_group_id: 900003,
       in_sheet: false,
       state: 'Live',
@@ -19,6 +20,7 @@ const DRAFTS: DraftsResponse = {
       contest_key: '100000101',
       entry_key: '200000101',
       tournament_name: null,
+      entry_fee: null,
       draft_group_id: 900003,
       in_sheet: true,
       state: null,
@@ -27,6 +29,7 @@ const DRAFTS: DraftsResponse = {
       contest_key: '100000103',
       entry_key: '200000103',
       tournament_name: 'PO $5 [6]',
+      entry_fee: 5,
       draft_group_id: 900003,
       in_sheet: true,
       state: 'Completed',
@@ -170,7 +173,7 @@ describe('LiveDraftPicker', () => {
     await screen.findByRole('table', { name: 'Suggested picks' })
     expect(calledUrls(fetch)).toEqual([
       '/best-ball/drafts?live=true',
-      '/best-ball/drafts/100000102?entry=200000102&live=true&name=PO+%243+%5B20%5D',
+      '/best-ball/drafts/100000102?entry=200000102&live=true&name=PO+%243+%5B20%5D&fee=3',
       '/best-ball/playoff/suggestions',
     ])
     const suggestionsCall = fetch.mock.calls[2]
@@ -235,7 +238,7 @@ describe('LiveDraftPicker', () => {
 
     await screen.findByText(/4 picks · loaded at/)
     expect(calledUrls(fetch)[0]).toBe(
-      '/best-ball/drafts/100000102?entry=200000102&live=true&name=PO+%243+%5B20%5D',
+      '/best-ball/drafts/100000102?entry=200000102&live=true&name=PO+%243+%5B20%5D&fee=3',
     )
   })
 

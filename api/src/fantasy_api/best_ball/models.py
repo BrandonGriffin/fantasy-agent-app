@@ -113,11 +113,19 @@ class EnteredContest(BaseModel):
 
     contest_key: str
     entry_key: str
-    tournament_name: str | None
     draft_group_id: int
 
 
+class UpcomingContest(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    entry_fee: float
+
+
 class EnteredDraft(EnteredContest):
+    tournament_name: str | None  # from your upcoming contests; None once it has started
+    entry_fee: float | None
     in_sheet: bool  # the playoff sheet's Rosters tab already has this league
     state: str | None  # as of the last time it was loaded here; None if it never was
 

@@ -1,7 +1,7 @@
 {
   "userProfile": {
     "enteredContests": [
-      {"contestKey": "100000101", "numberOfEntries": 1, "entryKey": "200000101", "draftGroupId": 900003, "lineupKey": "600000101", "tournamentKey": "700000001", "tournamentName": "PO $3 [20]"},
+      {"contestKey": "100000101", "numberOfEntries": 1, "entryKey": "200000101", "draftGroupId": 900003, "lineupKey": "600000101", "tournamentKey": "700000001"},
       {"contestKey": "100000102", "numberOfEntries": 1, "entryKey": "200000102", "draftGroupId": 900003, "lineupKey": "600000102", "tournamentKey": "700000001"}
     ]
   },

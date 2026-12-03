@@ -17,6 +17,7 @@ from fantasy_api.best_ball.models import (
     LeaderboardEntry,
     LiveDraft,
     LivePick,
+    UpcomingContest,
 )
 
 _LEADERBOARD_URL = "https://api.draftkings.com/scores/v1/megacontests/{contest_id}/leaderboard"
@@ -30,6 +31,7 @@ _LEAGUE_WEEKS_URL = (
 )
 _WEEKLY_LEADERBOARD_URL = "https://api.draftkings.com/scores/v1/leaderboards/{contest_id}"
 _LIVE_CONTESTS_KEY = re.compile(r"\blive:\s*")
+_UPCOMING_CONTESTS_KEY = re.compile(r"\bupcoming:\s*")
 _TIMEOUT_SECONDS = 20
 
 # DraftKings' NFL team IDs, as the old app recorded them, in the API's abbreviations.
@@ -224,24 +226,46 @@ def parse_leaderboard(text: str) -> Leaderboard:
 def parse_live_contest_list(html: str) -> list[dict[str, Any]]:
     """Every live contest embedded in the My Contests page, as DraftKings lists them."""
 
+    return _contest_list(html, _LIVE_CONTESTS_KEY, "live")
+
+
+def parse_upcoming_contests(html: str) -> dict[str, UpcomingContest]:
+    """The name and buy-in of each contest on the My Contests page that hasn't started,
+    keyed by contest key. Drafts stay here until their contest's games begin."""
+
+    contests = _contest_list(html, _UPCOMING_CONTESTS_KEY, "upcoming")
+    try:
+        return {
+            str(contest["ContestId"]): UpcomingContest(
+                name=contest["ContestName"], entry_fee=contest["BuyInAmount"]
+            )
+            for contest in contests
+        }
+    except (ValueError, TypeError, KeyError) as err:
+        raise DraftKingsResponseError(
+            f"could not read the upcoming contests ({type(err).__name__})"
+        ) from err
+
+
+def _contest_list(html: str, key: re.Pattern[str], label: str) -> list[dict[str, Any]]:
     script_start = html.find("var contests")
     if script_start == -1:
         raise DraftKingsAuthError(
             "no contests on the My Contests page; the session cookie has probably expired"
         )
 
-    live_key = _LIVE_CONTESTS_KEY.search(html, script_start)
-    if live_key is None:
-        raise DraftKingsResponseError("could not read the live contests (no live list)")
+    found = key.search(html, script_start)
+    if found is None:
+        raise DraftKingsResponseError(f"could not read the {label} contests (no {label} list)")
 
     try:
-        contests, _ = json.JSONDecoder().raw_decode(html, live_key.end())
+        contests, _ = json.JSONDecoder().raw_decode(html, found.end())
     except ValueError as err:
         raise DraftKingsResponseError(
-            f"could not read the live contests ({type(err).__name__})"
+            f"could not read the {label} contests ({type(err).__name__})"
         ) from err
     if not isinstance(contests, list):
-        raise DraftKingsResponseError("could not read the live contests (not a list)")
+        raise DraftKingsResponseError(f"could not read the {label} contests (not a list)")
     return contests
 
 
@@ -295,7 +319,6 @@ def parse_entered_contests(text: str) -> list[EnteredContest]:
             EnteredContest(
                 contest_key=str(contest["contestKey"]),
                 entry_key=str(contest["entryKey"]),
-                tournament_name=contest.get("tournamentName"),
                 draft_group_id=contest["draftGroupId"],
             )
             for contest in contests

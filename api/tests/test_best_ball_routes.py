@@ -144,6 +144,8 @@ def live_draft_settings(username: str | None = "fixture-me") -> Settings:
 
 
 def fake_draft_room(request: httpx.Request) -> httpx.Response:
+    if request.url.path == "/mycontests":
+        return httpx.Response(200, text=load_fixture("draftkings_mycontests.html"))
     if request.url.path == "/contests/v1/users/fixture-me":
         return httpx.Response(200, text=load_fixture("draftkings_user_contests.json"))
     if request.url.path == "/drafts/v1/100000101/entries/200000101/draftStatus":
@@ -277,6 +279,7 @@ def test_my_drafts_lists_drafts_missing_from_the_sheet_first() -> None:
                 "contest_key": "100000102",
                 "entry_key": "200000102",
                 "tournament_name": None,
+                "entry_fee": None,
                 "draft_group_id": 900003,
                 "in_sheet": False,
                 "state": None,
@@ -284,13 +287,32 @@ def test_my_drafts_lists_drafts_missing_from_the_sheet_first() -> None:
             {
                 "contest_key": "100000101",
                 "entry_key": "200000101",
-                "tournament_name": "PO $3 [20]",
+                "tournament_name": (
+                    "NFL Best Ball Playoffs $5K Fixture Cup [20 Entry Max] (Tournament)"
+                ),
+                "entry_fee": 3.0,
                 "draft_group_id": 900003,
                 "in_sheet": True,
                 "state": None,
             },
         ]
     }
+
+
+def test_my_drafts_still_lists_drafts_when_my_contests_fails() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/mycontests":
+            return httpx.Response(500)
+        return fake_draft_room(request)
+
+    with client_with_draft_room(handler, live_draft_settings()) as client:
+        response = client.get("/best-ball/drafts")
+
+    assert response.status_code == 200
+    drafts = response.json()["drafts"]
+    assert [draft["contest_key"] for draft in drafts] == ["100000101", "100000102"]
+    assert {draft["tournament_name"] for draft in drafts} == {None}
+    assert {draft["entry_fee"] for draft in drafts} == {None}
 
 
 def test_my_drafts_marks_nothing_in_the_sheet_when_it_is_not_configured() -> None:
@@ -350,11 +372,17 @@ def test_loading_a_live_draft_records_its_ownership() -> None:
 class FakeFiller:
     def __init__(self, fill: SheetFill) -> None:
         self.result = fill
-        self.calls: list[tuple[str, LiveDraft, str | None]] = []
+        self.calls: list[tuple[str, LiveDraft, str | None, float | None]] = []
         self.speeds: list[tuple[str, DraftSpeed]] = []
 
-    async def fill(self, contest_key: str, draft: LiveDraft, league_name: str | None) -> SheetFill:
-        self.calls.append((contest_key, draft, league_name))
+    async def fill(
+        self,
+        contest_key: str,
+        draft: LiveDraft,
+        league_name: str | None,
+        entry_fee: float | None = None,
+    ) -> SheetFill:
+        self.calls.append((contest_key, draft, league_name, entry_fee))
         return self.result
 
     async def set_speed(self, contest_key: str, speed: DraftSpeed) -> SheetFill:
@@ -386,7 +414,7 @@ def test_loading_a_live_draft_fills_my_picks_into_the_sheet() -> None:
     with client_with_filler(filler, sheet) as client:
         response = client.get(
             "/best-ball/drafts/100000101",
-            params={"entry": "200000101", "live": "true", "name": "PO $3 [20]"},
+            params={"entry": "200000101", "live": "true", "name": "PO $3 [20]", "fee": "3"},
         )
 
     assert response.json()["sheet"] == {
@@ -395,10 +423,11 @@ def test_loading_a_live_draft_fills_my_picks_into_the_sheet() -> None:
         "error": None,
         "draft_speed": None,
     }
-    [(contest_key, draft, league_name)] = filler.calls
+    [(contest_key, draft, league_name, entry_fee)] = filler.calls
     assert contest_key == "100000101"
     assert [p.name for p in draft.picks if p.mine] == ["Christian McCaffrey"]
     assert league_name == "PO $3 [20]"
+    assert entry_fee == 3.0
     assert sheet.refreshes == 1
 
 

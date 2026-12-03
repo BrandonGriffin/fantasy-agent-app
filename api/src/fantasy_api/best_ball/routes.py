@@ -42,6 +42,7 @@ from fantasy_api.best_ball.models import (
     LivePick,
     Platform,
     SheetFill,
+    UpcomingContest,
 )
 from fantasy_api.best_ball.odds import (
     MAX_ADJUSTMENT,
@@ -196,6 +197,7 @@ async def my_drafts(
         contests = await _entered_contests(client, settings)
     except draftkings.DraftKingsError as err:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(err)) from err
+    upcoming = await _upcoming_contests(client)
 
     in_sheet: set[str] = set()
     if sheet is not None:
@@ -206,6 +208,8 @@ async def my_drafts(
     drafts = [
         EnteredDraft(
             **contest.model_dump(),
+            tournament_name=info.name if (info := upcoming.get(contest.contest_key)) else None,
+            entry_fee=info.entry_fee if info else None,
             in_sheet=contest.contest_key in in_sheet,
             state=states.get(contest.contest_key),
         )
@@ -234,6 +238,9 @@ async def live_draft(
     name: Annotated[
         str | None, Query(max_length=200, description="The tournament name, for the sheet.")
     ] = None,
+    fee: Annotated[
+        float | None, Query(ge=0, description="The entry fee in dollars, for the sheet.")
+    ] = None,
     live: Annotated[
         bool, Query(description="Fetch from DraftKings; also fills the sheet.")
     ] = False,
@@ -259,7 +266,7 @@ async def live_draft(
             ownership=by_name,
         )
     )
-    fill = await _fill_sheet(filler, sheet, contest_key, draft, name) if live else None
+    fill = await _fill_sheet(filler, sheet, contest_key, draft, name, fee) if live else None
     return LiveDraftResponse(contest_key=contest_key, entry_key=entry_key, draft=draft, sheet=fill)
 
 
@@ -287,10 +294,11 @@ async def _fill_sheet(
     contest_key: str,
     draft: LiveDraft,
     league_name: str | None,
+    entry_fee: float | None,
 ) -> SheetFill | None:
     if filler is None:
         return None
-    fill = await filler.fill(contest_key, draft, league_name)
+    fill = await filler.fill(contest_key, draft, league_name, entry_fee)
     if fill.written and sheet is not None:
         # Re-read so "Already in sheet" and exposure see the new picks; a failed re-read
         # keeps the old copy, and the next refresh tries again.
@@ -307,6 +315,15 @@ async def _entered_contests(client: httpx.AsyncClient, settings: Settings) -> li
         )
     text = await draftkings.fetch_entered_contests(client, settings.draftkings_username)
     return draftkings.parse_entered_contests(text)
+
+
+async def _upcoming_contests(client: httpx.AsyncClient) -> dict[str, UpcomingContest]:
+    """Names and fees for the drafts list; without them the list still loads."""
+    try:
+        page = await draftkings.fetch_live_contests(client)
+        return draftkings.parse_upcoming_contests(page)
+    except draftkings.DraftKingsError:
+        return {}
 
 
 async def _entry_key(client: httpx.AsyncClient, settings: Settings, contest_key: str) -> str:

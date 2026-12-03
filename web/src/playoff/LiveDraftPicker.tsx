@@ -11,6 +11,7 @@ interface Selected {
   contest_key: string
   entry_key: string
   name?: string
+  fee?: number
 }
 
 type DraftsList =
@@ -23,12 +24,13 @@ function loadSelected(): Selected | null {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(SELECTED_KEY) ?? 'null')
     if (typeof saved !== 'object' || saved === null) return null
-    const { contest_key, entry_key, name } = saved as Partial<Record<keyof Selected, unknown>>
+    const { contest_key, entry_key, name, fee } = saved as Partial<Record<keyof Selected, unknown>>
     if (typeof contest_key !== 'string' || typeof entry_key !== 'string') return null
     return {
       contest_key,
       entry_key,
       ...(typeof name === 'string' ? { name } : {}),
+      ...(typeof fee === 'number' ? { fee } : {}),
     }
   } catch {
     return null
@@ -141,7 +143,12 @@ function LiveDraftPicker({ onLoad }: LiveDraftPickerProps) {
     setLoading(true)
     setError(null)
     try {
-      const draft = await fetchLiveDraft(target.contest_key, target.entry_key, target.name)
+      const draft = await fetchLiveDraft(
+        target.contest_key,
+        target.entry_key,
+        target.name,
+        target.fee,
+      )
       setLoaded({ at: new Date().toISOString(), draft })
       onLoad(draft)
     } catch (error) {
@@ -186,6 +193,7 @@ function LiveDraftPicker({ onLoad }: LiveDraftPickerProps) {
       contest_key: draft.contest_key,
       entry_key: draft.entry_key,
       ...(draft.tournament_name ? { name: draft.tournament_name } : {}),
+      ...(draft.entry_fee !== null ? { fee: draft.entry_fee } : {}),
     })
   }
 
