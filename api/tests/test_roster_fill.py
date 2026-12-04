@@ -12,6 +12,7 @@ from fantasy_api.best_ball.roster_fill import (
     RosterFiller,
     league_names,
     match_league,
+    plan_adp_snapshot,
     plan_roster_fill,
     plan_speed,
 )
@@ -270,6 +271,58 @@ def test_a_draft_not_in_the_sheet_has_no_speed_to_set() -> None:
         plan_speed(block(), "100000101", DraftSpeed.FAST)
 
 
+def with_adp(
+    rows: list[list[str]], now: tuple[str, str], snapshot: tuple[str, str] = ("", "")
+) -> list[list[str]]:
+    """The block with its ADP CLV and ADP Value labels (T), numbers (V) and snapshots (W)."""
+    for row, label, value, saved in zip(
+        (9, 10), ("ADP CLV", "ADP Value"), now, snapshot, strict=True
+    ):
+        rows[row] = rows[row] + [""] * (23 - len(rows[row]))
+        rows[row][19], rows[row][21], rows[row][22] = label, value, saved
+    return rows
+
+
+FINISHED = LiveDraft(
+    state="Completed",
+    next_pick_deadline=None,
+    picks=[pick(2, 1, "Josh Allen", mine=True), pick(3, 2, "Travis Kelce", mine=True)],
+    my_upcoming_picks=[],
+)
+
+
+def test_claiming_a_block_clears_the_adp_snapshots_left_in_it() -> None:
+    rows = with_adp(block(), ("", ""), ("38.2", "39.3"))
+
+    plan = plan_roster_fill(rows, "100000101", DRAFT, league_name=None, today=TODAY)
+
+    assert plan.cells["W10"] == ""
+    assert plan.cells["W11"] == ""
+    assert not plan.snapshot_due
+
+
+def test_the_snapshot_is_due_once_all_your_picks_are_in_and_one_is_blank() -> None:
+    blank = with_adp(block(CLAIMED, ["Josh Allen", "Travis Kelce"]), ("3.2", "5.0"))
+    saved = with_adp(block(CLAIMED, ["Josh Allen", "Travis Kelce"]), ("3.2", "5.0"), ("1", "2"))
+
+    def due(rows: list[list[str]], draft: LiveDraft) -> bool:
+        return plan_roster_fill(
+            rows, "100000101", draft, league_name=None, today=TODAY
+        ).snapshot_due
+
+    assert due(blank, FINISHED)
+    assert not due(blank, DRAFT)
+    assert not due(saved, FINISHED)
+
+
+def test_the_adp_snapshot_copies_each_number_into_its_blank_cell() -> None:
+    rows = block() + with_adp(block(CLAIMED), ("-45.8", "#N/A"))
+    kept = block() + with_adp(block(CLAIMED), ("-45.8", "-48.7"), ("55.1", ""))
+
+    assert plan_adp_snapshot(rows, "100000101").cells == {"W31": "-45.8"}
+    assert plan_adp_snapshot(kept, "100000101").cells == {"W32": "-48.7"}
+
+
 class ValidCredentials:
     valid = True
     token: str | None = "test-token"
@@ -331,6 +384,32 @@ async def test_filler_skips_the_write_when_nothing_is_new() -> None:
 
     assert methods == ["GET"]
     assert fill.written == 0
+
+
+@pytest.mark.anyio
+async def test_filler_snapshots_adp_after_writing_your_last_pick() -> None:
+    meta = {**CLAIMED, "League Type": "Playoff", "Draft Pick": "2"}
+    before = with_adp(block(meta, ["Josh Allen"]), ("", ""))
+    after = with_adp(block(meta, ["Josh Allen", "Travis Kelce"]), ("3.2", "5.0"))
+    reads = iter([[{"values": before}, {"values": []}], [{"values": after}]])
+    writes: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"valueRanges": next(reads)})
+        writes.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    fill = await filler_with(handler).fill("100000101", FINISHED, None)
+
+    assert fill.error is None
+    picks, snapshot = writes
+    assert {"range": "'Rosters'!E3", "values": [["Travis Kelce"]]} in picks["data"]
+    assert snapshot["data"] == [
+        {"range": "'Rosters'!W10", "values": [["3.2"]]},
+        {"range": "'Rosters'!W11", "values": [["5.0"]]},
+    ]
+    assert fill.written == len(picks["data"]) + 2
 
 
 @pytest.mark.anyio
