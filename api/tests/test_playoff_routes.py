@@ -89,6 +89,7 @@ class FakeSheet:
         self.teams = teams
         self.loads = 0
         self.error: Exception | None = None
+        self.draftkings = PLAYERS
         self.underdog: dict[str, PlayerInfo] = {}
         self.aliases: dict[str, str] = {}
 
@@ -98,7 +99,7 @@ class FakeSheet:
             raise self.error
         return PlayoffSheet(
             rosters=ParsedTeams(teams=self.teams, skipped=[SKIPPED]),
-            players={Platform.DRAFTKINGS: PLAYERS, Platform.UNDERDOG: self.underdog},
+            players={Platform.DRAFTKINGS: self.draftkings, Platform.UNDERDOG: self.underdog},
             aliases=self.aliases,
         )
 
@@ -734,8 +735,14 @@ def test_suggestions_reject_a_negative_value_weight() -> None:
     assert response.status_code == 422
 
 
+def with_adp(name: str, adp: float) -> dict[str, PlayerInfo]:
+    key = normalize.player_name(name)
+    return PLAYERS | {key: replace(PLAYERS[key], adp=adp)}
+
+
 def test_suggestions_show_dk_ownership_and_my_exposure() -> None:
     sheet = FakeSheet([roster(KC_PHI, "1"), roster(ONE_AWAY, "2")])
+    sheet.draftkings = with_adp("Jalen Hurts", 40.0)
     store = MemoryDraftStore()
     draft = LiveDraft(state="InProgress", next_pick_deadline=None, picks=[], my_upcoming_picks=[])
     store.record_load(
@@ -783,6 +790,37 @@ def test_suggestions_show_how_often_players_went_in_your_finished_drafts() -> No
     by_name = {s["name"]: s for s in body["suggestions"]}
     assert by_name["DeVonta Smith"]["field_ownership"] == 0.5
     assert by_name["Jalen Hurts"]["field_ownership"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("hurts_owned", "hurts_adp", "suggested"),
+    [(0.04, None, False), (0.05, None, True), (0.0, 40.0, True)],
+)
+def test_a_player_the_field_doesnt_draft_is_not_suggested(
+    hurts_owned: float, hurts_adp: float | None, suggested: bool
+) -> None:
+    sheet = FakeSheet([])
+    if hurts_adp is not None:
+        sheet.draftkings = with_adp("Jalen Hurts", hurts_adp)
+    store = MemoryDraftStore()
+    draft = LiveDraft(state="InProgress", next_pick_deadline=None, picks=[], my_upcoming_picks=[])
+    store.record_load(
+        DraftLoad(
+            contest_key="100000101",
+            fetched_at=FETCHED_AT,
+            draft=draft,
+            ownership={"DeVonta Smith": 3.2, "Jalen Hurts": hurts_owned},
+        )
+    )
+
+    with client_with_sheet(sheet, store) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": ONE_AWAY}
+        ).json()
+
+    names = [s["name"] for s in body["suggestions"]]
+    assert ("Jalen Hurts" in names) is suggested
+    assert "DeVonta Smith" in names
 
 
 def test_suggestions_have_no_dk_ownership_before_a_draft_is_loaded() -> None:
