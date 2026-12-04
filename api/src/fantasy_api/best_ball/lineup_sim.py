@@ -34,6 +34,10 @@ With your later picks filled in (future_picks), each candidate is scored on the 
 roster he'd lead to, against the roster finished without him, so what he adds includes how
 he changes the rest of the draft. Without them, he's scored on the roster as it is.
 
+Each candidate also gets his tail points: how much he raises the average of the roster's
+best TAIL_SHARE of playoff totals, the runs that win tournaments. A player whose big weeks
+land when the roster's do adds more there than on average; a steady one adds about the same.
+
 With the other rosters in your pod (pod), each candidate also gets his pod win chance: the
 share of runs in which his finished roster's Wild Card week lineup outscores every other
 roster's in the same run, ties split. Players on bye teams score nothing that week.
@@ -73,6 +77,7 @@ TEAM_SD = math.sqrt(TOTAL_SD**2 - GAME_SD**2)
 LEAGUE_TOTAL = 44.0
 MATCHUP_MIN = 0.75
 MATCHUP_MAX = 1.25
+TAIL_SHARE = 0.1
 MATCHUP_SHOWN = 0.1  # share of his team's games an opponent needs to be named
 _SEED = 41
 _MIN_VARIANCE = 1e-6
@@ -132,6 +137,7 @@ class PlayerSim:
     ruled_out: bool = False  # counted out of the playoffs for his injury
     future: tuple[FuturePick, ...] = ()  # the later picks simulated with him
     pod_win: float | None = None  # chance his roster wins the pod in Wild Card week
+    tail_points: float = 0.0  # what he adds to the roster's best TAIL_SHARE of playoff totals
 
 
 type Fill = Sequence[tuple[FuturePick, PlayerInfo]]
@@ -346,6 +352,8 @@ def simulate_picks(
         column = base + offset
         chosen = [*range(base), *(index[info] for _, info in fill), column]
         totals, used = _best_ball(points[:, :, chosen], [positions[i] for i in chosen], slots)
+        playoff = totals.sum(axis=1)
+        baseline = baseline_points(base_fill)
         counted = used[:, :, -1] & plays[:, :, column] & scored[column]
         pod_win = None
         if pods is not None and pods[offset]:
@@ -355,7 +363,7 @@ def simulate_picks(
             )
         results.append(
             PlayerSim(
-                points=float((totals.sum(axis=1) - baseline_points(base_fill)).mean()),
+                points=float((playoff - baseline).mean()),
                 counted=float(counted.mean()),
                 games=float(plays[:, :, column].sum(axis=1).mean()),
                 per_game=expected[column].mean,
@@ -366,9 +374,16 @@ def simulate_picks(
                 ruled_out=expected[column].ruled_out,
                 future=tuple(future for future, _ in fill),
                 pod_win=pod_win,
+                tail_points=_tail_mean(playoff) - _tail_mean(baseline),
             )
         )
     return results
+
+
+def _tail_mean(totals: npt.NDArray[np.float64]) -> float:
+    """The average of the highest TAIL_SHARE of the totals."""
+    count = max(1, round(len(totals) * TAIL_SHARE))
+    return float(np.partition(totals, -count)[-count:].mean())
 
 
 def _game_factor(samples: PlayoffSamples, rng: np.random.Generator) -> npt.NDArray[np.float64]:

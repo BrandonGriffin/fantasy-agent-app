@@ -158,6 +158,7 @@ describe('DraftHelper', () => {
       position_limits: DEFAULT_LIMITS.Underdog,
       simulation_weight: 1,
       pod_weight: 1,
+      ceiling_weight: 1,
       returning: [],
       complete_bonus: 1,
       ideal_bonus: 0.5,
@@ -502,6 +503,37 @@ describe('DraftHelper', () => {
     )
     expect(second).toHaveTextContent('–')
     expect(screen.getByText(/outscores the other 5 rosters in your draft/)).toBeInTheDocument()
+  })
+
+  it('shows what a spiky player adds to your best playoffs', async () => {
+    const [smith, hurts] = RESPONSE.suggestions
+    const simulation = {
+      points: 6.2,
+      counted: 0.5,
+      games: 2.4,
+      per_game: 11.5,
+      season_games: 11,
+      injury_status: null,
+    }
+    stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        simulation_runs: 2000,
+        suggestions: [
+          { ...smith, simulation: { ...simulation, tail_points: 14.25 } },
+          { ...hurts, simulation: { ...simulation, tail_points: 5.9 } },
+        ],
+      }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const [, , why] = within(table).getAllByRole('row')
+    expect(why).toHaveTextContent('+14.3 pts in your best 10% of playoffs (+6.2 on average)')
+    expect(within(table).getAllByText(/best 10% of playoffs/)).toHaveLength(1)
   })
 
   it('shows how your other drafts cover each Super Bowl and discounts overlap', async () => {

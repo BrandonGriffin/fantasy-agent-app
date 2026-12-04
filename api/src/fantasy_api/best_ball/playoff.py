@@ -176,6 +176,14 @@ class SuggestionsRequest(BaseModel):
         "to the best chance any simulated player gives, for a DraftKings draft loaded with its "
         "contest_key. 0 leaves it out of the score.",
     )
+    ceiling_weight: float = Field(
+        default=1.0,
+        ge=0,
+        le=10,
+        description="How much spike-week upside counts: what each simulated player adds to "
+        "your roster's best 10% of playoff totals beyond what he adds on average, relative to "
+        "the most points any adds. 0 leaves it out of the score.",
+    )
     overlap_factor: float = Field(
         default=0.5,
         ge=0,
