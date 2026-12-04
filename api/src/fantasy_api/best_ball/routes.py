@@ -89,6 +89,7 @@ from fantasy_api.sources.sleeper import SeasonStats, SleeperError
 router = APIRouter(prefix="/best-ball", tags=["best-ball"])
 SIMULATED = 40
 STATS_MAX_AGE = timedelta(hours=12)
+UNDRAFTED_OWNERSHIP = 0.05  # a DK own % below this shows as 0.0%
 
 
 def get_settings(request: Request) -> Settings:
@@ -406,6 +407,9 @@ async def playoff_suggestions(
     simulations run on the same odds; if ESPN can't be read, they're left as they are. Points
     per game blend Sleeper's stats for this season with an ADP guess, or use the guess alone
     if Sleeper can't be read. Players on IR or PUP count as out unless listed as returning.
+    Once a draft with DK own % has been loaded, a player with no ADP, an own % that shows as
+    0.0% and no picks in your finished drafts isn't suggested, since the field doesn't draft
+    him: a backup QB, say.
     Every request is saved to the suggestion log with its response.
     """
 
@@ -434,7 +438,9 @@ async def playoff_suggestions(
     taken = _named(body.taken)
     gone = {sheet.player_key(name) for name in [*picks, *taken]}
     roster = [players[key] for key in map(sheet.player_key, picks) if key in players]
-    available = [info for key, info in players.items() if key not in gone]
+    available = _drafted_by_the_field(
+        [info for key, info in players.items() if key not in gone], sheet, ownership, field
+    )
     spread = _adp_spread(body.platform, sheet, players, store)
     limits: dict[str, PositionLimit] = {
         position: PositionLimit(min=limit.min, max=limit.max)
@@ -693,6 +699,31 @@ async def _super_bowl_odds(
         return await adjusted.get(await cache.get(), adjustments)
     except EspnError:
         return None
+
+
+def _drafted_by_the_field(
+    players: list[PlayerInfo],
+    sheet: PlayoffSheet,
+    snapshot: OwnershipSnapshot | None,
+    field: FieldOwnership,
+) -> list[PlayerInfo]:
+    """The players less those the field doesn't draft: no ADP, a DK own % under
+    UNDRAFTED_OWNERSHIP and no picks in your finished drafts. All of them before DK own %
+    has been loaded."""
+    if snapshot is None:
+        return players
+    owned = {
+        sheet.player_key(name)
+        for name, pct in snapshot.by_name.items()
+        if pct >= UNDRAFTED_OWNERSHIP
+    }
+    picked = {sheet.player_key(name) for name, share in field.by_name.items() if share > 0}
+
+    def drafted(info: PlayerInfo) -> bool:
+        key = sheet.player_key(info.name)
+        return (info.adp is not None and info.adp > 0) or key in owned or key in picked
+
+    return [info for info in players if drafted(info)]
 
 
 def _with_ownership(
