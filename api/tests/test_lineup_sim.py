@@ -371,6 +371,22 @@ def test_without_fills_a_candidate_is_scored_on_the_roster_as_it_is() -> None:
     assert plain.future == ()
 
 
+def test_a_spikier_player_adds_more_to_the_best_playoffs_than_a_steady_one() -> None:
+    samples = playoff_samples([run(*FOUR_ROUNDS)] * 400)
+    roster = [player("QB", "QB")]
+    steady, spiky = player("Steady", "RB"), player("Spiky", "RB")
+    means = {
+        roster[0]: pts(15.0),
+        steady: PlayerPoints(mean=12.0, sd=1.0),
+        spiky: PlayerPoints(mean=12.0, sd=12.0),
+    }
+
+    calm, wild = simulate_picks(Platform.DRAFTKINGS, roster, [steady, spiky], means, samples, 1)
+
+    assert calm.points == pytest.approx(wild.points, rel=0.1)
+    assert wild.tail_points - wild.points > calm.tail_points - calm.points + 5.0
+
+
 def test_a_roster_wins_the_pod_when_nobody_else_can_score() -> None:
     samples = playoff_samples([run(*FOUR_ROUNDS)] * 50)
     roster, candidate = [player("QB", "QB")], player("RB", "RB")

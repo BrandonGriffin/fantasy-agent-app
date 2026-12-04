@@ -492,6 +492,7 @@ async def playoff_suggestions(
             body.simulation_weight,
             body.can_wait_factor,
             body.pod_weight,
+            body.ceiling_weight,
         )
         simulation_runs = playoffs.runs
         stats_through_week = season.through_week if season else None

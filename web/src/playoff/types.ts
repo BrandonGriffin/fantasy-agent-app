@@ -72,6 +72,7 @@ export interface PlayerSim {
   ruled_out?: boolean
   future?: FuturePick[]
   pod_win?: number | null
+  tail_points?: number
 }
 
 export interface Suggestion {
@@ -126,6 +127,7 @@ export interface SuggestionsRequest {
   returning?: string[]
   upcoming_picks?: number[]
   pod_weight?: number
+  ceiling_weight?: number
   overlap_factor?: number
   contest_key?: string
 }

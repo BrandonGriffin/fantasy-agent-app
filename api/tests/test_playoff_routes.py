@@ -939,7 +939,12 @@ def test_the_simulation_bonus_scales_with_its_weight() -> None:
     def scores(weight: float) -> dict[str, float]:
         response = client.post(
             "/best-ball/playoff/suggestions",
-            json={"platform": "DraftKings", "picks": ONE_AWAY, "simulation_weight": weight},
+            json={
+                "platform": "DraftKings",
+                "picks": ONE_AWAY,
+                "simulation_weight": weight,
+                "ceiling_weight": 0,
+            },
         )
         return {s["name"]: s["score"] for s in response.json()["suggestions"]}
 
@@ -950,6 +955,28 @@ def test_the_simulation_bonus_scales_with_its_weight() -> None:
     for name, base in unweighted.items():
         assert heavy[name] - base == pytest.approx(3 * (light[name] - base))
     assert max(heavy[name] - unweighted[name] for name in unweighted) == pytest.approx(3)
+
+
+def test_the_ceiling_bonus_scales_with_its_weight() -> None:
+    def scores(weight: float) -> dict[str, float]:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={
+                "platform": "DraftKings",
+                "picks": ONE_AWAY,
+                "simulation_weight": 1,
+                "ceiling_weight": weight,
+            },
+        )
+        return {s["name"]: s["score"] for s in response.json()["suggestions"]}
+
+    with client_with_sheet(FakeSheet([]), odds=kc_phi_favored) as client:
+        unweighted = scores(0)
+        light, heavy = scores(1), scores(3)
+
+    for name, base in unweighted.items():
+        assert heavy[name] - base == pytest.approx(3 * (light[name] - base))
+    assert any(heavy[name] > unweighted[name] for name in unweighted)
 
 
 def test_suggestions_reject_a_simulation_weight_over_10() -> None:

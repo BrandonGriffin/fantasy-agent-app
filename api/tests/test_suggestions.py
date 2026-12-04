@@ -748,6 +748,27 @@ def test_a_zero_pod_weight_leaves_the_pod_out_of_the_score() -> None:
     assert player.score == pytest.approx(1.0)
 
 
+def test_upside_beyond_the_average_adds_relative_to_the_most_points() -> None:
+    spiky, steady = ranked("Spiky", 0.0), ranked("Steady", 0.0)
+    simulations = {
+        "Spiky": replace(sim(4.0), tail_points=10.0),
+        "Steady": replace(sim(8.0), tail_points=7.0),
+    }
+
+    scores = by_name(with_simulation([spiky, steady], simulations, 1.0, ceiling_weight=2.0))
+
+    assert scores["Spiky"].score == pytest.approx(0.5 + 2.0 * 6.0 / 8.0)
+    assert scores["Steady"].score == pytest.approx(1.0)
+
+
+def test_a_zero_ceiling_weight_leaves_the_upside_out_of_the_score() -> None:
+    [player] = with_simulation(
+        [ranked("Spiky", 0.0)], {"Spiky": replace(sim(4.0), tail_points=10.0)}, 1.0
+    )
+
+    assert player.score == pytest.approx(1.0)
+
+
 def test_overlap_with_your_other_drafts_discounts_the_score_and_reranks() -> None:
     covered = ranked("Covered", 1.0)
     uncovered = replace(ranked("Uncovered", 0.8), nfl_team="DET")

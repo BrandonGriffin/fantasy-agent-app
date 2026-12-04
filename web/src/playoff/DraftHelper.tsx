@@ -25,6 +25,8 @@ const DEFAULT_SIMULATION_WEIGHT = 1
 const MAX_SIMULATION_WEIGHT = 3
 const DEFAULT_POD_WEIGHT = 1
 const MAX_POD_WEIGHT = 3
+const DEFAULT_CEILING_WEIGHT = 1
+const MAX_CEILING_WEIGHT = 3
 const FORM_ID = 'draft-helper-form'
 const FILTERS: Record<Platform, string[]> = {
   DraftKings: ['All', ...POSITIONS.DraftKings],
@@ -45,6 +47,7 @@ interface Draft {
   returning: string
   simulationWeight: number
   podWeight: number
+  ceilingWeight: number
   bonuses: Bonuses
 }
 
@@ -61,6 +64,7 @@ const EMPTY_DRAFT: Draft = {
   returning: '',
   simulationWeight: DEFAULT_SIMULATION_WEIGHT,
   podWeight: DEFAULT_POD_WEIGHT,
+  ceilingWeight: DEFAULT_CEILING_WEIGHT,
   bonuses: DEFAULT_BONUSES,
 }
 
@@ -69,6 +73,7 @@ const DEFAULT_WEIGHTS = {
   oddsWeight: DEFAULT_ODDS_WEIGHT,
   simulationWeight: DEFAULT_SIMULATION_WEIGHT,
   podWeight: DEFAULT_POD_WEIGHT,
+  ceilingWeight: DEFAULT_CEILING_WEIGHT,
   bonuses: DEFAULT_BONUSES,
 }
 
@@ -95,6 +100,7 @@ function loadDraft(): Draft {
       returning,
       simulationWeight,
       podWeight,
+      ceilingWeight,
       simulate,
       bonuses,
     } = saved as Partial<Record<keyof Draft | 'simulate', unknown>>
@@ -129,6 +135,12 @@ function loadDraft(): Draft {
         typeof podWeight === 'number' && podWeight >= 0 && podWeight <= MAX_POD_WEIGHT
           ? podWeight
           : DEFAULT_POD_WEIGHT,
+      ceilingWeight:
+        typeof ceilingWeight === 'number' &&
+        ceilingWeight >= 0 &&
+        ceilingWeight <= MAX_CEILING_WEIGHT
+          ? ceilingWeight
+          : DEFAULT_CEILING_WEIGHT,
       bonuses: loadBonuses(bonuses),
     }
   } catch {
@@ -224,6 +236,11 @@ function simulationReason(simulation: PlayerSim): string {
 function podReason({ pod_win }: PlayerSim, opponents: number): string | null {
   if (pod_win == null) return null
   return `Wins your pod in ${percent(pod_win)} of Wild Card weeks against the other ${opponents} rosters`
+}
+
+function ceilingReason({ points, tail_points }: PlayerSim): string | null {
+  if (tail_points === undefined || tail_points <= points) return null
+  return `+${tail_points.toFixed(1)} pts in your best 10% of playoffs (+${points.toFixed(1)} on average)`
 }
 
 function overlapReason(
@@ -349,6 +366,7 @@ function DraftHelper({
         position_limits: limits[current.platform],
         simulation_weight: current.simulationWeight,
         pod_weight: current.podWeight,
+        ceiling_weight: current.ceilingWeight,
         returning: lines(current.returning),
         complete_bonus: current.bonuses.completeBonus,
         ideal_bonus: current.bonuses.idealBonus,
@@ -411,6 +429,7 @@ function DraftHelper({
     const overlap = overlapReason(suggestion, otherDrafts, draft.bonuses.overlapFactor)
     const opponents = result.status === 'loaded' ? (result.data.pod_opponents ?? 0) : 0
     const pod = suggestion.simulation ? podReason(suggestion.simulation, opponents) : null
+    const ceiling = suggestion.simulation ? ceilingReason(suggestion.simulation) : null
     return [
       ...(suggestion.capped ? [suggestion.capped] : []),
       ...(stack ? [stack] : []),
@@ -418,6 +437,7 @@ function DraftHelper({
       ...(overlap ? [overlap] : []),
       ...(suggestion.simulation ? [simulationReason(suggestion.simulation)] : []),
       ...(pod ? [pod] : []),
+      ...(ceiling ? [ceiling] : []),
       ...(recent ? [recent] : []),
       ...(matchups ? [matchups] : []),
       ...(future ? [future] : []),
@@ -575,6 +595,21 @@ function DraftHelper({
                 <span className="range-ends">
                   <span>ignore</span>
                   <span>lean on it</span>
+                </span>
+              </label>
+              <label>
+                Spike weeks (your best 10% of playoffs)
+                <input
+                  type="range"
+                  min={0}
+                  max={MAX_CEILING_WEIGHT}
+                  step={0.25}
+                  value={draft.ceilingWeight}
+                  onChange={(event) => update({ ceilingWeight: Number(event.target.value) })}
+                />
+                <span className="range-ends">
+                  <span>ignore</span>
+                  <span>lean on them</span>
                 </span>
               </label>
               <p className="weighting-subheading">Bonuses and discounts</p>

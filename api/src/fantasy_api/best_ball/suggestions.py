@@ -43,7 +43,8 @@ With a simulation weight, the top suggestions also get a lineup simulation (see
 lineup_sim), and the points a player would add, relative to the most any of them would,
 count that many times, discounted like the rest of his score by his availability and his
 teammates. So does his pod win chance, relative to the best any of them has, pod_weight
-times.
+times, and his upside, ceiling_weight times: how much more he adds to the roster's best
+playoffs than he adds on average, relative to the most points any of them would add.
 """
 
 from collections import Counter
@@ -428,6 +429,7 @@ def with_simulation(
     weight: float,
     can_wait_factor: float = CAN_WAIT_DISCOUNT,
     pod_weight: float = 0.0,
+    ceiling_weight: float = 0.0,
 ) -> list[Suggestion]:
     """The suggestions re-ranked with their lineup simulations, keyed by player name.
 
@@ -445,6 +447,9 @@ def with_simulation(
         bonus = weight * max(simulation.points, 0.0) / best if best > 0 else 0.0
         if best_pod > 0:
             bonus += pod_weight * (simulation.pod_win or 0.0) / best_pod
+        if best > 0:
+            upside = max(simulation.tail_points - simulation.points, 0.0)
+            bonus += ceiling_weight * upside / best
         bonus *= wait_discount(suggestion.availability, can_wait_factor)
         bonus *= suggestion.stack_factor * suggestion.team_factor
         scored.append(replace(suggestion, score=suggestion.score + bonus, simulation=simulation))
