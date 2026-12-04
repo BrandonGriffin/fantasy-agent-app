@@ -9,6 +9,11 @@ words all appear in DraftKings' tournament name, ignoring case and punctuation, 
 if several do. Without a match it's DraftKings' name. The Entry Fee is DraftKings' buy-in,
 or without one it's copied from your latest other block with the same League Name.
 
+Once every one of your picks is in, the block's ADP CLV and ADP Value (column V) are
+copied into the blank cells beside them (column W), the snapshot later ADP moves are measured
+against. The copy is a second read, after the picks are written, so V has recalculated. A
+block claimed for a new draft first has any snapshot left in it cleared.
+
 DraftKings doesn't say whether a draft is fast or slow, so Draft Speed is set by hand: the
 fill reports it, and set_speed writes it to a draft's block when it's blank.
 """
@@ -39,6 +44,10 @@ _PLATFORM_ROW = _LABELS.index("Fantasy Platform") + 1
 _LEAGUE_NAME_ROW = _LABELS.index("League Name") + 1
 _ENTRY_FEE_ROW = _LABELS.index("Entry Fee") + 1
 _SPEED_ROW = _LABELS.index("Draft Speed") + 1
+_ADP_LABEL = 19  # T
+_ADP_NOW = 21  # V
+_ADP_SNAPSHOT = 22  # W
+_ADP_ROWS = {"ADP CLV": 9, "ADP Value": 10}  # label -> row in the block
 
 
 class NoRosterBlockError(SheetError):
@@ -54,6 +63,7 @@ class RosterFillPlan:
     sheet_row: int  # 1-based row of the block's header
     cells: dict[str, str]  # A1 cell, e.g. "E23" -> value
     draft_speed: str | None = None  # the block's Draft Speed once written; None if blank
+    snapshot_due: bool = False  # all your picks are in and an ADP snapshot is blank
 
 
 def plan_roster_fill(
@@ -69,6 +79,7 @@ def plan_roster_fill(
     """The blank cells of the draft's block to fill, from what DraftKings knows about it
     and your names for its leagues."""
     start = _block_start(rows, contest_key)
+    claiming = _own_block(rows, contest_key) is None
     name = (match_league(league_name, league_names) or league_name) if league_name else None
     meta = {
         "Fantasy Platform": "DraftKings",
@@ -82,6 +93,10 @@ def plan_roster_fill(
     }
 
     cells: dict[str, str] = {}
+    if claiming:
+        for row in _adp_rows(rows, start):
+            if _cell(rows, row, _ADP_SNAPSHOT) != "":
+                cells[_a1(row, _ADP_SNAPSHOT)] = ""
     for label, value in meta.items():
         row = start + _LABELS.index(label) + 1
         if value and _cell(rows, row, _VALUE) == "":
@@ -91,7 +106,44 @@ def plan_roster_fill(
         if pick.mine and 1 <= pick.round < BLOCK_SIZE and _cell(rows, row, _NAME) == "":
             cells[_a1(row, _NAME)] = pick.name
 
+    done = not draft.my_upcoming_picks and any(pick.mine for pick in draft.picks)
+    blank = any(claiming or _cell(rows, row, _ADP_SNAPSHOT) == "" for row in _adp_rows(rows, start))
+    return RosterFillPlan(
+        sheet_row=start + 1,
+        cells=cells,
+        draft_speed=_speed(rows, start),
+        snapshot_due=done and blank,
+    )
+
+
+def plan_adp_snapshot(rows: Sequence[Sequence[str]], contest_key: str) -> RosterFillPlan:
+    """The draft's blank ADP snapshot cells, each set to the number beside it."""
+    start = _own_block(rows, contest_key)
+    if start is None:
+        raise DraftNotInSheetError(f"draft {contest_key} isn't on the Rosters tab; load it first")
+    cells = {
+        _a1(row, _ADP_SNAPSHOT): now
+        for row in _adp_rows(rows, start)
+        if _cell(rows, row, _ADP_SNAPSHOT) == "" and _is_number(now := _cell(rows, row, _ADP_NOW))
+    }
     return RosterFillPlan(sheet_row=start + 1, cells=cells, draft_speed=_speed(rows, start))
+
+
+def _adp_rows(rows: Sequence[Sequence[str]], start: int) -> list[int]:
+    """0-based rows of the block's ADP CLV and ADP Value, where their labels are."""
+    return [
+        start + offset
+        for label, offset in _ADP_ROWS.items()
+        if _cell(rows, start + offset, _ADP_LABEL) == label
+    ]
+
+
+def _is_number(text: str) -> bool:
+    try:
+        float(text.replace(",", ""))
+    except ValueError:
+        return False
+    return True
 
 
 def plan_speed(
@@ -220,7 +272,15 @@ class RosterFiller:
                 entry_fee=entry_fee,
             )
 
-        return await self._write([ROSTERS_TAB, LISTS_TAB], plan)
+        fill, written = await self._write_plan([ROSTERS_TAB, LISTS_TAB], plan)
+        if written is None or not written.snapshot_due:
+            return fill
+        snapshot, _ = await self._write_plan(
+            [ROSTERS_TAB], lambda tabs: plan_adp_snapshot(tabs[0], contest_key)
+        )
+        return fill.model_copy(
+            update={"written": fill.written + snapshot.written, "error": snapshot.error}
+        )
 
     async def set_speed(self, contest_key: str, speed: DraftSpeed) -> SheetFill:
         """Writes the draft's Draft Speed if it's blank; one already there is kept."""
@@ -233,7 +293,15 @@ class RosterFiller:
         tabs: Sequence[str],
         plan_for: Callable[[Sequence[Sequence[Sequence[str]]]], RosterFillPlan],
     ) -> SheetFill:
-        """Reads the tabs, plans the Rosters cells from them and writes any there are."""
+        return (await self._write_plan(tabs, plan_for))[0]
+
+    async def _write_plan(
+        self,
+        tabs: Sequence[str],
+        plan_for: Callable[[Sequence[Sequence[Sequence[str]]]], RosterFillPlan],
+    ) -> tuple[SheetFill, RosterFillPlan | None]:
+        """Reads the tabs, plans the Rosters cells from them and writes any there are; the
+        plan is None when reading or writing failed."""
         try:
             if self._auth is None:
                 self._auth = self._load_auth()
@@ -243,13 +311,14 @@ class RosterFiller:
                 if plan.cells:
                     await update_cells(client, token, self._spreadsheet_id, ROSTERS_TAB, plan.cells)
         except SheetError as err:
-            return SheetFill(sheet_row=None, written=0, error=str(err))
-        return SheetFill(
+            return SheetFill(sheet_row=None, written=0, error=str(err)), None
+        fill = SheetFill(
             sheet_row=plan.sheet_row,
             written=len(plan.cells),
             error=None,
             draft_speed=plan.draft_speed,
         )
+        return fill, plan
 
 
 def roster_filler(settings: Settings) -> RosterFiller | None:
