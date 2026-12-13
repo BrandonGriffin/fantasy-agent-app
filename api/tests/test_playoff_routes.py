@@ -1,21 +1,25 @@
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from fantasy_api import normalize
-from fantasy_api.best_ball.draft_store import DraftLoad, MemoryDraftStore
+from fantasy_api.best_ball.draft_store import DraftLoad, MemoryDraftStore, PodWinSnapshot
 from fantasy_api.best_ball.lineup_sim import PlayoffSamplesCache
 from fantasy_api.best_ball.models import DraftedTeam, DraftPick, LiveDraft, LivePick, Platform
 from fantasy_api.best_ball.odds import Forecast
 from fantasy_api.best_ball.playoff import PlayoffSheet
+from fantasy_api.best_ball.pod import snake_pick
 from fantasy_api.best_ball.routes import (
     draft_store,
+    draftkings_http,
+    optional_playoff_sheet,
     playoff_odds,
     playoff_samples,
     playoff_sheet,
@@ -58,6 +62,8 @@ KC_PHI = [
     "A.J. Brown",
     "DeVonta Smith",
 ]
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 SKIPPED = SkippedBlock(block=3, sheet_row=44, reason="Entry Fee: not a dollar amount")
 
@@ -948,6 +954,7 @@ def test_draft_history_lists_your_drafts_newest_first_with_pod_win_chances() -> 
     assert loaded["rounds"] == 12
     assert loaded["pod_size"] == 6
     assert 0 <= loaded["pod_win"] <= 1
+    assert loaded["drafted"] is None
     assert loaded["wild_card_players"] >= 0
     assert unloaded["state"] is None
     assert unloaded["picks"] == 1
@@ -1194,3 +1201,90 @@ def test_stale_stats_are_reloaded_and_kept_if_the_reload_fails() -> None:
 
     assert len(loads) == 2
     assert body["stats_through_week"] == 3
+
+
+def finished_draft_picks() -> list[LivePick]:
+    names = [*KC_PHI, "Jalen Hurts"]
+    return [
+        LivePick(
+            overall=snake_pick(number, 1),
+            round=number,
+            name=names[(number - 1) % len(names)],
+            nfl_team="",
+            drafter="me",
+            mine=True,
+        )
+        for number in range(1, 13)
+    ]
+
+
+def test_draft_history_snapshots_a_finished_drafts_pod_win_the_first_time() -> None:
+    store = history_store(finished_draft_picks(), "Completed")
+    sheet = FakeSheet([roster(["Patrick Mahomes"], "100000101")])
+
+    with client_with_sheet(sheet, store, odds=kc_phi_favored) as client:
+        first = client.get("/best-ball/playoff/history").json()["drafts"][0]
+        again = client.get("/best-ball/playoff/history").json()["drafts"][0]
+
+    assert first["picks"] == 12
+    assert first["drafted"] is None
+    assert again["drafted"] == first["pod_win"]
+    assert again["drafted_at"] is not None
+    assert store.pod_win_snapshots()["100000101"].pod_win == first["pod_win"]
+
+
+def test_draft_history_shows_the_snapshot_beside_the_pod_win_now() -> None:
+    store = history_store(finished_draft_picks(), "Completed")
+    taken = PodWinSnapshot(taken_at=FETCHED_AT, pod_win=0.5)
+    store.save_pod_win_snapshot("100000101", taken)
+
+    with client_with_sheet(
+        FakeSheet([roster(["Patrick Mahomes"], "100000101")]), store, odds=kc_phi_favored
+    ) as client:
+        entry = client.get("/best-ball/playoff/history").json()["drafts"][0]
+
+    assert entry["drafted"] == 0.5
+    assert entry["drafted_at"] == FETCHED_AT.date().isoformat()
+    assert store.pod_win_snapshots()["100000101"] == taken
+
+
+def finished_draft_room(request: httpx.Request) -> httpx.Response:
+    status = json.loads((FIXTURES / "draftkings_draft_status.json").read_text("utf-8"))
+    status["draftLifecycleState"] = "Completed"
+    status["draftBoard"] = [pick for pick in status["draftBoard"] if pick.get("playerId")]
+    names = {500000001: "Patrick Mahomes", 500000002: "Saquon Barkley", 500000003: "Jalen Hurts"}
+    for player in status["playerPool"]["draftablePlayers"]:
+        player["displayName"] = names.get(player["playerId"], player["displayName"])
+    return httpx.Response(200, json=status)
+
+
+def test_loading_a_draft_after_your_last_pick_snapshots_its_pod_win() -> None:
+    store = MemoryDraftStore()
+    app = create_app(Settings(_env_file=None, draftkings_username="fixture-me"))
+    sheet_cache = RefreshableCache(FakeSheet([]), clock=lambda: FETCHED_AT)
+    odds_cache = RefreshableCache(kc_phi_favored, clock=lambda: FETCHED_AT)
+    samples = PlayoffSamplesCache(runs=SIMULATION_RUNS)
+    stats_cache = RefreshableCache(no_stats_yet)
+
+    async def mock_draftkings_http() -> AsyncIterator[httpx.AsyncClient]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(finished_draft_room)) as client:
+            yield client
+
+    app.dependency_overrides.update(
+        {
+            draftkings_http: mock_draftkings_http,
+            optional_playoff_sheet: lambda: sheet_cache,
+            playoff_odds: lambda: odds_cache,
+            playoff_samples: lambda: samples,
+            season_stats: lambda: stats_cache,
+            draft_store: lambda: store,
+        }
+    )
+
+    with TestClient(app) as client:
+        response = client.get("/best-ball/drafts/100000101", params={"entry": "200000101"})
+
+    assert response.status_code == 200
+    assert response.json()["draft"]["my_upcoming_picks"] == []
+    snapshot = store.pod_win_snapshots()["100000101"]
+    assert 0 <= snapshot.pod_win <= 1

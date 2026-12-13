@@ -29,7 +29,7 @@ from fantasy_api.config import Settings
 
 logger = logging.getLogger(__name__)
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 FINISHED = "Completed"  # DraftKings' draftLifecycleState for a draft with every pick made
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS draft_loads (
@@ -65,6 +65,11 @@ CREATE TABLE IF NOT EXISTS suggestion_log (
 );
 CREATE INDEX IF NOT EXISTS suggestion_log_by_draft
     ON suggestion_log (contest_key, roster_size);
+CREATE TABLE IF NOT EXISTS pod_win_snapshots (
+    contest_key TEXT PRIMARY KEY,
+    taken_at TEXT NOT NULL,
+    pod_win REAL NOT NULL
+);
 """
 
 
@@ -98,6 +103,14 @@ class SuggestionLog:
     response: str
 
 
+@dataclass(frozen=True)
+class PodWinSnapshot:
+    """Your roster's chance to win its pod, as it stood once your last pick was in."""
+
+    taken_at: datetime
+    pod_win: float
+
+
 class DraftStore(Protocol):
     def record_load(self, load: DraftLoad) -> None: ...
 
@@ -128,6 +141,12 @@ class DraftStore(Protocol):
         """Every logged request, oldest first."""
         ...
 
+    def pod_win_snapshots(self) -> dict[str, PodWinSnapshot]: ...
+
+    def save_pod_win_snapshot(self, contest_key: str, snapshot: PodWinSnapshot) -> None:
+        """Keeps the first snapshot of a draft; later ones are ignored."""
+        ...
+
 
 class MemoryDraftStore:
     """Keeps only the latest ownership snapshot; lost when the API restarts."""
@@ -137,6 +156,7 @@ class MemoryDraftStore:
         self._boards: dict[str, tuple[str, frozenset[str]]] = {}  # contest -> state, players
         self._picks: dict[str, list[LivePick]] = {}
         self._logs: list[SuggestionLog] = []
+        self._snapshots: dict[str, PodWinSnapshot] = {}
 
     def record_load(self, load: DraftLoad) -> None:
         names = frozenset(pick.name for pick in load.draft.picks)
@@ -183,6 +203,12 @@ class MemoryDraftStore:
 
     def suggestion_logs(self) -> list[SuggestionLog]:
         return list(self._logs)
+
+    def pod_win_snapshots(self) -> dict[str, PodWinSnapshot]:
+        return dict(self._snapshots)
+
+    def save_pod_win_snapshot(self, contest_key: str, snapshot: PodWinSnapshot) -> None:
+        self._snapshots.setdefault(contest_key, snapshot)
 
 
 class SqliteDraftStore:
@@ -358,6 +384,24 @@ class SqliteDraftStore:
             )
             for logged_at, platform, contest_key, roster_size, request, response in rows
         ]
+
+    def pod_win_snapshots(self) -> dict[str, PodWinSnapshot]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT contest_key, taken_at, pod_win FROM pod_win_snapshots"
+            ).fetchall()
+        return {
+            contest_key: PodWinSnapshot(taken_at=datetime.fromisoformat(taken_at), pod_win=pod_win)
+            for contest_key, taken_at, pod_win in rows
+        }
+
+    def save_pod_win_snapshot(self, contest_key: str, snapshot: PodWinSnapshot) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute(
+                "INSERT OR IGNORE INTO pod_win_snapshots (contest_key, taken_at, pod_win)"
+                " VALUES (?, ?, ?)",
+                (contest_key, snapshot.taken_at.isoformat(), snapshot.pod_win),
+            )
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._path)

@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request, status
 
 from fantasy_api.best_ball import combos
 from fantasy_api.best_ball.availability import DEFAULT_SPREAD, AdpSpread, fit_spread
@@ -15,6 +15,7 @@ from fantasy_api.best_ball.draft_store import (
     DraftLoad,
     DraftStore,
     FieldOwnership,
+    PodWinSnapshot,
     SuggestionLog,
 )
 from fantasy_api.best_ball.exposure import exposure, overlaps
@@ -236,6 +237,11 @@ async def live_draft(
     store: Annotated[DraftStore, Depends(draft_store)],
     filler: Annotated[RosterFiller | None, Depends(sheet_filler)],
     sheet: Annotated[RefreshableCache[PlayoffSheet] | None, Depends(optional_playoff_sheet)],
+    odds: Annotated[RefreshableCache[Forecast], Depends(playoff_odds)],
+    adjusted: Annotated[AdjustedForecasts, Depends(adjusted_odds)],
+    samples: Annotated[PlayoffSamplesCache, Depends(playoff_samples)],
+    stats: Annotated[RefreshableCache[SeasonStats], Depends(season_stats)],
+    background: BackgroundTasks,
     contest_key: Annotated[
         str, Path(pattern=r"^\d+$", description="The number in the draft room's URL.")
     ],
@@ -258,7 +264,8 @@ async def live_draft(
 ) -> LiveDraftResponse:
     """The picks made so far in a DraftKings snake draft, with yours marked.
 
-    Live loads also fill your picks into the playoff sheet's blank Rosters cells.
+    Live loads also fill your picks into the playoff sheet's blank Rosters cells. Once your
+    last pick is in, your roster's pod win chance is snapshotted in the background.
     """
 
     try:
@@ -278,6 +285,11 @@ async def live_draft(
         )
     )
     fill = await _fill_sheet(filler, sheet, contest_key, draft, name, fee) if live else None
+    finished = not draft.my_upcoming_picks and any(pick.mine for pick in draft.picks)
+    if finished and sheet is not None and contest_key not in store.pod_win_snapshots():
+        background.add_task(
+            _snapshot_pod_win, contest_key, sheet, store, odds, adjusted, samples, stats
+        )
     return LiveDraftResponse(contest_key=contest_key, entry_key=entry_key, draft=draft, sheet=fill)
 
 
@@ -841,9 +853,16 @@ async def playoff_history(
     playoffs = await samples.get(forecast) if forecast is not None else None
     season = await _season_stats(stats)
     teams = [team for team in sheet.rosters.teams if team.platform == Platform.DRAFTKINGS]
+    snapshots = store.pod_win_snapshots()
     entries = await asyncio.to_thread(
-        lambda: [_history_entry(team, sheet, store, season, playoffs) for team in teams]
+        lambda: [_history_entry(team, sheet, store, season, playoffs, snapshots) for team in teams]
     )
+    now = datetime.now(UTC)
+    for entry in entries:
+        if entry.picks >= entry.rounds and entry.pod_win is not None and entry.drafted is None:
+            store.save_pod_win_snapshot(
+                entry.contest_key, PodWinSnapshot(taken_at=now, pod_win=entry.pod_win)
+            )
     return DraftHistoryResponse(
         drafts=sorted(entries, key=lambda entry: entry.draft_date, reverse=True),
         simulation_runs=playoffs.runs if playoffs is not None else None,
@@ -857,12 +876,11 @@ def _history_entry(
     store: DraftStore,
     season: SeasonStats | None,
     playoffs: PlayoffSamples | None,
+    snapshots: Mapping[str, PodWinSnapshot],
 ) -> DraftHistoryEntry:
-    platform = Platform.DRAFTKINGS
-    players = sheet.players.get(platform, {})
-    rounds = draft_rounds(platform)
     picks = store.contest_picks(team.league_id)
     mine = [pick for pick in picks if pick.mine]
+    snapshot = snapshots.get(team.league_id)
     entry = DraftHistoryEntry(
         contest_key=team.league_id,
         league_name=team.league_name,
@@ -870,14 +888,36 @@ def _history_entry(
         draft_date=team.draft_date,
         state=store.draft_states().get(team.league_id),
         picks=len(mine) if picks else len(team.picks),
-        rounds=rounds,
+        rounds=draft_rounds(Platform.DRAFTKINGS),
         pod_size=0,
         pod_win=None,
+        drafted=snapshot.pod_win if snapshot else None,
+        drafted_at=snapshot.taken_at.date() if snapshot else None,
         wild_card_players=None,
         pod_wild_card_players=None,
     )
+    pod = _pod_now(picks, sheet, store, season, playoffs)
+    return entry if pod is None else entry.model_copy(update=pod)
+
+
+def _pod_now(
+    picks: list[LivePick],
+    sheet: PlayoffSheet,
+    store: DraftStore,
+    season: SeasonStats | None,
+    playoffs: PlayoffSamples | None,
+) -> dict[str, float | int | None] | None:
+    """Your roster's pod as it stands: its size, your pod win chance and Wild Card players.
+
+    None without your picks or the playoff odds. Picks not made yet are simulated, yours like
+    the draft helper's later picks within the default position limits, the others by ADP.
+    """
+    platform = Platform.DRAFTKINGS
+    players = sheet.players.get(platform, {})
+    rounds = draft_rounds(platform)
+    mine = [pick for pick in picks if pick.mine]
     if not mine or playoffs is None:
-        return entry
+        return None
 
     def find(name: str) -> PlayerInfo | None:
         return players.get(sheet.player_key(name))
@@ -920,14 +960,40 @@ def _history_entry(
         on_the_clock=False,
     )
     others = [wild_card_players(playoffs, opponent.roster) for opponent in opponents]
-    return entry.model_copy(
-        update={
-            "pod_size": len(opponents) + 1,
-            "pod_win": pod_win,
-            "wild_card_players": wild_card_players(playoffs, roster),
-            "pod_wild_card_players": sum(others) / len(others) if others else None,
-        }
-    )
+    return {
+        "pod_size": len(opponents) + 1,
+        "pod_win": pod_win,
+        "wild_card_players": wild_card_players(playoffs, roster),
+        "pod_wild_card_players": sum(others) / len(others) if others else None,
+    }
+
+
+async def _snapshot_pod_win(
+    contest_key: str,
+    cache: RefreshableCache[PlayoffSheet],
+    store: DraftStore,
+    odds: RefreshableCache[Forecast],
+    adjusted: AdjustedForecasts,
+    samples: PlayoffSamplesCache,
+    stats: RefreshableCache[SeasonStats],
+) -> None:
+    """Saves your finished roster's pod win chance; skipped if the sheet or odds can't be read."""
+    try:
+        sheet = (await cache.get()).value
+        forecast = await _super_bowl_odds(odds, adjusted, {})
+    except SheetError, HTTPException:
+        return
+    if forecast is None:
+        return
+    playoffs = await samples.get(forecast)
+    season = await _season_stats(stats)
+    picks = store.contest_picks(contest_key)
+    pod = await asyncio.to_thread(_pod_now, picks, sheet, store, season, playoffs)
+    pod_win = pod["pod_win"] if pod else None
+    if pod_win is not None:
+        store.save_pod_win_snapshot(
+            contest_key, PodWinSnapshot(taken_at=datetime.now(UTC), pod_win=float(pod_win))
+        )
 
 
 @router.get("/playoff/odds")

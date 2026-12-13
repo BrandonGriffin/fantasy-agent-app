@@ -259,6 +259,8 @@ class DraftHistoryEntry(BaseModel):
     pod_size: int  # rosters in the pod, yours included; 0 without the draft's picks
     pod_win: float | None  # chance your roster wins its pod in Wild Card week, unmade picks
     # simulated; None without the draft's picks or the playoff odds
+    drafted: float | None  # pod_win as it stood once your last pick was in; None until then
+    drafted_at: date | None  # when that was snapshotted
     wild_card_players: float | None  # your players expected to play in Wild Card week
     pod_wild_card_players: float | None  # the same, averaged over the other rosters
 

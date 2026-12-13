@@ -13,6 +13,8 @@ const ENTRY: DraftHistoryEntry = {
   rounds: 12,
   pod_size: 6,
   pod_win: 0.252,
+  drafted: 0.231,
+  drafted_at: '2026-12-03',
   wild_card_players: 11.3,
   pod_wild_card_players: 8.1,
 }
@@ -29,6 +31,8 @@ const HISTORY: History = {
       state: 'Live',
       picks: 10,
       pod_win: 0.047,
+      drafted: null,
+      drafted_at: null,
       wild_card_players: 6.7,
       pod_wild_card_players: 8.6,
     },
@@ -40,6 +44,8 @@ const HISTORY: History = {
       state: null,
       pod_size: 0,
       pod_win: null,
+      drafted: null,
+      drafted_at: null,
       wild_card_players: null,
       pod_wild_card_players: null,
     },
@@ -62,9 +68,9 @@ describe('DraftHistory', () => {
 
     const table = await screen.findByRole('table', { name: 'Draft history' })
     const [, done, live, unloaded] = within(table).getAllByRole('row')
-    expect(done).toHaveTextContent('12/3/2026Play-Action$3.00Done25.2%11.3 / 8.1')
-    expect(live).toHaveTextContent('11/30/2026Nickel$5.0010/124.7%6.7 / 8.6')
-    expect(unloaded).toHaveTextContent('11/29/2026Unloaded$3.00Done––')
+    expect(done).toHaveTextContent('12/3/2026Play-Action$3.00Done23.1%25.2% (+2.1)11.3 / 8.1')
+    expect(live).toHaveTextContent('11/30/2026Nickel$5.0010/12–4.7%6.7 / 8.6')
+    expect(unloaded).toHaveTextContent('11/29/2026Unloaded$3.00Done–––')
     expect(
       screen.getByText(/expected to win 0\.30; an even share would be 0\.33/),
     ).toBeInTheDocument()
