@@ -1288,3 +1288,41 @@ def test_loading_a_draft_after_your_last_pick_snapshots_its_pod_win() -> None:
     assert response.json()["draft"]["my_upcoming_picks"] == []
     snapshot = store.pod_win_snapshots()["100000101"]
     assert 0 <= snapshot.pod_win <= 1
+
+
+def test_draft_history_shows_every_roster_in_the_pod() -> None:
+    store = history_store(
+        [
+            LivePick(
+                overall=1, round=1, name="Patrick Mahomes", nfl_team="KC", drafter="me", mine=True
+            ),
+            LivePick(
+                overall=2, round=1, name="Jalen Hurts", nfl_team="PHI", drafter="user02", mine=False
+            ),
+        ],
+        "InProgress",
+    )
+
+    with client_with_sheet(
+        FakeSheet([roster(["Patrick Mahomes"], "100000101")]), store, odds=kc_phi_favored
+    ) as client:
+        entry = client.get("/best-ball/playoff/history").json()["drafts"][0]
+
+    pod = entry["pod"]
+    assert [roster["slot"] for roster in pod] == [1, 2, 3, 4, 5, 6]
+    mine, second = pod[0], pod[1]
+    assert mine["mine"] is True
+    assert mine["drafter"] == "me"
+    assert mine["pod_win"] == entry["pod_win"]
+    assert mine["picks"][0] == {
+        "overall": 1,
+        "name": "Patrick Mahomes",
+        "position": "QB",
+        "nfl_team": "KC",
+        "simulated": False,
+    }
+    assert all(pick["simulated"] for pick in mine["picks"][1:])
+    assert second["drafter"] == "user02"
+    assert second["picks"][0]["name"] == "Jalen Hurts"
+    assert pod[2]["drafter"] is None
+    assert sum(roster["pod_win"] for roster in pod) == pytest.approx(1.0)

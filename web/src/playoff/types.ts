@@ -150,6 +150,23 @@ export interface SuggestionsResponse {
   pod_win?: number | null
 }
 
+export interface PodPick {
+  overall: number
+  name: string
+  position: string
+  nfl_team: string
+  simulated: boolean
+}
+
+export interface PodRoster {
+  slot: number
+  drafter: string | null
+  mine: boolean
+  pod_win: number | null
+  wild_card_players: number
+  picks: PodPick[]
+}
+
 export interface DraftHistoryEntry {
   contest_key: string
   league_name: string
@@ -164,6 +181,7 @@ export interface DraftHistoryEntry {
   drafted_at: string | null
   wild_card_players: number | null
   pod_wild_card_players: number | null
+  pod: PodRoster[]
 }
 
 export interface DraftHistory {

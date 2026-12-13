@@ -246,6 +246,27 @@ class SuggestionsResponse(BaseModel):
     # the simulated later picks; None without a simulated pod
 
 
+class PodPick(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    overall: int
+    name: str
+    position: str  # "" for a player not on the sheet
+    nfl_team: str
+    simulated: bool  # not made yet: the simulation's guess
+
+
+class PodRoster(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    slot: int  # draft slot, 1 to the pod size
+    drafter: str | None  # DraftKings username; None before their first pick
+    mine: bool
+    pod_win: float | None  # chance this roster wins the pod in Wild Card week
+    wild_card_players: float  # expected to play in Wild Card week, simulated picks included
+    picks: list[PodPick]  # made, then simulated, each in pick order
+
+
 class DraftHistoryEntry(BaseModel):
     model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
 
@@ -263,6 +284,7 @@ class DraftHistoryEntry(BaseModel):
     drafted_at: date | None  # when that was snapshotted
     wild_card_players: float | None  # your players expected to play in Wild Card week
     pod_wild_card_players: float | None  # the same, averaged over the other rosters
+    pod: list[PodRoster]  # every roster in the pod by slot; empty without the pod simulated
 
 
 class DraftHistoryResponse(BaseModel):

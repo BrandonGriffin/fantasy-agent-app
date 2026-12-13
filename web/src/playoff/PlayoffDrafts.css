@@ -671,3 +671,57 @@
 .history-behind {
   color: var(--muted);
 }
+
+.history-sort,
+.history-league {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.history-league {
+  text-decoration: underline dotted;
+}
+
+.history-pod {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  text-align: left;
+}
+
+.history-pod-roster h4 {
+  margin: 0;
+}
+
+.history-pod-roster p {
+  margin: 0.1rem 0 0.3rem;
+  font-size: 0.85rem;
+}
+
+.history-pod-roster ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.history-pod-mine {
+  outline: 1px solid var(--rule);
+  outline-offset: 0.3rem;
+}
+
+.history-pod-pick {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.history-pod-simulated {
+  font-style: italic;
+  color: var(--muted);
+}
