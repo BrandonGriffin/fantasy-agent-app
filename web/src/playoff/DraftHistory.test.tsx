@@ -17,6 +17,29 @@ const ENTRY: DraftHistoryEntry = {
   drafted_at: '2026-12-03',
   wild_card_players: 11.3,
   pod_wild_card_players: 8.1,
+  pod: [
+    {
+      slot: 1,
+      drafter: 'fixture-me',
+      mine: true,
+      pod_win: 0.252,
+      wild_card_players: 11.3,
+      picks: [
+        { overall: 1, name: 'Josh Allen', position: 'QB', nfl_team: 'BUF', simulated: false },
+        { overall: 12, name: 'Khalil Shakir', position: 'WR', nfl_team: 'BUF', simulated: true },
+      ],
+    },
+    {
+      slot: 2,
+      drafter: 'user01',
+      mine: false,
+      pod_win: 0.15,
+      wild_card_players: 8.1,
+      picks: [
+        { overall: 2, name: 'Jalen Hurts', position: 'QB', nfl_team: 'PHI', simulated: false },
+      ],
+    },
+  ],
 }
 
 const HISTORY: History = {
@@ -48,6 +71,7 @@ const HISTORY: History = {
       drafted_at: null,
       wild_card_players: null,
       pod_wild_card_players: null,
+      pod: [],
     },
   ],
   simulation_runs: 2000,
@@ -76,6 +100,60 @@ describe('DraftHistory', () => {
     ).toBeInTheDocument()
     expect(screen.getByText(/2,000 simulated playoffs/)).toBeInTheDocument()
     expect(fetch).toHaveBeenCalledWith('/best-ball/playoff/history', undefined)
+  })
+
+  it('sorts by a column, and flips the order on a second click', async () => {
+    stubHistory(async () => Response.json(HISTORY))
+
+    render(<DraftHistory />)
+    const table = await screen.findByRole('table', { name: 'Draft history' })
+    fireEvent.click(within(table).getByRole('button', { name: 'Pod win now' }))
+
+    const leagues = () =>
+      within(table)
+        .getAllByRole('rowheader')
+        .map((cell) => cell.textContent)
+    expect(leagues()).toEqual(['Play-Action', 'Nickel', 'Unloaded'])
+    expect(within(table).getByRole('columnheader', { name: /Pod win now/ })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    )
+
+    fireEvent.click(within(table).getByRole('button', { name: /Pod win now/ }))
+    expect(leagues()).toEqual(['Nickel', 'Play-Action', 'Unloaded'])
+
+    fireEvent.click(within(table).getByRole('button', { name: 'League' }))
+    expect(leagues()).toEqual(['Nickel', 'Play-Action', 'Unloaded'])
+  })
+
+  it('opens a league to show every roster in its pod', async () => {
+    stubHistory(async () => Response.json(HISTORY))
+
+    render(<DraftHistory />)
+    const table = await screen.findByRole('table', { name: 'Draft history' })
+    const league = within(table).getByRole('button', { name: 'Play-Action' })
+    fireEvent.click(league)
+
+    expect(league).toHaveAttribute('aria-expanded', 'true')
+    const mine = screen.getByRole('region', { name: 'Slot 1' })
+    expect(mine).toHaveTextContent('Slot 1: You')
+    expect(mine).toHaveTextContent('Pod win 25.2% · 11.3 Wild Card players')
+    expect(mine).toHaveTextContent('1.01 Josh Allen QB BUF')
+    expect(mine).toHaveTextContent('2.06 Khalil Shakir WR BUF (simulated)')
+    expect(screen.getByRole('region', { name: 'Slot 2' })).toHaveTextContent('Slot 2: user01')
+
+    fireEvent.click(league)
+    expect(screen.queryByRole('region', { name: 'Slot 1' })).not.toBeInTheDocument()
+  })
+
+  it('says to load a draft that has no pod yet', async () => {
+    stubHistory(async () => Response.json(HISTORY))
+
+    render(<DraftHistory />)
+    const table = await screen.findByRole('table', { name: 'Draft history' })
+    fireEvent.click(within(table).getByRole('button', { name: 'Unloaded' }))
+
+    expect(screen.getByText(/No pod yet: load this draft/)).toBeInTheDocument()
   })
 
   it('recalculates on request', async () => {

@@ -424,3 +424,37 @@ def test_without_a_pod_there_is_no_pod_win_chance() -> None:
     )
 
     assert result.pod_win is None
+
+
+def test_every_pod_roster_gets_its_chance_to_win() -> None:
+    samples = playoff_samples([run("PHI", ("KC", "PHI"), ("KC", "PHI"), ("KC", "PHI"))] * 400)
+    mine = player("Wild Card Back", "RB", "PHI")
+    rival, on_bye = player("Rival", "RB", team="PHI"), player("Bye Back", "RB", team="KC")
+    means = {info: pts(15.0) for info in [mine, rival, on_bye]}
+
+    [result] = simulate_picks(
+        Platform.DRAFTKINGS, [], [mine], means, samples, 1, pods=[[[rival], [on_bye]]]
+    )
+
+    assert result.pod_win is not None
+    rival_share, bye_share = result.pod_shares
+    assert 0.35 < rival_share < 0.65
+    assert bye_share == 0.0
+    assert result.pod_win + rival_share + bye_share == pytest.approx(1.0)
+
+
+def test_a_tie_is_split_among_the_rosters_tied_for_the_most() -> None:
+    samples = playoff_samples([run(*FOUR_ROUNDS)] * 10)
+    mine, benched, also_benched = (
+        player("Benched", "WR", team=""),
+        player("Also Benched", "WR", team=""),
+        player("Still Benched", "WR", team=""),
+    )
+    means = {info: pts(10.0) for info in [mine, benched, also_benched]}
+
+    [result] = simulate_picks(
+        Platform.DRAFTKINGS, [], [mine], means, samples, 1, pods=[[[benched], [also_benched]]]
+    )
+
+    assert result.pod_win == pytest.approx(1 / 3)
+    assert result.pod_shares == pytest.approx((1 / 3, 1 / 3))

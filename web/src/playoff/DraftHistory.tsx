@@ -1,9 +1,40 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { ApiError, fetchDraftHistory } from './api'
-import type { DraftHistory as History, DraftHistoryEntry } from './types'
+
+import type { DraftHistory as History, DraftHistoryEntry, PodRoster } from './types'
 
 type Load =
   { status: 'loading' } | { status: 'loaded'; data: History } | { status: 'error'; message: string }
+
+type SortKey = 'drafted' | 'league' | 'fee' | 'picks' | 'atLastPick' | 'now' | 'wildCard'
+
+interface Sort {
+  key: SortKey
+  descending: boolean
+}
+
+interface Column {
+  key: SortKey
+  label: string
+  value: (entry: DraftHistoryEntry) => number | string | null
+}
+
+const COLUMNS: Column[] = [
+  { key: 'drafted', label: 'Drafted', value: (entry) => entry.draft_date },
+  { key: 'league', label: 'League', value: (entry) => entry.league_name.toLowerCase() },
+  { key: 'fee', label: 'Fee', value: (entry) => entry.entry_fee_cents },
+  { key: 'picks', label: 'Picks', value: (entry) => entry.picks / entry.rounds },
+  { key: 'atLastPick', label: 'Pod win at your last pick', value: (entry) => entry.drafted },
+  { key: 'now', label: 'Pod win now', value: (entry) => entry.pod_win },
+  {
+    key: 'wildCard',
+    label: 'Wild Card players (you / pod)',
+    value: (entry) => entry.wild_card_players,
+  },
+]
+
+const DEFAULT_SORT: Sort = { key: 'drafted', descending: true }
+const POD_SIZE = 6
 
 function percent(share: number): string {
   return `${(share * 100).toFixed(1)}%`
@@ -58,12 +89,78 @@ function notes(data: History): string {
     data.simulation_runs === null
       ? 'Playoff odds unavailable, so pods were not simulated.'
       : `Pod win is how often your roster outscores the other rosters in its pod in Wild Card week, over ${data.simulation_runs.toLocaleString()} simulated playoffs from ESPN's odds${data.stats_through_week === null ? '' : ` and stats through week ${data.stats_through_week}`}. Picks not made yet are simulated: yours like the draft helper's, the others by ADP.`
-  return `${source} An even share is 1 in 6. A draft shows a pod win once you've loaded it in the draft helper. The pod win at your last pick is saved when you load a draft after your last pick; drafts finished before then got theirs the first time this page simulated them.`
+  return `${source} An even share is 1 in 6. A draft shows a pod win once you've loaded it in the draft helper. The pod win at your last pick is saved when you load a draft after your last pick; drafts finished before then got theirs the first time this page simulated them. Click a league to see its pod.`
+}
+
+function sorted(drafts: DraftHistoryEntry[], sort: Sort): DraftHistoryEntry[] {
+  const column = COLUMNS.find((candidate) => candidate.key === sort.key) ?? COLUMNS[0]
+  return [...drafts].sort((a, b) => {
+    const left = column.value(a)
+    const right = column.value(b)
+    if (left === null || right === null) {
+      if (left === right) return 0
+      return left === null ? 1 : -1
+    }
+    const order = left < right ? -1 : left > right ? 1 : 0
+    return sort.descending ? -order : order
+  })
+}
+
+function nextSort(current: Sort, key: SortKey): Sort {
+  if (current.key === key) return { key, descending: !current.descending }
+  return { key, descending: key !== 'league' }
+}
+
+function pickLabel(overall: number): string {
+  const round = Math.ceil(overall / POD_SIZE)
+  const inRound = overall - (round - 1) * POD_SIZE
+  return `${round}.${String(inRound).padStart(2, '0')}`
+}
+
+function PodView({ pod }: { pod: PodRoster[] }) {
+  if (pod.length === 0) {
+    return <p className="playoff-muted">No pod yet: load this draft in the draft helper.</p>
+  }
+  return (
+    <div className="history-pod">
+      {pod.map((roster) => (
+        <section
+          key={roster.slot}
+          className={roster.mine ? 'history-pod-roster history-pod-mine' : 'history-pod-roster'}
+          aria-label={`Slot ${roster.slot}`}
+        >
+          <h4>
+            {`Slot ${roster.slot}: ${roster.mine ? 'You' : (roster.drafter ?? 'Not picked yet')}`}
+          </h4>
+          <p className="playoff-muted">
+            {`Pod win ${roster.pod_win === null ? '–' : percent(roster.pod_win)} · ${roster.wild_card_players.toFixed(1)} Wild Card players`}
+          </p>
+          <ol>
+            {roster.picks.map((pick) => (
+              <li
+                key={pick.overall}
+                className={pick.simulated ? 'history-pod-simulated' : undefined}
+              >
+                <span className="history-pod-pick">{pickLabel(pick.overall)}</span>
+                {` ${pick.name}`}
+                <span className="playoff-muted">
+                  {` ${[pick.position, pick.nfl_team].filter(Boolean).join(' ')}`}
+                  {pick.simulated && ' (simulated)'}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ))}
+    </div>
+  )
 }
 
 export default function DraftHistory() {
   const [load, setLoad] = useState<Load>({ status: 'loading' })
   const [reloads, setReloads] = useState(0)
+  const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
+  const [open, setOpen] = useState<string | null>(null)
 
   useEffect(() => {
     let ignore = false
@@ -85,6 +182,10 @@ export default function DraftHistory() {
   function reload() {
     setLoad({ status: 'loading' })
     setReloads(reloads + 1)
+  }
+
+  function toggle(contestKey: string) {
+    setOpen(open === contestKey ? null : contestKey)
   }
 
   const line = load.status === 'loaded' ? summary(load.data.drafts) : null
@@ -109,35 +210,70 @@ export default function DraftHistory() {
             <table className="odds-table draft-history-table" aria-label="Draft history">
               <thead>
                 <tr>
-                  <th scope="col">Drafted</th>
-                  <th scope="col">League</th>
-                  <th scope="col">Fee</th>
-                  <th scope="col">Picks</th>
-                  <th scope="col">Pod win at your last pick</th>
-                  <th scope="col">Pod win now</th>
-                  <th scope="col">Wild Card players (you / pod)</th>
+                  {COLUMNS.map((column) => (
+                    <th
+                      key={column.key}
+                      scope="col"
+                      aria-sort={
+                        sort.key === column.key
+                          ? sort.descending
+                            ? 'descending'
+                            : 'ascending'
+                          : undefined
+                      }
+                    >
+                      <button
+                        type="button"
+                        className="history-sort"
+                        onClick={() => setSort(nextSort(sort, column.key))}
+                      >
+                        {column.label}
+                        {sort.key === column.key && (sort.descending ? ' ▼' : ' ▲')}
+                      </button>
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {load.data.drafts.map((entry) => (
-                  <tr key={entry.contest_key}>
-                    <td>{draftDate(entry.draft_date)}</td>
-                    <th scope="row">{entry.league_name}</th>
-                    <td>{fee(entry.entry_fee_cents)}</td>
-                    <td>{progress(entry)}</td>
-                    <td
-                      title={entry.drafted_at ? `Taken ${draftDate(entry.drafted_at)}` : undefined}
-                    >
-                      {atLastPick(entry)}
-                    </td>
-                    <td className={winClass(entry)}>
-                      {entry.pod_win === null ? '–' : percent(entry.pod_win)}
-                      {change(entry) && (
-                        <span className="playoff-muted">{` (${change(entry)})`}</span>
-                      )}
-                    </td>
-                    <td>{wildCard(entry)}</td>
-                  </tr>
+                {sorted(load.data.drafts, sort).map((entry) => (
+                  <Fragment key={entry.contest_key}>
+                    <tr>
+                      <td>{draftDate(entry.draft_date)}</td>
+                      <th scope="row">
+                        <button
+                          type="button"
+                          className="history-league"
+                          aria-expanded={open === entry.contest_key}
+                          onClick={() => toggle(entry.contest_key)}
+                        >
+                          {entry.league_name}
+                        </button>
+                      </th>
+                      <td>{fee(entry.entry_fee_cents)}</td>
+                      <td>{progress(entry)}</td>
+                      <td
+                        title={
+                          entry.drafted_at ? `Taken ${draftDate(entry.drafted_at)}` : undefined
+                        }
+                      >
+                        {atLastPick(entry)}
+                      </td>
+                      <td className={winClass(entry)}>
+                        {entry.pod_win === null ? '–' : percent(entry.pod_win)}
+                        {change(entry) && (
+                          <span className="playoff-muted">{` (${change(entry)})`}</span>
+                        )}
+                      </td>
+                      <td>{wildCard(entry)}</td>
+                    </tr>
+                    {open === entry.contest_key && (
+                      <tr className="history-pod-row">
+                        <td colSpan={COLUMNS.length}>
+                          <PodView pod={entry.pod} />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

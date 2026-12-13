@@ -137,6 +137,7 @@ class PlayerSim:
     ruled_out: bool = False  # counted out of the playoffs for his injury
     future: tuple[FuturePick, ...] = ()  # the later picks simulated with him
     pod_win: float | None = None  # chance his roster wins the pod in Wild Card week
+    pod_shares: tuple[float, ...] = ()  # each other pod roster's chance to win it, in pod order
     tail_points: float = 0.0  # what he adds to the roster's best TAIL_SHARE of playoff totals
 
 
@@ -343,16 +344,13 @@ def simulate_picks(
 
     wild_card: dict[tuple[int, ...], npt.NDArray[np.float64]] = {}
 
-    def best_opponent(pod: Pod) -> npt.NDArray[np.float64]:
-        best = np.full(samples.runs, -np.inf)
-        for other in pod:
-            columns_in = tuple(index[info] for info in other)
-            if columns_in not in wild_card:
-                week = points[:, :1, columns_in]
-                lineups = _best_ball(week, [positions[i] for i in columns_in], slots)[0]
-                wild_card[columns_in] = lineups[:, 0]
-            best = np.maximum(best, wild_card[columns_in])
-        return best
+    def wild_card_week(other: Sequence[PlayerInfo]) -> npt.NDArray[np.float64]:
+        columns_in = tuple(index[info] for info in other)
+        if columns_in not in wild_card:
+            week = points[:, :1, columns_in]
+            lineups = _best_ball(week, [positions[i] for i in columns_in], slots)[0]
+            wild_card[columns_in] = lineups[:, 0]
+        return wild_card[columns_in]
 
     results = []
     for offset, (fill, base_fill) in enumerate(zip(fills, base_fills, strict=True)):
@@ -362,12 +360,9 @@ def simulate_picks(
         playoff = totals.sum(axis=1)
         baseline = baseline_points(base_fill)
         counted = used[:, :, -1] & plays[:, :, column] & scored[column]
-        pod_win = None
+        shares: tuple[float, ...] = ()
         if pods is not None and pods[offset]:
-            mine, theirs = totals[:, 0], best_opponent(pods[offset])
-            pod_win = float(
-                np.mean(mine > theirs) + np.mean(mine == theirs) / (len(pods[offset]) + 1)
-            )
+            shares = _win_shares([totals[:, 0], *map(wild_card_week, pods[offset])])
         results.append(
             PlayerSim(
                 points=float((playoff - baseline).mean()),
@@ -380,11 +375,19 @@ def simulate_picks(
                 recent=expected[column].recent,
                 ruled_out=expected[column].ruled_out,
                 future=tuple(future for future, _ in fill),
-                pod_win=pod_win,
+                pod_win=shares[0] if shares else None,
+                pod_shares=shares[1:],
                 tail_points=_tail_mean(playoff) - _tail_mean(baseline),
             )
         )
     return results
+
+
+def _win_shares(weeks: Sequence[npt.NDArray[np.float64]]) -> tuple[float, ...]:
+    """Each roster's chance to score the most in a run, ties split among the tied."""
+    scores = np.vstack(weeks)
+    winners = scores == scores.max(axis=0)
+    return tuple(float(share) for share in (winners / winners.sum(axis=0)).mean(axis=1))
 
 
 def _tail_mean(totals: npt.NDArray[np.float64]) -> float:

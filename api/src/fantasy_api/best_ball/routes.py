@@ -2,9 +2,9 @@ import asyncio
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable, Mapping
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request, status
@@ -21,6 +21,7 @@ from fantasy_api.best_ball.draft_store import (
 from fantasy_api.best_ball.exposure import exposure, overlaps
 from fantasy_api.best_ball.future_picks import DraftPlan, fill_picks
 from fantasy_api.best_ball.lineup_sim import (
+    FuturePick,
     PlayerPoints,
     PlayerSim,
     PlayoffSamples,
@@ -67,11 +68,20 @@ from fantasy_api.best_ball.playoff import (
     PlayoffCombosResponse,
     PlayoffSheet,
     PlayoffSheetStatus,
+    PodPick,
+    PodRoster,
     SuggestionsRequest,
     SuggestionsResponse,
     score_weights,
 )
-from fantasy_api.best_ball.pod import Opponent, fill_pod, pod_opponents, snake_pick, snake_slot
+from fantasy_api.best_ball.pod import (
+    POD_SIZE,
+    Opponent,
+    fill_pod,
+    pod_opponents,
+    snake_pick,
+    snake_slot,
+)
 from fantasy_api.best_ball.roster_fill import RosterFiller
 from fantasy_api.best_ball.suggestions import (
     PositionLimit,
@@ -495,7 +505,7 @@ async def playoff_suggestions(
         season = await _season_stats(stats)
         window = [players[sheet.player_key(s.name)] for s in _top(ranked, SIMULATED)]
         returning = {sheet.player_key(name) for name in _named(body.returning)}
-        simulations, pod_win = await asyncio.to_thread(
+        simulations, pod = await asyncio.to_thread(
             _simulate,
             body.platform,
             sheet,
@@ -515,6 +525,7 @@ async def playoff_suggestions(
             ),
             opponents,
         )
+        pod_win = pod.win if pod else None
         ranked = with_simulation(
             ranked,
             simulations,
@@ -591,6 +602,16 @@ async def _season_stats(cache: RefreshableCache[SeasonStats]) -> SeasonStats | N
     return cached.value
 
 
+@dataclass(frozen=True)
+class PodOutcome:
+    """Your pod finished as simulated, and each roster's chance to win it."""
+
+    win: float | None  # yours
+    later: list[tuple[FuturePick, PlayerInfo]]  # your picks to come, as simulated
+    rosters: list[list[PlayerInfo]]  # the others, picks so far then simulated, in pod order
+    shares: tuple[float, ...]  # the others' chances, in pod order
+
+
 def _simulate(
     platform: Platform,
     sheet: PlayoffSheet,
@@ -605,7 +626,7 @@ def _simulate(
     opponents: list[Opponent],
     *,
     on_the_clock: bool = True,
-) -> tuple[dict[str, PlayerSim], float | None]:
+) -> tuple[dict[str, PlayerSim], PodOutcome | None]:
     guesses = adp_points(pool)
     forms = (
         season_form(platform, season.lines, sheet.player_key, season.through_week) if season else {}
@@ -653,7 +674,7 @@ def _simulate(
         now = replace(plan, picks=[plan.current_pick, *plan.picks])
         shared = fill_picks(now, roster, available, value)
     finished = [*roster, *(info for _, info in shared)]
-    pod_win = None
+    outcome = None
     if opponents and finished:
         *rest, last = finished
         pool = [info for info in available if info not in finished]
@@ -661,9 +682,14 @@ def _simulate(
         [as_is] = simulate_picks(
             platform, rest, [last], per_game, playoffs, roster_seed(roster), pods=[pod]
         )
-        pod_win = as_is.pod_win
+        outcome = PodOutcome(
+            win=as_is.pod_win,
+            later=shared,
+            rosters=pod,
+            shares=as_is.pod_shares,
+        )
     simulated = {info.name: result for info, result in zip(candidates, results, strict=True)}
-    return simulated, pod_win
+    return simulated, outcome
 
 
 def _pod(
@@ -893,6 +919,7 @@ def _history_entry(
         pod_win=None,
         drafted=snapshot.pod_win if snapshot else None,
         drafted_at=snapshot.taken_at.date() if snapshot else None,
+        pod=[],
         wild_card_players=None,
         pod_wild_card_players=None,
     )
@@ -906,8 +933,9 @@ def _pod_now(
     store: DraftStore,
     season: SeasonStats | None,
     playoffs: PlayoffSamples | None,
-) -> dict[str, float | int | None] | None:
-    """Your roster's pod as it stands: its size, your pod win chance and Wild Card players.
+) -> dict[str, Any] | None:
+    """Your roster's pod as it stands: its size, your pod win chance, Wild Card players and
+    every roster in it.
 
     None without your picks or the playoff odds. Picks not made yet are simulated, yours like
     the draft helper's later picks within the default position limits, the others by ADP.
@@ -945,7 +973,7 @@ def _pod_now(
         spread=DEFAULT_SPREAD,
         limits=HISTORY_LIMITS,
     )
-    _, pod_win = _simulate(
+    _, outcome = _simulate(
         platform,
         sheet,
         roster,
@@ -962,10 +990,81 @@ def _pod_now(
     others = [wild_card_players(playoffs, opponent.roster) for opponent in opponents]
     return {
         "pod_size": len(opponents) + 1,
-        "pod_win": pod_win,
+        "pod_win": outcome.win if outcome else None,
         "wild_card_players": wild_card_players(playoffs, roster),
         "pod_wild_card_players": sum(others) / len(others) if others else None,
+        "pod": _pod_rosters(picks, find, opponents, outcome, playoffs) if outcome else [],
     }
+
+
+def _pod_rosters(
+    picks: list[LivePick],
+    find: Callable[[str], PlayerInfo | None],
+    opponents: list[Opponent],
+    outcome: PodOutcome,
+    playoffs: PlayoffSamples,
+) -> list[PodRoster]:
+    """Every roster in the pod by draft slot: picks made, then the simulated rest."""
+    mine = [pick for pick in picks if pick.mine]
+    my_slot = snake_slot(mine[0].overall)
+    drafters = {snake_slot(pick.overall): pick.drafter for pick in picks}
+
+    def made(pick: LivePick) -> PodPick:
+        info = find(pick.name)
+        return PodPick(
+            overall=pick.overall,
+            name=pick.name,
+            position=info.position if info else "",
+            nfl_team=info.nfl_team if info else pick.nfl_team,
+            simulated=False,
+        )
+
+    def simulated(overall: int, info: PlayerInfo) -> PodPick:
+        return PodPick(
+            overall=overall,
+            name=info.name,
+            position=info.position,
+            nfl_team=info.nfl_team,
+            simulated=True,
+        )
+
+    def finished(made_picks: list[PodPick], rest: list[PodPick]) -> float:
+        infos = [info for pick in made_picks if (info := find(pick.name)) is not None]
+        rest_infos = [info for pick in rest if (info := find(pick.name)) is not None]
+        return wild_card_players(playoffs, [*infos, *rest_infos])
+
+    by_slot = {
+        slot: [made(pick) for pick in picks if snake_slot(pick.overall) == slot]
+        for slot in range(1, POD_SIZE + 1)
+    }
+    my_rest = [simulated(future.pick, info) for future, info in outcome.later]
+    rosters = [
+        PodRoster(
+            slot=my_slot,
+            drafter=drafters.get(my_slot),
+            mine=True,
+            pod_win=outcome.win,
+            wild_card_players=finished(by_slot[my_slot], my_rest),
+            picks=[*by_slot[my_slot], *my_rest],
+        )
+    ]
+    slots = [slot for slot in range(1, POD_SIZE + 1) if slot != my_slot]
+    for n, (slot, opponent) in enumerate(zip(slots, opponents, strict=True)):
+        filled = outcome.rosters[n][len(opponent.roster) :]
+        rest = [
+            simulated(overall, info) for overall, info in zip(opponent.picks, filled, strict=False)
+        ]
+        rosters.append(
+            PodRoster(
+                slot=slot,
+                drafter=drafters.get(slot),
+                mine=False,
+                pod_win=outcome.shares[n] if n < len(outcome.shares) else None,
+                wild_card_players=finished(by_slot[slot], rest),
+                picks=[*by_slot[slot], *rest],
+            )
+        )
+    return sorted(rosters, key=lambda roster: roster.slot)
 
 
 async def _snapshot_pod_win(
