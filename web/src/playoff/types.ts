@@ -160,6 +160,8 @@ export interface DraftHistoryEntry {
   rounds: number
   pod_size: number
   pod_win: number | null
+  drafted: number | null
+  drafted_at: string | null
   wild_card_players: number | null
   pod_wild_card_players: number | null
 }

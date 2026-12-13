@@ -10,6 +10,7 @@ from fantasy_api.best_ball.draft_store import (
     DraftStore,
     FieldOwnership,
     MemoryDraftStore,
+    PodWinSnapshot,
     SqliteDraftStore,
     SuggestionLog,
 )
@@ -299,3 +300,16 @@ def test_my_picks_are_each_drafts_picks_of_mine_in_pick_order(
         "100000101": [pick(1, "Josh Allen", mine=True), pick(12, "Puka Nacua", mine=True)],
         "100000103": [pick(3, "Ja'Marr Chase", mine=True)],
     }
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_the_first_pod_win_snapshot_of_a_draft_is_kept(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    first = PodWinSnapshot(taken_at=EARLY, pod_win=0.25)
+
+    store.save_pod_win_snapshot("100000101", first)
+    store.save_pod_win_snapshot("100000101", PodWinSnapshot(taken_at=LATER, pod_win=0.1))
+
+    assert store.pod_win_snapshots() == {"100000101": first}

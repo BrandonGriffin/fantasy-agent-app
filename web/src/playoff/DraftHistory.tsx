@@ -28,6 +28,17 @@ function wildCard({ wild_card_players, pod_wild_card_players }: DraftHistoryEntr
   return `${wild_card_players.toFixed(1)}${pod}`
 }
 
+function atLastPick({ drafted }: DraftHistoryEntry): string {
+  return drafted === null ? '–' : percent(drafted)
+}
+
+function change({ drafted, pod_win }: DraftHistoryEntry): string | null {
+  if (drafted === null || pod_win === null) return null
+  const points = (pod_win - drafted) * 100
+  if (Math.abs(points) < 0.05) return '±0.0'
+  return `${points > 0 ? '+' : '−'}${Math.abs(points).toFixed(1)}`
+}
+
 function winClass({ pod_win, pod_size }: DraftHistoryEntry): string {
   if (pod_win === null || pod_size === 0) return 'odds-out'
   return pod_win >= 1 / pod_size ? 'history-ahead' : 'history-behind'
@@ -47,7 +58,7 @@ function notes(data: History): string {
     data.simulation_runs === null
       ? 'Playoff odds unavailable, so pods were not simulated.'
       : `Pod win is how often your roster outscores the other rosters in its pod in Wild Card week, over ${data.simulation_runs.toLocaleString()} simulated playoffs from ESPN's odds${data.stats_through_week === null ? '' : ` and stats through week ${data.stats_through_week}`}. Picks not made yet are simulated: yours like the draft helper's, the others by ADP.`
-  return `${source} An even share is 1 in 6. A draft shows a pod win once you've loaded it in the draft helper.`
+  return `${source} An even share is 1 in 6. A draft shows a pod win once you've loaded it in the draft helper. The pod win at your last pick is saved when you load a draft after your last pick; drafts finished before then got theirs the first time this page simulated them.`
 }
 
 export default function DraftHistory() {
@@ -102,7 +113,8 @@ export default function DraftHistory() {
                   <th scope="col">League</th>
                   <th scope="col">Fee</th>
                   <th scope="col">Picks</th>
-                  <th scope="col">Pod win</th>
+                  <th scope="col">Pod win at your last pick</th>
+                  <th scope="col">Pod win now</th>
                   <th scope="col">Wild Card players (you / pod)</th>
                 </tr>
               </thead>
@@ -113,8 +125,16 @@ export default function DraftHistory() {
                     <th scope="row">{entry.league_name}</th>
                     <td>{fee(entry.entry_fee_cents)}</td>
                     <td>{progress(entry)}</td>
+                    <td
+                      title={entry.drafted_at ? `Taken ${draftDate(entry.drafted_at)}` : undefined}
+                    >
+                      {atLastPick(entry)}
+                    </td>
                     <td className={winClass(entry)}>
                       {entry.pod_win === null ? '–' : percent(entry.pod_win)}
+                      {change(entry) && (
+                        <span className="playoff-muted">{` (${change(entry)})`}</span>
+                      )}
                     </td>
                     <td>{wildCard(entry)}</td>
                   </tr>
