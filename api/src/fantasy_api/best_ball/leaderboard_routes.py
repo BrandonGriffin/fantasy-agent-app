@@ -5,9 +5,9 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from fantasy_api.best_ball import league_store
+from fantasy_api.best_ball import league_store, underdog_store
 from fantasy_api.best_ball.advance_odds import SIMULATIONS
 from fantasy_api.best_ball.advancement import (
     AdvancementWriter,
@@ -19,6 +19,8 @@ from fantasy_api.best_ball.league_sync import Log, SyncResult
 from fantasy_api.best_ball.routes import get_settings
 from fantasy_api.best_ball.sync_cli import missing_settings, sync
 from fantasy_api.best_ball.sync_job import Runner, SyncJob, SyncStatus
+from fantasy_api.best_ball.underdog import parse_capture
+from fantasy_api.best_ball.underdog_board import UnderdogBoard, build_board
 from fantasy_api.config import Settings
 from fantasy_api.sources.google_sheet import SheetError
 
@@ -81,6 +83,19 @@ class AdvancementResult(BaseModel):
     written: int
     not_final: int
     not_stored: int
+
+
+class UnderdogPaste(BaseModel):
+    text: str = Field(min_length=1, max_length=50_000_000)
+
+
+class UnderdogImport(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    tournaments: int
+    teams: int
+    pods: int
+    unrecognized: int
 
 
 def dashboard_cache(request: Request) -> DashboardCache:
@@ -223,3 +238,40 @@ async def mark_advancement(
         not_final=plan.not_final,
         not_stored=plan.not_stored,
     )
+
+
+@router.post("/underdog")
+async def import_underdog(
+    paste: UnderdogPaste, settings: Annotated[Settings, Depends(get_settings)]
+) -> UnderdogImport:
+    """Store Underdog response bodies the user copied from their own browser. Never calls
+    Underdog."""
+    path = _league_db(settings)
+    try:
+        capture = parse_capture(paste.text)
+    except ValueError as err:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
+    except (KeyError, TypeError, AttributeError) as err:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Part of the pasted text isn't a complete Underdog response: copy the whole body",
+        ) from err
+    if not (capture.rounds or capture.teams or capture.pods):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Nothing pasted looks like an Underdog tournament rounds, drafts or draft response",
+        )
+    await asyncio.to_thread(underdog_store.save_capture, path, capture)
+    return UnderdogImport(
+        tournaments=len(capture.rounds),
+        teams=len(capture.teams),
+        pods=len(capture.pods),
+        unrecognized=capture.unrecognized,
+    )
+
+
+@router.get("/underdog")
+async def underdog_board(settings: Annotated[Settings, Depends(get_settings)]) -> UnderdogBoard:
+    """Every pasted Underdog team, grouped by tournament."""
+    stored = await asyncio.to_thread(underdog_store.load, _league_db(settings))
+    return build_board(stored)

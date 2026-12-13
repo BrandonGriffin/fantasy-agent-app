@@ -28,12 +28,25 @@ export const TOURNAMENT_ORDER = [
   '$250K Chain-Mover',
   '$400K Chain-Mover',
   '$20M Millionaire',
+  'UDFA',
+  'UDFA 2',
+  'UDFA 3',
+  'The Corgi',
+  'Frenchie 5',
+  'The Little Board',
+  'Frenchie Eliminator',
+  'Pomeranian',
+  'Puppy',
+  'Puppy 2',
 ]
+
+export const FINISHED_TOURNAMENTS = new Set(['Frenchie Eliminator'])
 
 export function tournamentKey(name: string): string {
   return name
     .toLowerCase()
     .replace(/^nfl best ball\s+/, '')
+    .replace(/^the\s+/, '')
     .replace(/\[[^\]]*\]|\([^)]*\)/g, '')
     .replace(/king of the desert (double )?qualifier/, 'kod')
     .replace(/pocket cup mega qualifier/, 'pcmq')

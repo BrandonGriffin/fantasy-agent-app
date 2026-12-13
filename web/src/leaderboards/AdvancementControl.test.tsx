@@ -19,6 +19,8 @@ function stubApi(post: () => Promise<Response>) {
   const fetch = vi.fn(async (input: string, init?: RequestInit) => {
     if (input === '/best-ball/leaderboards/dashboard') return Response.json(dashboard([card()]))
     if (input.startsWith('/best-ball/leaderboards/top-weeks')) return Response.json({ scores: [] })
+    if (input === '/best-ball/leaderboards/underdog')
+      return Response.json({ captured_at: null, tournaments: [], teams: [] })
     if (input === '/best-ball/leaderboards/sync') return Response.json(IDLE)
     if (input === '/best-ball/leaderboards/advancement' && init?.method === 'POST') return post()
     return new Response(null, { status: 404 })

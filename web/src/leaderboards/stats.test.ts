@@ -8,6 +8,7 @@ import {
   oddsChangeOver,
   onesToWatch,
   ordinal,
+  sheetRows,
   shortName,
   sortCards,
   summarize,
@@ -209,5 +210,32 @@ describe('leaderboard stats', () => {
       '12th',
       '21st',
     ])
+  })
+
+  it('puts each tournament on its Advancement info row, Underdog names included', () => {
+    const groups = tournaments([
+      card({ contest_name: 'NFL Best Ball $20M Millionaire (Tournament)', rank: 1 }),
+      card({ contest_name: 'NFL Best Ball $20M Millionaire [150 Max] (Tournament)', rank: 2 }),
+    ])
+    const underdog = ['The UDFA', 'The Puppy 2', 'The Little Board'].map((name, index) => ({
+      name,
+      round_title: 'Qualifiers',
+      status: 'live',
+      advancing_spots: 2,
+      entries: 5,
+      captured: 5,
+      advancing: index + 1,
+      payouts: 0,
+    }))
+
+    const rows = sheetRows(groups, underdog)
+    const advancing = (label: string) => rows.find((row) => row.label === label)?.advancing
+
+    expect(advancing('$20M Millionaire')).toBe(2)
+    expect(advancing('UDFA')).toBe(1)
+    expect(advancing('Puppy 2')).toBe(2)
+    expect(advancing('The Little Board')).toBe(3)
+    expect(advancing('Frenchie Eliminator')).toBe(0)
+    expect(advancing('Puppy')).toBeNull()
   })
 })

@@ -409,3 +409,21 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+.lb-underdog-form {
+  display: grid;
+  gap: 0.4rem;
+  justify-items: start;
+  margin-block: 0.5rem;
+}
+
+.lb-underdog-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+}
+
+.lb-underdog-teams {
+  margin-top: 0.75rem;
+}

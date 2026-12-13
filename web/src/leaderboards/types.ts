@@ -80,3 +80,41 @@ export interface AdvancementResult {
   not_final: number
   not_stored: number
 }
+
+export interface UnderdogTournament {
+  name: string
+  round_title: string | null
+  status: string | null
+  advancing_spots: number | null
+  entries: number | null
+  captured: number
+  advancing: number
+  payouts: number | null
+}
+
+export interface UnderdogTeam {
+  draft_id: string
+  link: string
+  tournament: string
+  title: string
+  draft_type: string | null
+  drafted_at: string | null
+  place: number | null
+  points: number | null
+  advancing: boolean
+  payout: number
+  margin: number | null
+}
+
+export interface UnderdogBoard {
+  captured_at: string | null
+  tournaments: UnderdogTournament[]
+  teams: UnderdogTeam[]
+}
+
+export interface UnderdogImport {
+  tournaments: number
+  teams: number
+  pods: number
+  unrecognized: number
+}
