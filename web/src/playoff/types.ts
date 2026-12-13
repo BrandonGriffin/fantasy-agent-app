@@ -147,6 +147,27 @@ export interface SuggestionsResponse {
   super_bowl_exposure?: SuperBowlExposure[]
   availability_picks: number
   stats_through_week: number | null
+  pod_win?: number | null
+}
+
+export interface DraftHistoryEntry {
+  contest_key: string
+  league_name: string
+  entry_fee_cents: number | null
+  draft_date: string
+  state: string | null
+  picks: number
+  rounds: number
+  pod_size: number
+  pod_win: number | null
+  wild_card_players: number | null
+  pod_wild_card_players: number | null
+}
+
+export interface DraftHistory {
+  drafts: DraftHistoryEntry[]
+  simulation_runs: number | null
+  stats_through_week: number | null
 }
 
 export interface SuperBowlExposure {

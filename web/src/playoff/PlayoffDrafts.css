@@ -645,3 +645,29 @@
 .weighting-value {
   font-variant-numeric: tabular-nums;
 }
+
+.draft-history-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+}
+
+.draft-history-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.draft-history-table th[scope='row'],
+.draft-history-table thead th:nth-child(2) {
+  text-align: left;
+}
+
+.history-ahead {
+  font-weight: 600;
+}
+
+.history-behind {
+  color: var(--muted);
+}

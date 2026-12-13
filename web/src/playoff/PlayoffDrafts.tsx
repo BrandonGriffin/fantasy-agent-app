@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ApiError, fetchPlayoffCombos, refreshPlayoffSheet } from './api'
 import ComboGrid, { type MatchupOdds } from './ComboGrid'
 import DraftHelper from './DraftHelper'
+import DraftHistory from './DraftHistory'
 import { loadLimits, type PlatformLimits, saveLimits } from './limits'
 import PositionLimits from './PositionLimits'
 import PlayoffOdds, { type Adjustments, type OddsToggles, type TeamStatus } from './PlayoffOdds'
@@ -74,11 +75,12 @@ function formatTime(iso: string): string {
   })
 }
 
-type Tab = 'draft' | 'setup'
+type Tab = 'draft' | 'setup' | 'history'
 
 function loadTab(): Tab {
   try {
-    return localStorage.getItem(TAB_KEY) === 'setup' ? 'setup' : 'draft'
+    const saved = localStorage.getItem(TAB_KEY)
+    return saved === 'setup' || saved === 'history' ? saved : 'draft'
   } catch {
     return 'draft'
   }
@@ -136,6 +138,7 @@ function PlayoffDrafts() {
   const [reloads, setReloads] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const [tab, setTab] = useState<Tab>(loadTab)
+  const [historyOpened, setHistoryOpened] = useState(tab === 'history')
   const [odds, setOdds] = useState<Odds | null>(null)
   const [stack, setStack] = useState<string[]>([])
 
@@ -157,6 +160,7 @@ function PlayoffDrafts() {
   function showTab(next: Tab) {
     setTab(next)
     saveTab(next)
+    if (next === 'history') setHistoryOpened(true)
   }
 
   function setStatus(team: string, status: TeamStatus) {
@@ -253,6 +257,16 @@ function PlayoffDrafts() {
             onClick={() => showTab('setup')}
           >
             Season setup
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="playoff-tab-history"
+            aria-selected={tab === 'history'}
+            aria-controls="playoff-panel-history"
+            onClick={() => showTab('history')}
+          >
+            Draft history
           </button>
         </div>
         <div className="playoff-freshness">
@@ -360,6 +374,15 @@ function PlayoffDrafts() {
             saveLimits(next)
           }}
         />
+      </div>
+
+      <div
+        role="tabpanel"
+        id="playoff-panel-history"
+        aria-labelledby="playoff-tab-history"
+        hidden={tab !== 'history'}
+      >
+        {historyOpened && <DraftHistory />}
       </div>
     </section>
   )

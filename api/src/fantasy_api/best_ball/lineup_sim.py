@@ -224,6 +224,13 @@ def expected_games(samples: PlayoffSamples) -> dict[str, float]:
     return {team: float(games[i]) for i, team in enumerate(samples.teams)}
 
 
+def wild_card_players(samples: PlayoffSamples, roster: Iterable[PlayerInfo]) -> float:
+    """How many of the roster's players are expected to play in the Wild Card round."""
+    plays = samples.plays[:, 0, :].mean(axis=0)
+    column = {team: i for i, team in enumerate(samples.teams)}
+    return sum(float(plays[column[info.nfl_team]]) for info in roster if info.nfl_team in column)
+
+
 def adp_points(players: Iterable[PlayerInfo]) -> dict[PlayerInfo, PlayerPoints]:
     """Each player's points per game guessed from his ADP rank within his position."""
     by_position: defaultdict[str, list[PlayerInfo]] = defaultdict(list)
