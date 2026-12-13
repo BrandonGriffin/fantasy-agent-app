@@ -17,8 +17,10 @@ const UNDERDOG: UnderdogBoard = {
       advancing_spots: 2,
       entries: 3,
       captured: 2,
+      advancing_source: 'payouts' as const,
       advancing: 1,
       payouts: 5,
+      payout_per_team: 5,
     },
   ],
   teams: [
@@ -190,7 +192,7 @@ describe('LeaderboardsPage', () => {
     expect(within(table).getByRole('row', { name: /Puppy/ })).toHaveTextContent(
       'Puppy1 (top 2)2 of 3$5',
     )
-    expect(screen.getByText(/Missing teams: Puppy 1\./)).toBeInTheDocument()
+    expect(screen.getByText(/Team list incomplete .*: Puppy 1 missing\./)).toBeInTheDocument()
     const teams = screen.getByRole('table', { name: 'Underdog teams' })
     const [, first, ninth] = within(teams).getAllByRole('row')
     expect(first).toHaveTextContent('1st Adv.')

@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from 'react'
 import { ApiError } from '../playoff/api'
 import { importUnderdog } from './api'
-import { formatMoney, formatSigned, ordinal } from './stats'
+import { advancingKnown, formatMoney, formatSigned, ordinal } from './stats'
 import { orderedLabel } from './tournamentOrder'
 import type { UnderdogBoard, UnderdogImport, UnderdogTournament } from './types'
 
@@ -68,6 +68,7 @@ function UnderdogSection({ board, failed, onImported }: Props) {
       one.tournament.localeCompare(other.tournament) ||
       (one.place ?? 99) - (other.place ?? 99),
   )
+  const unknown = tournaments.filter((tournament) => !advancingKnown(tournament))
   const missing = tournaments.filter(
     (tournament) => tournament.entries !== null && tournament.captured < tournament.entries,
   )
@@ -102,9 +103,14 @@ function UnderdogSection({ board, failed, onImported }: Props) {
           {board.captured_at && (
             <p className="playoff-muted">{`Last import ${new Date(board.captured_at).toLocaleString()}.`}</p>
           )}
+          {unknown.length > 0 && (
+            <p className="playoff-muted">
+              {`Advancing not known yet for ${unknown.map((tournament) => label(tournament.name)).join(', ')}: paste one drafts page from each that shows an advancing team. After that, the two slates alone keep these counts current.`}
+            </p>
+          )}
           {missing.length > 0 && (
             <p className="playoff-muted">
-              {`Missing teams: ${missing.map((tournament) => `${label(tournament.name)} ${(tournament.entries ?? 0) - tournament.captured}`).join(', ')}. Scroll each to the end so its next drafts page loads, then paste that page too.`}
+              {`Team list incomplete (only needed for places and gaps): ${missing.map((tournament) => `${label(tournament.name)} ${(tournament.entries ?? 0) - tournament.captured}`).join(', ')} missing.`}
             </p>
           )}
           <div className="lb-scroll">
@@ -122,9 +128,11 @@ function UnderdogSection({ board, failed, onImported }: Props) {
                   <tr key={tournament.name}>
                     <th scope="row">{label(tournament.name)}</th>
                     <td>
-                      {tournament.advancing_spots === null
-                        ? tournament.advancing
-                        : `${tournament.advancing} (top ${tournament.advancing_spots})`}
+                      {!advancingKnown(tournament)
+                        ? '?'
+                        : tournament.advancing_spots === null
+                          ? tournament.advancing
+                          : `${tournament.advancing} (top ${tournament.advancing_spots})`}
                     </td>
                     <td>{captured(tournament)}</td>
                     <td>{tournament.payouts === null ? '–' : formatMoney(tournament.payouts)}</td>
