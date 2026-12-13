@@ -1,5 +1,5 @@
-import { orderedLabel } from './tournamentOrder'
-import type { CardStatus, LeagueCard, OddsPoint } from './types'
+import { FINISHED_TOURNAMENTS, orderedLabel, TOURNAMENT_ORDER } from './tournamentOrder'
+import type { CardStatus, LeagueCard, OddsPoint, UnderdogTournament } from './types'
 
 export type SortMode = 'odds' | 'points' | 'movers' | 'gaining' | 'risers' | 'scorers' | 'tight'
 
@@ -256,6 +256,27 @@ export function tournaments(cards: LeagueCard[]): Tournament[] {
       other.entries - one.entries ||
       one.name.localeCompare(other.name),
   )
+}
+
+export interface SheetRow {
+  label: string
+  advancing: number | null
+}
+
+export function sheetRows(groups: Tournament[], underdog: UnderdogTournament[]): SheetRow[] {
+  const counts = new Map<number, number>()
+  const add = (position: number | null | undefined, advancing: number) => {
+    if (position === null || position === undefined) return
+    counts.set(position, (counts.get(position) ?? 0) + advancing)
+  }
+  groups.forEach((group) => add(group.position, group.advancing))
+  underdog.forEach((tournament) =>
+    add(orderedLabel(tournament.name)?.position, tournament.advancing),
+  )
+  return TOURNAMENT_ORDER.map((label, position) => ({
+    label,
+    advancing: counts.get(position) ?? (FINISHED_TOURNAMENTS.has(label) ? 0 : null),
+  }))
 }
 
 export function formatOdds(odds: number): string {

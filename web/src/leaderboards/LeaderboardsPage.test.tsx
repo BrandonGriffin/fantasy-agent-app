@@ -2,7 +2,54 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { card, dashboard, weeks } from './fixtures'
 import LeaderboardsPage from './LeaderboardsPage'
-import type { LeaderboardDashboard, TopWeeksResponse } from './types'
+import { TOURNAMENT_ORDER } from './tournamentOrder'
+import type { LeaderboardDashboard, TopWeeksResponse, UnderdogBoard } from './types'
+
+const NO_UNDERDOG: UnderdogBoard = { captured_at: null, tournaments: [], teams: [] }
+
+const UNDERDOG: UnderdogBoard = {
+  captured_at: '2026-12-15T12:00:00Z',
+  tournaments: [
+    {
+      name: 'The Puppy',
+      round_title: 'Qualifiers',
+      status: 'live',
+      advancing_spots: 2,
+      entries: 3,
+      captured: 2,
+      advancing: 1,
+      payouts: 5,
+    },
+  ],
+  teams: [
+    {
+      draft_id: 'draft-2',
+      link: 'https://app.underdogfantasy.com/draft/draft-2',
+      tournament: 'The Puppy',
+      title: 'Sheet 3',
+      draft_type: 'fast',
+      drafted_at: '2026-05-17T18:24:59Z',
+      place: 9,
+      points: 1339.12,
+      advancing: false,
+      payout: 0,
+      margin: -431.22,
+    },
+    {
+      draft_id: 'draft-1',
+      link: 'https://app.underdogfantasy.com/draft/draft-1',
+      tournament: 'The Puppy',
+      title: 'The Puppy',
+      draft_type: 'fast',
+      drafted_at: '2026-05-17T18:24:59Z',
+      place: 1,
+      points: 1800.5,
+      advancing: true,
+      payout: 5,
+      margin: null,
+    },
+  ],
+}
 
 const TOP_WEEKS: TopWeeksResponse = {
   scores: [
@@ -57,9 +104,12 @@ const LEAGUES = [
   card({ league_id: 103, rank: 9, margin: -150, status: 'out', advance_odds: 0.01 }),
 ]
 
-function stubApi(body: LeaderboardDashboard = dashboard(LEAGUES)) {
-  const fetch = vi.fn(async (input: string) => {
+function stubApi(body: LeaderboardDashboard = dashboard(LEAGUES), underdog = NO_UNDERDOG) {
+  const fetch = vi.fn(async (input: string, init?: RequestInit) => {
     if (input.startsWith('/best-ball/leaderboards/top-weeks')) return Response.json(TOP_WEEKS)
+    if (input === '/best-ball/leaderboards/underdog' && init?.method === 'POST')
+      return Response.json({ tournaments: 1, teams: 2, pods: 1, unrecognized: 0 })
+    if (input === '/best-ball/leaderboards/underdog') return Response.json(underdog)
     if (input === '/best-ball/leaderboards/dashboard') return Response.json(body)
     return new Response(null, { status: 404 })
   })
@@ -102,10 +152,10 @@ describe('LeaderboardsPage', () => {
     )
   })
 
-  it('keeps the tournament list open and copies the advancing counts in order', async () => {
+  it('keeps the tournament list open and copies one line per sheet row', async () => {
     const writeText = vi.fn(async () => {})
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    stubApi()
+    stubApi(dashboard(LEAGUES), UNDERDOG)
 
     const { unmount } = render(<LeaderboardsPage />)
     const summary = await screen.findByText('Advancing by tournament')
@@ -113,12 +163,57 @@ describe('LeaderboardsPage', () => {
     await waitFor(() => expect(summary.closest('details')).toHaveAttribute('open'))
     fireEvent.click(screen.getByRole('button', { name: 'Copy advancing' }))
 
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith('0\n1'))
+    await waitFor(() => expect(writeText).toHaveBeenCalled())
+    const lines = (writeText.mock.calls[0] as unknown as [string])[0].split('\n')
+    const row = (label: string) => lines[TOURNAMENT_ORDER.indexOf(label)]
+    expect(lines).toHaveLength(TOURNAMENT_ORDER.length)
+    expect(row('$25K Play-Action')).toBe('0')
+    expect(row('$20M Millionaire')).toBe('1')
+    expect(row('Puppy')).toBe('1')
+    expect(row('Frenchie Eliminator')).toBe('0')
+    expect(row('UDFA')).toBe('')
+    expect(screen.getByText(/No data yet, copied as blank lines: .*UDFA,/)).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
     unmount()
     render(<LeaderboardsPage />)
     expect((await screen.findByText('Advancing by tournament')).closest('details')).toHaveAttribute(
       'open',
+    )
+  })
+
+  it('lists Underdog teams by tournament with links out and imports a paste', async () => {
+    const fetch = stubApi(dashboard(LEAGUES), UNDERDOG)
+
+    render(<LeaderboardsPage />)
+
+    const table = await screen.findByRole('table', { name: 'Underdog by tournament' })
+    expect(within(table).getByRole('row', { name: /Puppy/ })).toHaveTextContent(
+      'Puppy1 (top 2)2 of 3$5',
+    )
+    expect(screen.getByText(/Missing teams: Puppy 1\./)).toBeInTheDocument()
+    const teams = screen.getByRole('table', { name: 'Underdog teams' })
+    const [, first, ninth] = within(teams).getAllByRole('row')
+    expect(first).toHaveTextContent('1st Adv.')
+    expect(ninth).toHaveTextContent('9th1339.12−431.2')
+    expect(within(ninth).getByRole('link', { name: 'Sheet 3' })).toHaveAttribute(
+      'href',
+      'https://app.underdogfantasy.com/draft/draft-2',
+    )
+
+    fireEvent.change(screen.getByLabelText('Underdog responses'), {
+      target: { value: '{"drafts": []}' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+
+    expect(await screen.findByText('Imported 1 tournaments, 2 teams, 1 pods.')).toBeInTheDocument()
+    const posted = fetch.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(JSON.parse(posted?.[1]?.body as string)).toEqual({ text: '{"drafts": []}' })
+    await waitFor(() =>
+      expect(
+        fetch.mock.calls.filter(
+          ([url, init]) => url === '/best-ball/leaderboards/underdog' && !init,
+        ),
+      ).toHaveLength(2),
     )
   })
 

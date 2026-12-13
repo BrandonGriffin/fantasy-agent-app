@@ -1,7 +1,15 @@
 import { type SyntheticEvent, useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../playoff/api'
-import { fetchDashboard, fetchSyncStatus, fetchTopWeeks, markAdvancement, startSync } from './api'
+import {
+  fetchDashboard,
+  fetchSyncStatus,
+  fetchTopWeeks,
+  fetchUnderdog,
+  markAdvancement,
+  startSync,
+} from './api'
 import LeagueCard from './LeagueCard'
+import UnderdogSection from './UnderdogSection'
 import {
   DEFAULT_LOOKBACK,
   LOOKBACKS,
@@ -17,6 +25,8 @@ import {
   latestWeek,
   onesToWatch,
   ordinal,
+  type SheetRow,
+  sheetRows,
   shortName,
   sortCards,
   summarize,
@@ -24,7 +34,13 @@ import {
   tournaments,
   type SortMode,
 } from './stats'
-import type { AdvancementResult, LeaderboardDashboard, SyncStatus, TopWeekScore } from './types'
+import type {
+  AdvancementResult,
+  LeaderboardDashboard,
+  SyncStatus,
+  TopWeekScore,
+  UnderdogBoard,
+} from './types'
 import './Leaderboards.css'
 
 const PAGE_SIZE = 24
@@ -93,7 +109,7 @@ function saveOpen(open: boolean) {
   }
 }
 
-function ByTournament({ groups }: { groups: Tournament[] }) {
+function ByTournament({ groups, rows }: { groups: Tournament[]; rows: SheetRow[] }) {
   const [open, setOpen] = useState(loadOpen)
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
 
@@ -105,7 +121,7 @@ function ByTournament({ groups }: { groups: Tournament[] }) {
 
   async function copyAdvancing() {
     try {
-      await navigator.clipboard.writeText(groups.map((group) => group.advancing).join('\n'))
+      await navigator.clipboard.writeText(rows.map((row) => row.advancing ?? '').join('\n'))
       setCopy('copied')
     } catch {
       setCopy('failed')
@@ -113,12 +129,18 @@ function ByTournament({ groups }: { groups: Tournament[] }) {
     window.setTimeout(() => setCopy('idle'), 2000)
   }
 
+  const blank = rows.filter((row) => row.advancing === null).map((row) => row.label)
+
   return (
     <details className="lb-by-tournament" open={open} onToggle={toggle}>
       <summary>Advancing by tournament</summary>
       <button type="button" onClick={copyAdvancing}>
         {copy === 'copied' ? 'Copied' : copy === 'failed' ? "Couldn't copy" : 'Copy advancing'}
       </button>
+      <p className="playoff-muted">
+        {`Copies one line per Advancement info row, ${rows[0]?.label} through ${rows.at(-1)?.label}.`}
+        {blank.length > 0 && ` No data yet, copied as blank lines: ${blank.join(', ')}.`}
+      </p>
       <table className="lb-table" aria-label="Advancing by tournament">
         <thead>
           <tr>
@@ -370,6 +392,28 @@ function LeaderboardsPage() {
   const [shown, setShown] = useState(PAGE_SIZE)
   const [reloads, setReloads] = useState(0)
   const reload = useCallback(() => setReloads((count) => count + 1), [])
+  const [underdog, setUnderdog] = useState<UnderdogBoard | null>(null)
+  const [underdogFailed, setUnderdogFailed] = useState<string | null>(null)
+  const [underdogReloads, setUnderdogReloads] = useState(0)
+  const reloadUnderdog = useCallback(() => setUnderdogReloads((count) => count + 1), [])
+
+  useEffect(() => {
+    let ignore = false
+    fetchUnderdog().then(
+      (data) => {
+        if (!ignore) {
+          setUnderdog(data)
+          setUnderdogFailed(null)
+        }
+      },
+      (error: unknown) => {
+        if (!ignore) setUnderdogFailed(errorMessage(error))
+      },
+    )
+    return () => {
+      ignore = true
+    }
+  }, [underdogReloads])
 
   useEffect(() => {
     let ignore = false
@@ -491,7 +535,8 @@ function LeaderboardsPage() {
         </div>
       </div>
 
-      <ByTournament groups={groups} />
+      <ByTournament groups={groups} rows={sheetRows(groups, underdog?.tournaments ?? [])} />
+      <UnderdogSection board={underdog} failed={underdogFailed} onImported={reloadUnderdog} />
 
       <dl className="lb-tiles">
         <div>
