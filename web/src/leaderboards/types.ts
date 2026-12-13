@@ -89,7 +89,9 @@ export interface UnderdogTournament {
   entries: number | null
   captured: number
   advancing: number
+  advancing_source: 'payouts' | 'teams'
   payouts: number | null
+  payout_per_team: number | null
 }
 
 export interface UnderdogTeam {

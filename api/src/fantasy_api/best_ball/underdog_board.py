@@ -1,4 +1,6 @@
+from collections import Counter
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -18,7 +20,9 @@ class UnderdogTournament(BaseModel):
     entries: int | None  # my entries, from the slate's tournament rounds; None until it is pasted
     captured: int
     advancing: int
+    advancing_source: Literal["payouts", "teams"]
     payouts: float | None
+    payout_per_team: float | None  # what one advancing team pays, learned from a drafts page
 
 
 class UnderdogTeam(BaseModel):
@@ -46,7 +50,12 @@ class UnderdogBoard(BaseModel):
 
 
 def build_board(stored: StoredUnderdog) -> UnderdogBoard:
-    by_style = {row.entry_style_id: row for row in stored.rounds if row.entry_style_id}
+    styles = Counter(row.entry_style_id for row in stored.rounds if row.entry_style_id)
+    by_style = {
+        row.entry_style_id: row
+        for row in stored.rounds
+        if row.entry_style_id and styles[row.entry_style_id] == 1
+    }
     by_name = {row.tournament: row for row in stored.rounds}
 
     def round_for(team: Team) -> Round | None:
@@ -89,6 +98,8 @@ def _team(team: Team, round_: Round | None, stored: StoredUnderdog) -> UnderdogT
 
 
 def _tournament(name: str, round_: Round | None, teams: list[UnderdogTeam]) -> UnderdogTournament:
+    per_team = _payout_per_team(teams)
+    from_payouts = _advancing_from_payouts(round_.payouts, per_team) if round_ else None
     return UnderdogTournament(
         name=name,
         round_title=round_.round_title if round_ else None,
@@ -96,6 +107,23 @@ def _tournament(name: str, round_: Round | None, teams: list[UnderdogTeam]) -> U
         advancing_spots=round_.advancing_spots if round_ else None,
         entries=round_.entries if round_ else None,
         captured=len(teams),
-        advancing=sum(team.advancing for team in teams),
+        advancing=sum(team.advancing for team in teams) if from_payouts is None else from_payouts,
+        advancing_source="teams" if from_payouts is None else "payouts",
         payouts=round_.payouts if round_ else None,
+        payout_per_team=per_team,
     )
+
+
+def _payout_per_team(teams: list[UnderdogTeam]) -> float | None:
+    paid = Counter(team.payout for team in teams if team.advancing and team.payout > 0)
+    return paid.most_common(1)[0][0] if paid else None
+
+
+def _advancing_from_payouts(payouts: float, per_team: float | None) -> int | None:
+    """How many of my teams are advancing, from the slate's total if the season ended now."""
+    if payouts == 0:
+        return 0
+    if per_team is None:
+        return None
+    count = payouts / per_team
+    return round(count) if abs(count - round(count)) < 0.01 else None

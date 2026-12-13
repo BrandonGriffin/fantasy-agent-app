@@ -229,3 +229,38 @@ def test_underdog_routes_need_the_league_database() -> None:
         response = api.get("/best-ball/leaderboards/underdog")
 
     assert response.status_code == 503
+
+
+def test_a_shared_entry_style_falls_back_to_the_draft_title(tmp_path: Path) -> None:
+    rounds = slate()
+    shared = dict(rounds["tournament_rounds"][0])
+    shared.update(id="round-puppy-2", tournament={"id": "t2", "title": "The Puppy 2"})
+    rounds["tournament_rounds"].append(shared)
+    row = draft_row("draft-3", 4, "1500.00", title="The Puppy 2")
+    db = tmp_path / "bestball.sqlite3"
+    underdog_store.save_capture(db, parse_capture(pasted(rounds, {"drafts": [row]})))
+
+    [team] = build_board(underdog_store.load(db)).teams
+
+    assert team.tournament == "The Puppy 2"
+
+
+def test_advancing_comes_from_the_slate_payouts_once_a_team_payout_is_known(
+    tmp_path: Path,
+) -> None:
+    rounds = slate()
+    rounds["tournament_rounds"][0]["user_tournament_entry_payouts"] = "50.0"
+    db = tmp_path / "bestball.sqlite3"
+    underdog_store.save_capture(db, parse_capture(pasted(rounds)))
+    before = {row.name: row for row in build_board(underdog_store.load(db)).tournaments}
+    first_page = {"drafts": [draft_row("draft-1", 1, "1800.00")]}
+    underdog_store.save_capture(db, parse_capture(pasted(first_page)))
+    after = {row.name: row for row in build_board(underdog_store.load(db)).tournaments}
+
+    assert (before["The Puppy"].advancing, before["The Puppy"].advancing_source) == (0, "teams")
+    assert (before["The Pomeranian"].advancing, before["The Pomeranian"].advancing_source) == (
+        0,
+        "payouts",
+    )
+    assert after["The Puppy"].payout_per_team == 5.0
+    assert (after["The Puppy"].advancing, after["The Puppy"].advancing_source) == (10, "payouts")

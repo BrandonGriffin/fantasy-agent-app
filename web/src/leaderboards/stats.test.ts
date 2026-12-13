@@ -224,11 +224,21 @@ describe('leaderboard stats', () => {
       advancing_spots: 2,
       entries: 5,
       captured: 5,
+      advancing_source: 'payouts' as const,
       advancing: index + 1,
       payouts: 0,
+      payout_per_team: null,
     }))
 
-    const rows = sheetRows(groups, underdog)
+    const partial = {
+      ...underdog[0],
+      name: 'The Puppy',
+      advancing_source: 'teams' as const,
+      captured: 1,
+      advancing: 1,
+    }
+
+    const rows = sheetRows(groups, [...underdog, partial])
     const advancing = (label: string) => rows.find((row) => row.label === label)?.advancing
 
     expect(advancing('$20M Millionaire')).toBe(2)
