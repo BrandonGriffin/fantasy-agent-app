@@ -28,10 +28,12 @@ from fantasy_api.best_ball.lineup_sim import (
     expected_games,
     roster_seed,
     simulate_picks,
+    wild_card_players,
     with_form,
     with_injury,
 )
 from fantasy_api.best_ball.models import (
+    DraftedTeam,
     DraftSpeedRequest,
     DraftsResponse,
     EnteredContest,
@@ -59,6 +61,8 @@ from fantasy_api.best_ball.player_stats import (
     status_for,
 )
 from fantasy_api.best_ball.playoff import (
+    DraftHistoryEntry,
+    DraftHistoryResponse,
     PlayoffCombosResponse,
     PlayoffSheet,
     PlayoffSheetStatus,
@@ -66,7 +70,7 @@ from fantasy_api.best_ball.playoff import (
     SuggestionsResponse,
     score_weights,
 )
-from fantasy_api.best_ball.pod import Opponent, fill_pod, pod_opponents
+from fantasy_api.best_ball.pod import Opponent, fill_pod, pod_opponents, snake_pick, snake_slot
 from fantasy_api.best_ball.roster_fill import RosterFiller
 from fantasy_api.best_ball.suggestions import (
     PositionLimit,
@@ -88,6 +92,12 @@ from fantasy_api.sources.sleeper import SeasonStats, SleeperError
 
 router = APIRouter(prefix="/best-ball", tags=["best-ball"])
 SIMULATED = 40
+HISTORY_LIMITS = {
+    "QB": PositionLimit(min=2, max=2),
+    "RB": PositionLimit(min=3, max=4),
+    "WR": PositionLimit(min=4, max=5),
+    "TE": PositionLimit(min=2, max=2),
+}  # the draft helper's DraftKings defaults, for the picks a history entry still has to make
 STATS_MAX_AGE = timedelta(hours=12)
 UNDRAFTED_OWNERSHIP = 0.05  # a DK own % below this shows as 0.0%
 
@@ -466,13 +476,14 @@ async def playoff_suggestions(
     )
     simulation_runs = None
     stats_through_week = None
+    pod_win = None
     opponents = _pod(body, sheet, players, store, current_pick)
     if body.simulation_weight > 0 and forecast_odds is not None:
         playoffs = await samples.get(forecast_odds)
         season = await _season_stats(stats)
         window = [players[sheet.player_key(s.name)] for s in _top(ranked, SIMULATED)]
         returning = {sheet.player_key(name) for name in _named(body.returning)}
-        simulations = await asyncio.to_thread(
+        simulations, pod_win = await asyncio.to_thread(
             _simulate,
             body.platform,
             sheet,
@@ -522,6 +533,7 @@ async def playoff_suggestions(
         super_bowl_exposure=exposure(others, super_bowls),
         stats_through_week=stats_through_week,
         availability_picks=spread.picks,
+        pod_win=pod_win,
     )
     store.log_suggestions(
         SuggestionLog(
@@ -579,7 +591,9 @@ def _simulate(
     available: list[PlayerInfo],
     plan: DraftPlan,
     opponents: list[Opponent],
-) -> dict[str, PlayerSim]:
+    *,
+    on_the_clock: bool = True,
+) -> tuple[dict[str, PlayerSim], float | None]:
     guesses = adp_points(pool)
     forms = (
         season_form(platform, season.lines, sheet.player_key, season.through_week) if season else {}
@@ -623,7 +637,21 @@ def _simulate(
         base_fills,
         pods,
     )
-    return {info.name: result for info, result in zip(candidates, results, strict=True)}
+    if on_the_clock:
+        now = replace(plan, picks=[plan.current_pick, *plan.picks])
+        shared = fill_picks(now, roster, available, value)
+    finished = [*roster, *(info for _, info in shared)]
+    pod_win = None
+    if opponents and finished:
+        *rest, last = finished
+        pool = [info for info in available if info not in finished]
+        pod = fill_pod(platform, opponents, pool, plan.limits, draft_rounds(platform))
+        [as_is] = simulate_picks(
+            platform, rest, [last], per_game, playoffs, roster_seed(roster), pods=[pod]
+        )
+        pod_win = as_is.pod_win
+    simulated = {info.name: result for info, result in zip(candidates, results, strict=True)}
+    return simulated, pod_win
 
 
 def _pod(
@@ -790,6 +818,116 @@ async def _read_playoff_sheet(
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, f"could not read the playoff sheet: {err}"
         ) from err
+
+
+@router.get("/playoff/history")
+async def playoff_history(
+    cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
+    store: Annotated[DraftStore, Depends(draft_store)],
+    odds: Annotated[RefreshableCache[Forecast], Depends(playoff_odds)],
+    adjusted: Annotated[AdjustedForecasts, Depends(adjusted_odds)],
+    samples: Annotated[PlayoffSamplesCache, Depends(playoff_samples)],
+    stats: Annotated[RefreshableCache[SeasonStats], Depends(season_stats)],
+) -> DraftHistoryResponse:
+    """Your DraftKings drafts on the playoff sheet, newest first, each with its chance to win
+    its pod in Wild Card week.
+
+    A draft has a pod win chance once it's been loaded here, so its pod's picks are known:
+    the picks not made yet are simulated, yours like the draft helper's later picks within its
+    default position limits, the others by ADP. The odds are ESPN's, unadjusted.
+    """
+    sheet = (await _read_playoff_sheet(cache.get)).value
+    forecast = await _super_bowl_odds(odds, adjusted, {})
+    playoffs = await samples.get(forecast) if forecast is not None else None
+    season = await _season_stats(stats)
+    teams = [team for team in sheet.rosters.teams if team.platform == Platform.DRAFTKINGS]
+    entries = await asyncio.to_thread(
+        lambda: [_history_entry(team, sheet, store, season, playoffs) for team in teams]
+    )
+    return DraftHistoryResponse(
+        drafts=sorted(entries, key=lambda entry: entry.draft_date, reverse=True),
+        simulation_runs=playoffs.runs if playoffs is not None else None,
+        stats_through_week=season.through_week if season and playoffs is not None else None,
+    )
+
+
+def _history_entry(
+    team: DraftedTeam,
+    sheet: PlayoffSheet,
+    store: DraftStore,
+    season: SeasonStats | None,
+    playoffs: PlayoffSamples | None,
+) -> DraftHistoryEntry:
+    platform = Platform.DRAFTKINGS
+    players = sheet.players.get(platform, {})
+    rounds = draft_rounds(platform)
+    picks = store.contest_picks(team.league_id)
+    mine = [pick for pick in picks if pick.mine]
+    entry = DraftHistoryEntry(
+        contest_key=team.league_id,
+        league_name=team.league_name,
+        entry_fee_cents=team.entry_fee_cents,
+        draft_date=team.draft_date,
+        state=store.draft_states().get(team.league_id),
+        picks=len(mine) if picks else len(team.picks),
+        rounds=rounds,
+        pod_size=0,
+        pod_win=None,
+        wild_card_players=None,
+        pod_wild_card_players=None,
+    )
+    if not mine or playoffs is None:
+        return entry
+
+    def find(name: str) -> PlayerInfo | None:
+        return players.get(sheet.player_key(name))
+
+    current_pick = len(picks) + 1
+    roster = [info for pick in mine if (info := find(pick.name)) is not None]
+    opponents = pod_opponents(picks, find, current_pick, rounds)
+    slot = snake_slot(mine[0].overall)
+    later = [
+        overall
+        for round_number in range(1, rounds + 1)
+        if (overall := snake_pick(round_number, slot)) > current_pick
+    ]
+    gone = {sheet.player_key(pick.name) for pick in picks}
+    available = _drafted_by_the_field(
+        [info for key, info in players.items() if key not in gone],
+        sheet,
+        store.latest_ownership(),
+        store.field_ownership(),
+    )
+    plan = DraftPlan(
+        platform=platform,
+        picks=later,
+        current_pick=current_pick,
+        spread=DEFAULT_SPREAD,
+        limits=HISTORY_LIMITS,
+    )
+    _, pod_win = _simulate(
+        platform,
+        sheet,
+        roster,
+        [],
+        players.values(),
+        season,
+        playoffs,
+        (),
+        available,
+        plan,
+        opponents,
+        on_the_clock=False,
+    )
+    others = [wild_card_players(playoffs, opponent.roster) for opponent in opponents]
+    return entry.model_copy(
+        update={
+            "pod_size": len(opponents) + 1,
+            "pod_win": pod_win,
+            "wild_card_players": wild_card_players(playoffs, roster),
+            "pod_wild_card_players": sum(others) / len(others) if others else None,
+        }
+    )
 
 
 @router.get("/playoff/odds")

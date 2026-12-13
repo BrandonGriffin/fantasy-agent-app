@@ -468,6 +468,22 @@ describe('DraftHelper', () => {
     )
   })
 
+  it('shows your roster’s pod win chance now for a loaded draft', async () => {
+    stubSuggestions(async () =>
+      Response.json({ ...RESPONSE, simulation_runs: 2000, pod_opponents: 5, pod_win: 0.176 }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    expect(
+      await screen.findByText(
+        'Your pod win chance now: 17.6%, with your later picks as simulated (an even share is 16.7%)',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('shows each player’s chance to win the pod for a loaded draft', async () => {
     const [smith, hurts] = RESPONSE.suggestions
     const simulation = {

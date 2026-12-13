@@ -907,6 +907,71 @@ def test_a_loaded_draft_simulates_each_players_chance_to_win_the_pod() -> None:
     assert all(0 <= s["simulation"]["pod_win"] <= 1 for s in loaded["suggestions"])
     assert typed["pod_opponents"] == 0
     assert all(s["simulation"]["pod_win"] is None for s in typed["suggestions"])
+    assert 0 <= loaded["pod_win"] <= 1
+    assert typed["pod_win"] is None
+
+
+def history_store(picks: list[LivePick], state: str) -> MemoryDraftStore:
+    store = MemoryDraftStore()
+    draft = LiveDraft(state=state, next_pick_deadline=None, picks=picks, my_upcoming_picks=[])
+    store.record_load(
+        DraftLoad(contest_key="100000101", fetched_at=FETCHED_AT, draft=draft, ownership={})
+    )
+    return store
+
+
+def test_draft_history_lists_your_drafts_newest_first_with_pod_win_chances() -> None:
+    older = roster(["Patrick Mahomes"], "100000101")
+    newer = roster(["Jalen Hurts"], "100000102").model_copy(
+        update={"draft_date": date(2026, 12, 3)}
+    )
+    store = history_store(
+        [
+            LivePick(
+                overall=1, round=1, name="Patrick Mahomes", nfl_team="KC", drafter="me", mine=True
+            ),
+            LivePick(
+                overall=2, round=1, name="Jalen Hurts", nfl_team="PHI", drafter="u2", mine=False
+            ),
+        ],
+        "InProgress",
+    )
+
+    with client_with_sheet(FakeSheet([older, newer]), store, odds=kc_phi_favored) as client:
+        body = client.get("/best-ball/playoff/history").json()
+
+    assert body["simulation_runs"] == SIMULATION_RUNS
+    loaded, unloaded = body["drafts"][1], body["drafts"][0]
+    assert [unloaded["contest_key"], loaded["contest_key"]] == ["100000102", "100000101"]
+    assert loaded["state"] == "InProgress"
+    assert loaded["picks"] == 1
+    assert loaded["rounds"] == 12
+    assert loaded["pod_size"] == 6
+    assert 0 <= loaded["pod_win"] <= 1
+    assert loaded["wild_card_players"] >= 0
+    assert unloaded["state"] is None
+    assert unloaded["picks"] == 1
+    assert unloaded["pod_size"] == 0
+    assert unloaded["pod_win"] is None
+
+
+def test_draft_history_has_no_pod_win_chances_when_espn_is_down() -> None:
+    store = history_store(
+        [
+            LivePick(
+                overall=1, round=1, name="Patrick Mahomes", nfl_team="KC", drafter="me", mine=True
+            )
+        ],
+        "InProgress",
+    )
+
+    with client_with_sheet(
+        FakeSheet([roster(["Patrick Mahomes"], "100000101")]), store, odds=espn_down
+    ) as client:
+        body = client.get("/best-ball/playoff/history").json()
+
+    assert body["simulation_runs"] is None
+    assert body["drafts"][0]["pod_win"] is None
 
 
 def test_your_other_loaded_drafts_discount_players_from_super_bowls_they_cover() -> None:

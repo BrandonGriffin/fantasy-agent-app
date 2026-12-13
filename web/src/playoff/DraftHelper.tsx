@@ -681,6 +681,11 @@ function DraftHelper({
                   {`Not on the ADP tab: ${result.data.unknown.join(', ')}`}
                 </p>
               )}
+              {result.data.pod_win != null && (
+                <p className="draft-helper-pod">
+                  {`Your pod win chance now: ${(result.data.pod_win * 100).toFixed(1)}%, with your later picks as simulated (an even share is ${(100 / ((result.data.pod_opponents ?? 0) + 1)).toFixed(1)}%)`}
+                </p>
+              )}
               {(result.data.other_drafts ?? 0) > 0 && result.data.super_bowl_exposure && (
                 <p className="playoff-muted draft-helper-exposure">
                   {exposureLine(result.data.super_bowl_exposure, result.data.other_drafts ?? 0)}

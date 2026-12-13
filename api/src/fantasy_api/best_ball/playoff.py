@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 import httpx
@@ -242,6 +242,33 @@ class SuggestionsResponse(BaseModel):
     availability_picks: int  # finished-draft picks the availability odds were fit to; 0 for
     # the defaults
     stats_through_week: int | None  # last week of Sleeper stats simulated; None when ADP alone
+    pod_win: float | None = None  # your roster's pod win chance as it stands, finished with
+    # the simulated later picks; None without a simulated pod
+
+
+class DraftHistoryEntry(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    contest_key: str
+    league_name: str
+    entry_fee_cents: int | None
+    draft_date: date
+    state: str | None  # as of the draft's last load here; None if never loaded
+    picks: int  # your picks made
+    rounds: int
+    pod_size: int  # rosters in the pod, yours included; 0 without the draft's picks
+    pod_win: float | None  # chance your roster wins its pod in Wild Card week, unmade picks
+    # simulated; None without the draft's picks or the playoff odds
+    wild_card_players: float | None  # your players expected to play in Wild Card week
+    pod_wild_card_players: float | None  # the same, averaged over the other rosters
+
+
+class DraftHistoryResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    drafts: list[DraftHistoryEntry]  # newest first
+    simulation_runs: int | None  # playoffs simulated; None when the odds couldn't be read
+    stats_through_week: int | None
 
 
 async def load_playoff_sheet(

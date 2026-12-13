@@ -1,4 +1,5 @@
 import type {
+  DraftHistory,
   DraftSpeed,
   DraftsResponse,
   LiveDraftResponse,
@@ -68,6 +69,11 @@ export async function fetchPlayoffOdds(
 export async function refreshPlayoffOdds(): Promise<PlayoffOdds> {
   const response = await request('/best-ball/playoff/odds/refresh', { method: 'POST' })
   return (await response.json()) as PlayoffOdds
+}
+
+export async function fetchDraftHistory(): Promise<DraftHistory> {
+  const response = await request('/best-ball/playoff/history')
+  return (await response.json()) as DraftHistory
 }
 
 export async function fetchSuggestions(body: SuggestionsRequest): Promise<SuggestionsResponse> {
