@@ -1,6 +1,6 @@
 import { type SyntheticEvent, useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../playoff/api'
-import { fetchDashboard, fetchSyncStatus, fetchTopWeeks, startSync } from './api'
+import { fetchDashboard, fetchSyncStatus, fetchTopWeeks, markAdvancement, startSync } from './api'
 import LeagueCard from './LeagueCard'
 import {
   DEFAULT_LOOKBACK,
@@ -24,7 +24,7 @@ import {
   tournaments,
   type SortMode,
 } from './stats'
-import type { LeaderboardDashboard, SyncStatus, TopWeekScore } from './types'
+import type { AdvancementResult, LeaderboardDashboard, SyncStatus, TopWeekScore } from './types'
 import './Leaderboards.css'
 
 const PAGE_SIZE = 24
@@ -321,6 +321,49 @@ function SyncControl({ leagues, onDone }: SyncControlProps) {
   )
 }
 
+function advancementSummary(result: AdvancementResult): string {
+  const teams = `${result.advanced} of ${result.teams} DraftKings teams advanced`
+  const written = result.written === 1 ? '1 cell updated' : `${result.written} cells updated`
+  const skipped = [
+    result.not_final > 0 && `${result.not_final} not final yet`,
+    result.not_stored > 0 && `${result.not_stored} not in the stored leagues`,
+  ].filter(Boolean)
+  return `${teams}; ${written}${skipped.length > 0 ? ` (${skipped.join(', ')})` : ''}.`
+}
+
+function AdvancementControl() {
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<AdvancementResult | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+
+  async function mark() {
+    const ok = window.confirm(
+      'This writes each DraftKings team’s Regular Season Place and Adv. to Quarterfinals to your season sheet. Mark now?',
+    )
+    if (!ok) return
+    setBusy(true)
+    setFailed(null)
+    setResult(null)
+    try {
+      setResult(await markAdvancement())
+    } catch (error) {
+      setFailed(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="lb-sync">
+      <button type="button" onClick={mark} disabled={busy}>
+        {busy ? 'Marking…' : 'Mark who advanced'}
+      </button>
+      {result && <p role="status">{advancementSummary(result)}</p>}
+      {failed && <p role="alert">{failed}</p>}
+    </div>
+  )
+}
+
 function LeaderboardsPage() {
   const [load, setLoad] = useState<Load>({ status: 'loading' })
   const [view, setView] = useState<View>(loadView)
@@ -377,6 +420,7 @@ function LeaderboardsPage() {
             : 'Standings have not been pulled from DraftKings yet.'}
         </p>
         <SyncControl leagues={all.length} onDone={reload} />
+        <AdvancementControl />
       </div>
 
       <div className="lb-controls">

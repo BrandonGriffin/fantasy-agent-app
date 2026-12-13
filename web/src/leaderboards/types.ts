@@ -72,3 +72,11 @@ export interface SyncStatus {
   requests: number
   failures: string[]
 }
+
+export interface AdvancementResult {
+  teams: number
+  advanced: number
+  written: number
+  not_final: number
+  not_stored: number
+}
