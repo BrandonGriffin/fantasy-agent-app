@@ -263,13 +263,6 @@ export interface SheetRow {
   advancing: number | null
 }
 
-export function advancingKnown(tournament: UnderdogTournament): boolean {
-  return (
-    tournament.advancing_source === 'payouts' ||
-    (tournament.entries !== null && tournament.captured >= tournament.entries)
-  )
-}
-
 export function sheetRows(groups: Tournament[], underdog: UnderdogTournament[]): SheetRow[] {
   const counts = new Map<number, number>()
   const add = (position: number | null | undefined, advancing: number) => {
@@ -277,13 +270,47 @@ export function sheetRows(groups: Tournament[], underdog: UnderdogTournament[]):
     counts.set(position, (counts.get(position) ?? 0) + advancing)
   }
   groups.forEach((group) => add(group.position, group.advancing))
-  underdog
-    .filter(advancingKnown)
-    .forEach((tournament) => add(orderedLabel(tournament.name)?.position, tournament.advancing))
+  underdog.forEach((tournament) =>
+    add(orderedLabel(tournament.name)?.position, tournament.advancing),
+  )
   return TOURNAMENT_ORDER.map((label, position) => ({
     label,
     advancing: counts.get(position) ?? (FINISHED_TOURNAMENTS.has(label) ? 0 : null),
   }))
+}
+
+export interface TournamentRow {
+  key: string
+  label: string
+  advancing: number
+  entries: number
+}
+
+export function tournamentRows(
+  groups: Tournament[],
+  underdog: UnderdogTournament[],
+): TournamentRow[] {
+  const rows = [
+    ...groups.map((group) => ({ ...group, key: group.name })),
+    ...underdog.map((tournament) => {
+      const ordered = orderedLabel(tournament.name)
+      return {
+        key: `underdog-${tournament.name}`,
+        label: ordered?.label ?? tournament.name,
+        position: ordered?.position ?? null,
+        advancing: tournament.advancing,
+        entries: tournament.entries ?? tournament.captured,
+      }
+    }),
+  ]
+  const unlisted = Number.POSITIVE_INFINITY
+  return rows
+    .sort(
+      (one, other) =>
+        (one.position ?? unlisted) - (other.position ?? unlisted) ||
+        one.label.localeCompare(other.label),
+    )
+    .map(({ key, label, advancing, entries }) => ({ key, label, advancing, entries }))
 }
 
 export function formatOdds(odds: number): string {

@@ -246,6 +246,7 @@ describe('leaderboard stats', () => {
     expect(advancing('Puppy 2')).toBe(2)
     expect(advancing('The Little Board')).toBe(3)
     expect(advancing('Frenchie Eliminator')).toBe(0)
-    expect(advancing('Puppy')).toBeNull()
+    expect(advancing('Puppy')).toBe(1)
+    expect(advancing('Pomeranian')).toBeNull()
   })
 })

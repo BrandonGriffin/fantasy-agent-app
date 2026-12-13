@@ -427,3 +427,11 @@
 .lb-underdog-teams {
   margin-top: 0.75rem;
 }
+
+.lb-underdog > summary {
+  cursor: pointer;
+}
+
+.lb-underdog > summary h3 {
+  display: inline;
+}
