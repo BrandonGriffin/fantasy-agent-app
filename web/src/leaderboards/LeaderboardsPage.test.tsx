@@ -192,7 +192,15 @@ describe('LeaderboardsPage', () => {
     expect(within(table).getByRole('row', { name: /Puppy/ })).toHaveTextContent(
       'Puppy1 (top 2)2 of 3$5',
     )
-    expect(screen.getByText(/Team list incomplete .*: Puppy 1 missing\./)).toBeInTheDocument()
+    expect(screen.queryByText(/counted as not advancing/)).not.toBeInTheDocument()
+    expect(screen.getByText('Currently winning').closest('div')).toHaveTextContent(
+      'Currently winning$25DraftKings $20 in 1 of 3, Underdog $5',
+    )
+    const byTournament = screen.getByRole('table', { name: 'Advancing by tournament' })
+    const rows = within(byTournament)
+      .getAllByRole('row')
+      .map((row) => row.textContent)
+    expect(rows.slice(1)).toEqual(['$25K Play-Action01', '$20M Millionaire12', 'Puppy13'])
     const teams = screen.getByRole('table', { name: 'Underdog teams' })
     const [, first, ninth] = within(teams).getAllByRole('row')
     expect(first).toHaveTextContent('1st Adv.')

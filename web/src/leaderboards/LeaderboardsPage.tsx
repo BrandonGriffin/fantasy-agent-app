@@ -1,4 +1,4 @@
-import { type SyntheticEvent, useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../playoff/api'
 import {
   fetchDashboard,
@@ -9,6 +9,7 @@ import {
   startSync,
 } from './api'
 import LeagueCard from './LeagueCard'
+import { useRememberedOpen } from './rememberedOpen'
 import UnderdogSection from './UnderdogSection'
 import {
   DEFAULT_LOOKBACK,
@@ -25,8 +26,8 @@ import {
   latestWeek,
   onesToWatch,
   ordinal,
-  type SheetRow,
   sheetRows,
+  tournamentRows,
   shortName,
   sortCards,
   summarize,
@@ -40,6 +41,7 @@ import type {
   SyncStatus,
   TopWeekScore,
   UnderdogBoard,
+  UnderdogTournament,
 } from './types'
 import './Leaderboards.css'
 
@@ -93,31 +95,15 @@ function saveView(view: View) {
   }
 }
 
-function loadOpen(): boolean {
-  try {
-    return localStorage.getItem(BY_TOURNAMENT_KEY) === 'true'
-  } catch {
-    return false
-  }
+interface ByTournamentProps {
+  groups: Tournament[]
+  underdog: UnderdogTournament[]
 }
 
-function saveOpen(open: boolean) {
-  try {
-    localStorage.setItem(BY_TOURNAMENT_KEY, String(open))
-  } catch {
-    // Storage can be unavailable (private windows); the panel just won't stay open.
-  }
-}
-
-function ByTournament({ groups, rows }: { groups: Tournament[]; rows: SheetRow[] }) {
-  const [open, setOpen] = useState(loadOpen)
+function ByTournament({ groups, underdog }: ByTournamentProps) {
+  const [open, toggle] = useRememberedOpen(BY_TOURNAMENT_KEY)
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
-
-  function toggle(event: SyntheticEvent<HTMLDetailsElement>) {
-    const next = event.currentTarget.open
-    setOpen(next)
-    saveOpen(next)
-  }
+  const rows = sheetRows(groups, underdog)
 
   async function copyAdvancing() {
     try {
@@ -150,11 +136,11 @@ function ByTournament({ groups, rows }: { groups: Tournament[]; rows: SheetRow[]
           </tr>
         </thead>
         <tbody>
-          {groups.map((group) => (
-            <tr key={group.name}>
-              <th scope="row">{group.label}</th>
-              <td>{group.advancing}</td>
-              <td>{group.entries}</td>
+          {tournamentRows(groups, underdog).map((row) => (
+            <tr key={row.key}>
+              <th scope="row">{row.label}</th>
+              <td>{row.advancing}</td>
+              <td>{row.entries}</td>
             </tr>
           ))}
         </tbody>
@@ -445,6 +431,10 @@ function LeaderboardsPage() {
   const tournament = groups.some((group) => group.name === view.tournament) ? view.tournament : ALL
   const cards = tournament === ALL ? all : all.filter((card) => card.contest_name === tournament)
   const summary = summarize(cards)
+  const underdogWinning =
+    tournament === ALL
+      ? (underdog?.tournaments ?? []).reduce((sum, row) => sum + (row.payouts ?? 0), 0)
+      : 0
   const sorted = sortCards(cards, view.sort, view.lookback)
   const trend = expectedByWeek(cards)
   const watch = onesToWatch(cards, view.lookback)
@@ -535,7 +525,7 @@ function LeaderboardsPage() {
         </div>
       </div>
 
-      <ByTournament groups={groups} rows={sheetRows(groups, underdog?.tournaments ?? [])} />
+      <ByTournament groups={groups} underdog={underdog?.tournaments ?? []} />
       <UnderdogSection board={underdog} failed={underdogFailed} onImported={reloadUnderdog} />
 
       <dl className="lb-tiles">
@@ -548,8 +538,12 @@ function LeaderboardsPage() {
         </div>
         <div>
           <dt>Currently winning</dt>
-          <dd className="lb-tile-value">{formatMoney(summary.winning)}</dd>
-          <dd className="playoff-muted">{`in ${summary.winningLeagues} of ${summary.leagues}`}</dd>
+          <dd className="lb-tile-value">{formatMoney(summary.winning + underdogWinning)}</dd>
+          <dd className="playoff-muted">
+            {underdogWinning > 0
+              ? `DraftKings ${formatMoney(summary.winning)} in ${summary.winningLeagues} of ${summary.leagues}, Underdog ${formatMoney(underdogWinning)}`
+              : `in ${summary.winningLeagues} of ${summary.leagues}`}
+          </dd>
         </div>
         <div>
           <dt>Expected to advance</dt>
