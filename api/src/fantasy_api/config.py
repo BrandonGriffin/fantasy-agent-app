@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     google_sheet_adp_gid: str | None = None
     google_service_account_file: FilePath | None = None
     google_sheet_playoff_id: SecretStr | None = None
+    google_sheet_season_id: SecretStr | None = None  # the season sheet, for marking who advanced
     draft_db: Path | None = None  # SQLite file for loaded drafts; created if missing
     web_dist: Path | None = None  # built web app (web/dist) to serve at /; see serve-app
     best_ball_db: Path | None = None  # SQLite league data the leaderboards read; the sync writes it

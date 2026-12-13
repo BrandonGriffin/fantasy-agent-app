@@ -9,12 +9,18 @@ from pydantic import BaseModel, ConfigDict
 
 from fantasy_api.best_ball import league_store
 from fantasy_api.best_ball.advance_odds import SIMULATIONS
+from fantasy_api.best_ball.advancement import (
+    AdvancementWriter,
+    advancement_writer,
+    regular_season_finishes,
+)
 from fantasy_api.best_ball.leaderboard_dashboard import LeaderboardDashboard, build_dashboard
 from fantasy_api.best_ball.league_sync import Log, SyncResult
 from fantasy_api.best_ball.routes import get_settings
 from fantasy_api.best_ball.sync_cli import missing_settings, sync
 from fantasy_api.best_ball.sync_job import Runner, SyncJob, SyncStatus
 from fantasy_api.config import Settings
+from fantasy_api.sources.google_sheet import SheetError
 
 router = APIRouter(prefix="/best-ball/leaderboards", tags=["best-ball"])
 
@@ -65,6 +71,16 @@ class TopWeeksResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     scores: list[TopWeekScore]
+
+
+class AdvancementResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    teams: int
+    advanced: int
+    written: int
+    not_final: int
+    not_stored: int
 
 
 def dashboard_cache(request: Request) -> DashboardCache:
@@ -167,3 +183,43 @@ async def start_sync(
 @router.get("/sync")
 async def sync_status(job: Annotated[SyncJob, Depends(sync_job)]) -> SyncStatus:
     return job.status
+
+
+def season_sheet(settings: Annotated[Settings, Depends(get_settings)]) -> AdvancementWriter:
+    writer = advancement_writer(settings)
+    if writer is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The season sheet is not configured: set GOOGLE_SHEET_SEASON_ID and"
+            " GOOGLE_SERVICE_ACCOUNT_FILE",
+        )
+    return writer
+
+
+@router.post("/advancement")
+async def mark_advancement(
+    settings: Annotated[Settings, Depends(get_settings)],
+    writer: Annotated[AdvancementWriter, Depends(season_sheet)],
+) -> AdvancementResult:
+    """Write each DraftKings team's regular-season place and whether it advanced to the season
+    sheet, from the stored standings. Never calls DraftKings: sync first."""
+    path = _league_db(settings)
+    username = _username(settings)
+    season = await asyncio.to_thread(league_store.load_season, path, username)
+    finishes = regular_season_finishes(season, username) if season else {}
+    if not any(finish is not None for finish in finishes.values()):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "No league's regular season is final yet: sync once the last week's games are done",
+        )
+    try:
+        plan = await writer.write(finishes)
+    except SheetError as err:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(err)) from err
+    return AdvancementResult(
+        teams=plan.teams,
+        advanced=plan.advanced,
+        written=len(plan.cells),
+        not_final=plan.not_final,
+        not_stored=plan.not_stored,
+    )

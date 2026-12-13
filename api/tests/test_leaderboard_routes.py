@@ -1,11 +1,15 @@
+from collections.abc import Mapping
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 from league_db import ME, write_league
 
-from fantasy_api.best_ball.leaderboard_routes import DashboardCache
+from fantasy_api.best_ball.advancement import AdvancementPlan, Finish
+from fantasy_api.best_ball.leaderboard_routes import DashboardCache, season_sheet
 from fantasy_api.config import Settings
 from fantasy_api.main import create_app
+from fantasy_api.sources.google_sheet import SheetError
+from fantasy_api.sources.sheets_api import SheetAuthError
 
 
 def league_client(db: Path | None, username: str | None = ME) -> TestClient:
@@ -94,3 +98,73 @@ def test_large_responses_are_compressed_for_phones(tmp_path: Path) -> None:
         )
 
     assert response.headers["content-encoding"] == "gzip"
+
+
+class FakeSeasonSheet:
+    def __init__(self, error: SheetError | None = None) -> None:
+        self.finishes: Mapping[str, Finish | None] | None = None
+        self._error = error
+
+    async def write(self, finishes: Mapping[str, Finish | None]) -> AdvancementPlan:
+        if self._error is not None:
+            raise self._error
+        self.finishes = finishes
+        return AdvancementPlan(
+            cells={"B13": "1", "B14": "Yes"}, teams=1, advanced=1, not_final=0, not_stored=2
+        )
+
+
+def advancement_client(db: Path, sheet: FakeSeasonSheet) -> TestClient:
+    client = league_client(db)
+    client.app.dependency_overrides[season_sheet] = lambda: sheet  # type: ignore[attr-defined]
+    return client
+
+
+def test_marking_advancement_writes_each_final_leagues_finish(tmp_path: Path) -> None:
+    db = tmp_path / "bestball.sqlite3"
+    write_league(db, 101, [(ME, 300.0), ("user01", 290.0)], {ME: [300.0]}, weeks_total=1)
+    sheet = FakeSeasonSheet()
+
+    with advancement_client(db, sheet) as client:
+        response = client.post("/best-ball/leaderboards/advancement")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "teams": 1,
+        "advanced": 1,
+        "written": 2,
+        "not_final": 0,
+        "not_stored": 2,
+    }
+    assert sheet.finishes == {"101": Finish(place=1, advanced=True)}
+
+
+def test_marking_advancement_waits_for_a_final_regular_season(tmp_path: Path) -> None:
+    sheet = FakeSeasonSheet()
+
+    with advancement_client(stored_league(tmp_path), sheet) as client:
+        response = client.post("/best-ball/leaderboards/advancement")
+
+    assert response.status_code == 409
+    assert "sync once the last week" in response.json()["detail"]
+    assert sheet.finishes is None
+
+
+def test_marking_advancement_reports_a_sheet_error(tmp_path: Path) -> None:
+    db = tmp_path / "bestball.sqlite3"
+    write_league(db, 101, [(ME, 300.0)], {ME: [300.0]}, weeks_total=1)
+    sheet = FakeSeasonSheet(SheetAuthError("share the sheet with the service account"))
+
+    with advancement_client(db, sheet) as client:
+        response = client.post("/best-ball/leaderboards/advancement")
+
+    assert response.status_code == 502
+    assert "share the sheet" in response.json()["detail"]
+
+
+def test_marking_advancement_needs_the_season_sheet(tmp_path: Path) -> None:
+    with league_client(stored_league(tmp_path)) as client:
+        response = client.post("/best-ball/leaderboards/advancement")
+
+    assert response.status_code == 503
+    assert "GOOGLE_SHEET_SEASON_ID" in response.json()["detail"]

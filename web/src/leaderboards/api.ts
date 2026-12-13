@@ -1,5 +1,5 @@
 import { request } from '../playoff/api'
-import type { LeaderboardDashboard, SyncStatus, TopWeeksResponse } from './types'
+import type { AdvancementResult, LeaderboardDashboard, SyncStatus, TopWeeksResponse } from './types'
 
 export async function fetchDashboard(): Promise<LeaderboardDashboard> {
   const response = await request('/best-ball/leaderboards/dashboard')
@@ -20,4 +20,9 @@ export async function fetchSyncStatus(): Promise<SyncStatus> {
 export async function startSync(): Promise<SyncStatus> {
   const response = await request('/best-ball/leaderboards/sync', { method: 'POST' })
   return (await response.json()) as SyncStatus
+}
+
+export async function markAdvancement(): Promise<AdvancementResult> {
+  const response = await request('/best-ball/leaderboards/advancement', { method: 'POST' })
+  return (await response.json()) as AdvancementResult
 }
