@@ -286,6 +286,12 @@ describe('LeaderboardsPage', () => {
     expect(screen.getByText('Currently winning').closest('div')).toHaveTextContent(
       'Currently winning$37DraftKings $20 in 1 of 3, Underdog $5, Drafters $12',
     )
+    expect(screen.getByText('Advancing now').closest('div')).toHaveTextContent(
+      'Advancing now3 of 8DraftKings 1 of 3, Underdog 1 of 3, Drafters 1 of 2',
+    )
+    expect(
+      screen.getByRole('option', { name: 'All tournaments (3/8 advancing)' }),
+    ).toBeInTheDocument()
     const byTournament = screen.getByRole('table', { name: 'Advancing by tournament' })
     const last = within(byTournament).getAllByRole('row').at(-1)
     expect(last).toHaveTextContent('$3 Drafters Early Mini12')

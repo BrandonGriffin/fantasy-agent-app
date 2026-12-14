@@ -268,6 +268,28 @@ export interface SiteTournament {
   name: string
   advancing: number
   entries: number
+  payouts: number
+}
+
+export interface SiteTotal {
+  site: string
+  advancing: number
+  entries: number
+  payouts: number
+}
+
+export function siteTotals(others: SiteTournament[]): SiteTotal[] {
+  const totals = new Map<string, SiteTotal>()
+  others.forEach(({ site, advancing, entries, payouts }) => {
+    const total = totals.get(site) ?? { site, advancing: 0, entries: 0, payouts: 0 }
+    totals.set(site, {
+      site,
+      advancing: total.advancing + advancing,
+      entries: total.entries + entries,
+      payouts: total.payouts + payouts,
+    })
+  })
+  return [...totals.values()]
 }
 
 export function sheetRows(
