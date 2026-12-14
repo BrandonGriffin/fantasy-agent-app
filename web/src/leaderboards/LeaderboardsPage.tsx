@@ -29,6 +29,8 @@ import {
   onesToWatch,
   ordinal,
   sheetRows,
+  siteTotals,
+  type SiteTotal,
   type SiteTournament,
   tournamentRows,
   shortName,
@@ -438,26 +440,33 @@ function LeaderboardsPage() {
   const summary = summarize(cards)
   const others: SiteTournament[] = [
     ...(underdog?.tournaments ?? []).map((row) => ({
-      site: 'underdog',
+      site: 'Underdog',
       name: row.name,
       advancing: row.advancing,
       entries: row.entries ?? row.captured,
+      payouts: row.payouts ?? 0,
     })),
     ...(drafters?.tournaments ?? []).map((row) => ({
-      site: 'drafters',
+      site: 'Drafters',
       name: row.name,
       advancing: row.advancing,
       entries: row.entries,
+      payouts: row.payouts,
     })),
   ]
-  const siteWinning = (rows: { payouts: number | null }[] | undefined) =>
-    tournament === ALL ? (rows ?? []).reduce((sum, row) => sum + (row.payouts ?? 0), 0) : 0
-  const underdogWinning = siteWinning(underdog?.tournaments)
-  const draftersWinning = siteWinning(drafters?.tournaments)
-  const winningParts = [
-    underdogWinning > 0 && `Underdog ${formatMoney(underdogWinning)}`,
-    draftersWinning > 0 && `Drafters ${formatMoney(draftersWinning)}`,
-  ].filter(Boolean)
+  const sites = siteTotals(others)
+  const shownSites = tournament === ALL ? sites : []
+  const totalOf = (rows: SiteTotal[], field: 'advancing' | 'entries' | 'payouts') =>
+    rows.reduce((sum, row) => sum + row[field], 0)
+  const allAdvancing =
+    all.filter((card) => card.rank <= card.advancing_spots).length + totalOf(sites, 'advancing')
+  const allEntries = all.length + totalOf(sites, 'entries')
+  const advancingParts = shownSites
+    .filter((row) => row.entries > 0)
+    .map((row) => `${row.site} ${row.advancing} of ${row.entries}`)
+  const winningParts = shownSites
+    .filter((row) => row.payouts > 0)
+    .map((row) => `${row.site} ${formatMoney(row.payouts)}`)
   const sorted = sortCards(cards, view.sort, view.lookback)
   const trend = expectedByWeek(cards)
   const watch = onesToWatch(cards, view.lookback)
@@ -489,7 +498,7 @@ function LeaderboardsPage() {
           >
             <option
               value={ALL}
-            >{`All tournaments (${all.filter((card) => card.rank <= card.advancing_spots).length}/${all.length} advancing)`}</option>
+            >{`All tournaments (${allAdvancing}/${allEntries} advancing)`}</option>
             {groups.map((group) => (
               <option key={group.name} value={group.name}>
                 {`${group.label} (${group.advancing}/${group.entries})`}
@@ -556,14 +565,19 @@ function LeaderboardsPage() {
         <div>
           <dt>Advancing now</dt>
           <dd className="lb-tile-value">
-            {summary.advancing}
-            <span className="playoff-muted">{` of ${summary.leagues}`}</span>
+            {summary.advancing + totalOf(shownSites, 'advancing')}
+            <span className="playoff-muted">{` of ${summary.leagues + totalOf(shownSites, 'entries')}`}</span>
           </dd>
+          {advancingParts.length > 0 && (
+            <dd className="playoff-muted">
+              {`DraftKings ${summary.advancing} of ${summary.leagues}, ${advancingParts.join(', ')}`}
+            </dd>
+          )}
         </div>
         <div>
           <dt>Currently winning</dt>
           <dd className="lb-tile-value">
-            {formatMoney(summary.winning + underdogWinning + draftersWinning)}
+            {formatMoney(summary.winning + totalOf(shownSites, 'payouts'))}
           </dd>
           <dd className="playoff-muted">
             {winningParts.length > 0
