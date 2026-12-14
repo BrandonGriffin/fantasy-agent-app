@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from fantasy_api.best_ball import league_store, underdog_store
+from fantasy_api.best_ball import drafters, league_store, underdog_store
 from fantasy_api.best_ball.advance_odds import SIMULATIONS
 from fantasy_api.best_ball.advancement import (
     AdvancementWriter,
@@ -87,6 +87,13 @@ class AdvancementResult(BaseModel):
 
 class UnderdogPaste(BaseModel):
     text: str = Field(min_length=1, max_length=50_000_000)
+
+
+class DraftersImport(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    teams: int
+    unrecognized: int
 
 
 class UnderdogImport(BaseModel):
@@ -275,3 +282,36 @@ async def underdog_board(settings: Annotated[Settings, Depends(get_settings)]) -
     """Every pasted Underdog team, grouped by tournament."""
     stored = await asyncio.to_thread(underdog_store.load, _league_db(settings))
     return build_board(stored)
+
+
+@router.post("/drafters")
+async def import_drafters(
+    paste: UnderdogPaste, settings: Annotated[Settings, Depends(get_settings)]
+) -> DraftersImport:
+    """Store Drafters contest lists the user copied from their own browser. Never calls
+    Drafters."""
+    path = _league_db(settings)
+    try:
+        capture = drafters.parse_capture(paste.text)
+    except ValueError as err:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
+    except (KeyError, TypeError, AttributeError) as err:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Part of the pasted text isn't a complete Drafters response: copy the whole body",
+        ) from err
+    if not capture.entries:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Nothing pasted looks like a Drafters contests response",
+        )
+    await asyncio.to_thread(drafters.save_capture, path, capture)
+    return DraftersImport(teams=len(capture.entries), unrecognized=capture.unrecognized)
+
+
+@router.get("/drafters")
+async def drafters_board(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> drafters.DraftersBoard:
+    """Every pasted Drafters team; a paid place counts as advancing."""
+    return await asyncio.to_thread(drafters.load_board, _league_db(settings))

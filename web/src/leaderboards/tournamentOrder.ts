@@ -38,6 +38,8 @@ export const TOURNAMENT_ORDER = [
   'Pomeranian',
   'Puppy',
   'Puppy 2',
+  '$3 Drafters Early Mini',
+  '$5 Drafters Early Mini II',
 ]
 
 export const FINISHED_TOURNAMENTS = new Set(['Frenchie Eliminator'])

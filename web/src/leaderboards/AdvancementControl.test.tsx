@@ -21,6 +21,8 @@ function stubApi(post: () => Promise<Response>) {
     if (input.startsWith('/best-ball/leaderboards/top-weeks')) return Response.json({ scores: [] })
     if (input === '/best-ball/leaderboards/underdog')
       return Response.json({ captured_at: null, tournaments: [], teams: [] })
+    if (input === '/best-ball/leaderboards/drafters')
+      return Response.json({ captured_at: null, updated_at: null, tournaments: [], teams: [] })
     if (input === '/best-ball/leaderboards/sync') return Response.json(IDLE)
     if (input === '/best-ball/leaderboards/advancement' && init?.method === 'POST') return post()
     return new Response(null, { status: 404 })

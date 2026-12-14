@@ -1,6 +1,8 @@
 import { request } from '../playoff/api'
 import type {
   AdvancementResult,
+  DraftersBoard,
+  DraftersImport,
   LeaderboardDashboard,
   SyncStatus,
   TopWeeksResponse,
@@ -32,6 +34,20 @@ export async function startSync(): Promise<SyncStatus> {
 export async function markAdvancement(): Promise<AdvancementResult> {
   const response = await request('/best-ball/leaderboards/advancement', { method: 'POST' })
   return (await response.json()) as AdvancementResult
+}
+
+export async function fetchDrafters(): Promise<DraftersBoard> {
+  const response = await request('/best-ball/leaderboards/drafters')
+  return (await response.json()) as DraftersBoard
+}
+
+export async function importDrafters(text: string): Promise<DraftersImport> {
+  const response = await request('/best-ball/leaderboards/drafters', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  })
+  return (await response.json()) as DraftersImport
 }
 
 export async function fetchUnderdog(): Promise<UnderdogBoard> {

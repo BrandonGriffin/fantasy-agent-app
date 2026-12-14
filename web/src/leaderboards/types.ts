@@ -114,6 +114,36 @@ export interface UnderdogBoard {
   teams: UnderdogTeam[]
 }
 
+export interface DraftersTournament {
+  name: string
+  entries: number
+  advancing: number
+  payouts: number
+  entrants: number | null
+  best_place: number | null
+}
+
+export interface DraftersTeam {
+  league_id: number
+  tournament: string
+  place: number | null
+  entrants: number | null
+  points: number | null
+  payout: number
+}
+
+export interface DraftersBoard {
+  captured_at: string | null
+  updated_at: string | null
+  tournaments: DraftersTournament[]
+  teams: DraftersTeam[]
+}
+
+export interface DraftersImport {
+  teams: number
+  unrecognized: number
+}
+
 export interface UnderdogImport {
   tournaments: number
   teams: number

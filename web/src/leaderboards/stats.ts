@@ -1,5 +1,5 @@
 import { FINISHED_TOURNAMENTS, orderedLabel, TOURNAMENT_ORDER } from './tournamentOrder'
-import type { CardStatus, LeagueCard, OddsPoint, UnderdogTournament } from './types'
+import type { CardStatus, LeagueCard, OddsPoint } from './types'
 
 export type SortMode = 'odds' | 'points' | 'movers' | 'gaining' | 'risers' | 'scorers' | 'tight'
 
@@ -263,16 +263,24 @@ export interface SheetRow {
   advancing: number | null
 }
 
-export function sheetRows(groups: Tournament[], underdog: UnderdogTournament[]): SheetRow[] {
+export interface SiteTournament {
+  site: string
+  name: string
+  advancing: number
+  entries: number
+}
+
+export function sheetRows(
+  groups: Tournament[],
+  others: Pick<SiteTournament, 'name' | 'advancing'>[],
+): SheetRow[] {
   const counts = new Map<number, number>()
   const add = (position: number | null | undefined, advancing: number) => {
     if (position === null || position === undefined) return
     counts.set(position, (counts.get(position) ?? 0) + advancing)
   }
   groups.forEach((group) => add(group.position, group.advancing))
-  underdog.forEach((tournament) =>
-    add(orderedLabel(tournament.name)?.position, tournament.advancing),
-  )
+  others.forEach((tournament) => add(orderedLabel(tournament.name)?.position, tournament.advancing))
   return TOURNAMENT_ORDER.map((label, position) => ({
     label,
     advancing: counts.get(position) ?? (FINISHED_TOURNAMENTS.has(label) ? 0 : null),
@@ -286,20 +294,17 @@ export interface TournamentRow {
   entries: number
 }
 
-export function tournamentRows(
-  groups: Tournament[],
-  underdog: UnderdogTournament[],
-): TournamentRow[] {
+export function tournamentRows(groups: Tournament[], others: SiteTournament[]): TournamentRow[] {
   const rows = [
     ...groups.map((group) => ({ ...group, key: group.name })),
-    ...underdog.map((tournament) => {
+    ...others.map((tournament) => {
       const ordered = orderedLabel(tournament.name)
       return {
-        key: `underdog-${tournament.name}`,
+        key: `${tournament.site}-${tournament.name}`,
         label: ordered?.label ?? tournament.name,
         position: ordered?.position ?? null,
         advancing: tournament.advancing,
-        entries: tournament.entries ?? tournament.captured,
+        entries: tournament.entries,
       }
     }),
   ]
