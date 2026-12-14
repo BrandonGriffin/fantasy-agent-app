@@ -3,9 +3,48 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { card, dashboard, weeks } from './fixtures'
 import LeaderboardsPage from './LeaderboardsPage'
 import { TOURNAMENT_ORDER } from './tournamentOrder'
-import type { LeaderboardDashboard, TopWeeksResponse, UnderdogBoard } from './types'
+import type { DraftersBoard, LeaderboardDashboard, TopWeeksResponse, UnderdogBoard } from './types'
 
 const NO_UNDERDOG: UnderdogBoard = { captured_at: null, tournaments: [], teams: [] }
+const NO_DRAFTERS: DraftersBoard = {
+  captured_at: null,
+  updated_at: null,
+  tournaments: [],
+  teams: [],
+}
+
+const DRAFTERS: DraftersBoard = {
+  captured_at: '2026-12-15T12:00:00Z',
+  updated_at: '2026-12-15T11:00:00Z',
+  tournaments: [
+    {
+      name: '$3 Drafters Early Mini',
+      entries: 2,
+      advancing: 1,
+      payouts: 12,
+      entrants: 9336,
+      best_place: 165,
+    },
+  ],
+  teams: [
+    {
+      league_id: 2,
+      tournament: '$3 Drafters Early Mini',
+      place: 2000,
+      entrants: 9336,
+      points: 1800.5,
+      payout: 0,
+    },
+    {
+      league_id: 1,
+      tournament: '$3 Drafters Early Mini',
+      place: 165,
+      entrants: 9336,
+      points: 2033.38,
+      payout: 12,
+    },
+  ],
+}
 
 const UNDERDOG: UnderdogBoard = {
   captured_at: '2026-12-15T12:00:00Z',
@@ -106,12 +145,19 @@ const LEAGUES = [
   card({ league_id: 103, rank: 9, margin: -150, status: 'out', advance_odds: 0.01 }),
 ]
 
-function stubApi(body: LeaderboardDashboard = dashboard(LEAGUES), underdog = NO_UNDERDOG) {
+function stubApi(
+  body: LeaderboardDashboard = dashboard(LEAGUES),
+  underdog = NO_UNDERDOG,
+  drafters = NO_DRAFTERS,
+) {
   const fetch = vi.fn(async (input: string, init?: RequestInit) => {
     if (input.startsWith('/best-ball/leaderboards/top-weeks')) return Response.json(TOP_WEEKS)
     if (input === '/best-ball/leaderboards/underdog' && init?.method === 'POST')
       return Response.json({ tournaments: 1, teams: 2, pods: 1, unrecognized: 0 })
     if (input === '/best-ball/leaderboards/underdog') return Response.json(underdog)
+    if (input === '/best-ball/leaderboards/drafters' && init?.method === 'POST')
+      return Response.json({ teams: 2, unrecognized: 1 })
+    if (input === '/best-ball/leaderboards/drafters') return Response.json(drafters)
     if (input === '/best-ball/leaderboards/dashboard') return Response.json(body)
     return new Response(null, { status: 404 })
   })
@@ -213,7 +259,8 @@ describe('LeaderboardsPage', () => {
     fireEvent.change(screen.getByLabelText('Underdog responses'), {
       target: { value: '{"drafts": []}' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    const underdogForm = screen.getByLabelText('Underdog responses').closest('form') as HTMLElement
+    fireEvent.click(within(underdogForm).getByRole('button', { name: 'Import' }))
 
     expect(await screen.findByText('Imported 1 tournaments, 2 teams, 1 pods.')).toBeInTheDocument()
     const posted = fetch.mock.calls.find(([, init]) => init?.method === 'POST')
@@ -222,6 +269,44 @@ describe('LeaderboardsPage', () => {
       expect(
         fetch.mock.calls.filter(
           ([url, init]) => url === '/best-ball/leaderboards/underdog' && !init,
+        ),
+      ).toHaveLength(2),
+    )
+  })
+
+  it('counts paid Drafters teams as advancing and adds their payouts', async () => {
+    const fetch = stubApi(dashboard(LEAGUES), UNDERDOG, DRAFTERS)
+
+    render(<LeaderboardsPage />)
+
+    const table = await screen.findByRole('table', { name: 'Drafters by tournament' })
+    expect(within(table).getByRole('row', { name: /Early Mini/ })).toHaveTextContent(
+      '$3 Drafters Early Mini12165th of 9,336$12',
+    )
+    expect(screen.getByText('Currently winning').closest('div')).toHaveTextContent(
+      'Currently winning$37DraftKings $20 in 1 of 3, Underdog $5, Drafters $12',
+    )
+    const byTournament = screen.getByRole('table', { name: 'Advancing by tournament' })
+    const last = within(byTournament).getAllByRole('row').at(-1)
+    expect(last).toHaveTextContent('$3 Drafters Early Mini12')
+    const [, best] = within(screen.getByRole('table', { name: 'Drafters teams' })).getAllByRole(
+      'row',
+    )
+    expect(best).toHaveTextContent('165th of 9,3362033.38$12')
+
+    fireEvent.change(screen.getByLabelText('Drafters responses'), {
+      target: { value: '{"contests": []}' },
+    })
+    const form = screen.getByLabelText('Drafters responses').closest('form') as HTMLElement
+    fireEvent.click(within(form).getByRole('button', { name: 'Import' }))
+
+    expect(
+      await screen.findByText('Imported 2 teams; 1 other responses skipped.'),
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        fetch.mock.calls.filter(
+          ([url, init]) => url === '/best-ball/leaderboards/drafters' && !init,
         ),
       ).toHaveLength(2),
     )

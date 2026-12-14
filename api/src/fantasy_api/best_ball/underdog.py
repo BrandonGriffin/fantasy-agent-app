@@ -73,7 +73,7 @@ def parse_capture(text: str) -> Capture:
     teams: list[Team] = []
     pods: list[Pod] = []
     unrecognized = 0
-    for body in _bodies(text):
+    for body in json_bodies(text):
         if isinstance(body, dict) and isinstance(body.get("tournament_rounds"), list):
             rounds.extend(_round(row) for row in body["tournament_rounds"])
         elif isinstance(body, dict) and isinstance(body.get("drafts"), list):
@@ -85,7 +85,7 @@ def parse_capture(text: str) -> Capture:
     return Capture(rounds=rounds, teams=teams, pods=pods, unrecognized=unrecognized)
 
 
-def _bodies(text: str) -> list[Any]:
+def json_bodies(text: str) -> list[Any]:
     decoder = json.JSONDecoder()
     bodies: list[Any] = []
     index = 0

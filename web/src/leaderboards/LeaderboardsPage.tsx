@@ -2,12 +2,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../playoff/api'
 import {
   fetchDashboard,
+  fetchDrafters,
   fetchSyncStatus,
   fetchTopWeeks,
   fetchUnderdog,
   markAdvancement,
   startSync,
 } from './api'
+import DraftersSection from './DraftersSection'
 import LeagueCard from './LeagueCard'
 import { useRememberedOpen } from './rememberedOpen'
 import UnderdogSection from './UnderdogSection'
@@ -27,6 +29,7 @@ import {
   onesToWatch,
   ordinal,
   sheetRows,
+  type SiteTournament,
   tournamentRows,
   shortName,
   sortCards,
@@ -35,14 +38,7 @@ import {
   tournaments,
   type SortMode,
 } from './stats'
-import type {
-  AdvancementResult,
-  LeaderboardDashboard,
-  SyncStatus,
-  TopWeekScore,
-  UnderdogBoard,
-  UnderdogTournament,
-} from './types'
+import type { AdvancementResult, LeaderboardDashboard, SyncStatus, TopWeekScore } from './types'
 import './Leaderboards.css'
 
 const PAGE_SIZE = 24
@@ -97,13 +93,13 @@ function saveView(view: View) {
 
 interface ByTournamentProps {
   groups: Tournament[]
-  underdog: UnderdogTournament[]
+  others: SiteTournament[]
 }
 
-function ByTournament({ groups, underdog }: ByTournamentProps) {
+function ByTournament({ groups, others }: ByTournamentProps) {
   const [open, toggle] = useRememberedOpen(BY_TOURNAMENT_KEY)
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
-  const rows = sheetRows(groups, underdog)
+  const rows = sheetRows(groups, others)
 
   async function copyAdvancing() {
     try {
@@ -136,7 +132,7 @@ function ByTournament({ groups, underdog }: ByTournamentProps) {
           </tr>
         </thead>
         <tbody>
-          {tournamentRows(groups, underdog).map((row) => (
+          {tournamentRows(groups, others).map((row) => (
             <tr key={row.key}>
               <th scope="row">{row.label}</th>
               <td>{row.advancing}</td>
@@ -147,6 +143,35 @@ function ByTournament({ groups, underdog }: ByTournamentProps) {
       </table>
     </details>
   )
+}
+
+function useSiteBoard<Board>(
+  fetchBoard: () => Promise<Board>,
+): [Board | null, string | null, () => void] {
+  const [board, setBoard] = useState<Board | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const [reloads, setReloads] = useState(0)
+  const reload = useCallback(() => setReloads((count) => count + 1), [])
+
+  useEffect(() => {
+    let ignore = false
+    fetchBoard().then(
+      (data) => {
+        if (!ignore) {
+          setBoard(data)
+          setFailed(null)
+        }
+      },
+      (error: unknown) => {
+        if (!ignore) setFailed(errorMessage(error))
+      },
+    )
+    return () => {
+      ignore = true
+    }
+  }, [fetchBoard, reloads])
+
+  return [board, failed, reload]
 }
 
 function errorMessage(error: unknown): string {
@@ -378,28 +403,8 @@ function LeaderboardsPage() {
   const [shown, setShown] = useState(PAGE_SIZE)
   const [reloads, setReloads] = useState(0)
   const reload = useCallback(() => setReloads((count) => count + 1), [])
-  const [underdog, setUnderdog] = useState<UnderdogBoard | null>(null)
-  const [underdogFailed, setUnderdogFailed] = useState<string | null>(null)
-  const [underdogReloads, setUnderdogReloads] = useState(0)
-  const reloadUnderdog = useCallback(() => setUnderdogReloads((count) => count + 1), [])
-
-  useEffect(() => {
-    let ignore = false
-    fetchUnderdog().then(
-      (data) => {
-        if (!ignore) {
-          setUnderdog(data)
-          setUnderdogFailed(null)
-        }
-      },
-      (error: unknown) => {
-        if (!ignore) setUnderdogFailed(errorMessage(error))
-      },
-    )
-    return () => {
-      ignore = true
-    }
-  }, [underdogReloads])
+  const [underdog, underdogFailed, reloadUnderdog] = useSiteBoard(fetchUnderdog)
+  const [drafters, draftersFailed, reloadDrafters] = useSiteBoard(fetchDrafters)
 
   useEffect(() => {
     let ignore = false
@@ -431,10 +436,28 @@ function LeaderboardsPage() {
   const tournament = groups.some((group) => group.name === view.tournament) ? view.tournament : ALL
   const cards = tournament === ALL ? all : all.filter((card) => card.contest_name === tournament)
   const summary = summarize(cards)
-  const underdogWinning =
-    tournament === ALL
-      ? (underdog?.tournaments ?? []).reduce((sum, row) => sum + (row.payouts ?? 0), 0)
-      : 0
+  const others: SiteTournament[] = [
+    ...(underdog?.tournaments ?? []).map((row) => ({
+      site: 'underdog',
+      name: row.name,
+      advancing: row.advancing,
+      entries: row.entries ?? row.captured,
+    })),
+    ...(drafters?.tournaments ?? []).map((row) => ({
+      site: 'drafters',
+      name: row.name,
+      advancing: row.advancing,
+      entries: row.entries,
+    })),
+  ]
+  const siteWinning = (rows: { payouts: number | null }[] | undefined) =>
+    tournament === ALL ? (rows ?? []).reduce((sum, row) => sum + (row.payouts ?? 0), 0) : 0
+  const underdogWinning = siteWinning(underdog?.tournaments)
+  const draftersWinning = siteWinning(drafters?.tournaments)
+  const winningParts = [
+    underdogWinning > 0 && `Underdog ${formatMoney(underdogWinning)}`,
+    draftersWinning > 0 && `Drafters ${formatMoney(draftersWinning)}`,
+  ].filter(Boolean)
   const sorted = sortCards(cards, view.sort, view.lookback)
   const trend = expectedByWeek(cards)
   const watch = onesToWatch(cards, view.lookback)
@@ -525,8 +548,9 @@ function LeaderboardsPage() {
         </div>
       </div>
 
-      <ByTournament groups={groups} underdog={underdog?.tournaments ?? []} />
+      <ByTournament groups={groups} others={others} />
       <UnderdogSection board={underdog} failed={underdogFailed} onImported={reloadUnderdog} />
+      <DraftersSection board={drafters} failed={draftersFailed} onImported={reloadDrafters} />
 
       <dl className="lb-tiles">
         <div>
@@ -538,10 +562,12 @@ function LeaderboardsPage() {
         </div>
         <div>
           <dt>Currently winning</dt>
-          <dd className="lb-tile-value">{formatMoney(summary.winning + underdogWinning)}</dd>
+          <dd className="lb-tile-value">
+            {formatMoney(summary.winning + underdogWinning + draftersWinning)}
+          </dd>
           <dd className="playoff-muted">
-            {underdogWinning > 0
-              ? `DraftKings ${formatMoney(summary.winning)} in ${summary.winningLeagues} of ${summary.leagues}, Underdog ${formatMoney(underdogWinning)}`
+            {winningParts.length > 0
+              ? `DraftKings ${formatMoney(summary.winning)} in ${summary.winningLeagues} of ${summary.leagues}, ${winningParts.join(', ')}`
               : `in ${summary.winningLeagues} of ${summary.leagues}`}
           </dd>
         </div>
