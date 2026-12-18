@@ -3,7 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { card, dashboard, weeks } from './fixtures'
 import LeaderboardsPage from './LeaderboardsPage'
 import { TOURNAMENT_ORDER } from './tournamentOrder'
-import type { DraftersBoard, LeaderboardDashboard, TopWeeksResponse, UnderdogBoard } from './types'
+import type {
+  DraftersBoard,
+  LeaderboardDashboard,
+  RoundBoard,
+  TopWeeksResponse,
+  UnderdogBoard,
+} from './types'
 
 const NO_UNDERDOG: UnderdogBoard = { captured_at: null, tournaments: [], teams: [] }
 const NO_DRAFTERS: DraftersBoard = {
@@ -149,8 +155,13 @@ function stubApi(
   body: LeaderboardDashboard = dashboard(LEAGUES),
   underdog = NO_UNDERDOG,
   drafters = NO_DRAFTERS,
+  round: RoundBoard | null = null,
 ) {
   const fetch = vi.fn(async (input: string, init?: RequestInit) => {
+    if (input === '/best-ball/leaderboards/round/2')
+      return round
+        ? Response.json(round)
+        : Response.json({ detail: 'No draft groups for round 2' }, { status: 404 })
     if (input.startsWith('/best-ball/leaderboards/top-weeks')) return Response.json(TOP_WEEKS)
     if (input === '/best-ball/leaderboards/underdog' && init?.method === 'POST')
       return Response.json({ tournaments: 1, teams: 2, pods: 1, unrecognized: 0 })
@@ -169,6 +180,29 @@ function cardNames() {
   return within(screen.getByRole('region', { name: /^Leagues/ }))
     .getAllByRole('article')
     .map((article) => article.getAttribute('aria-labelledby'))
+}
+
+const ROUND: RoundBoard = {
+  round: 2,
+  fetched_at: '2026-12-18T02:00:00Z',
+  pods: [
+    {
+      contest_id: 202,
+      contest_name: 'NFL Best Ball $50K Play-Action Round 2 (Round 2)',
+      entry_name: null,
+      link: 'https://www.draftkings.com/contest/gamecenter/202',
+      entrants: 6,
+      rank: 1,
+      points: 80,
+      leader_points: 80,
+      margin: 10,
+      leading: true,
+      minutes_remaining: 600,
+      max_minutes_remaining: 1200,
+      fetched_at: '2026-12-18T02:00:00Z',
+      teams: [],
+    },
+  ],
 }
 
 describe('LeaderboardsPage', () => {
@@ -429,5 +463,42 @@ describe('LeaderboardsPage', () => {
     render(<LeaderboardsPage />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('set BEST_BALL_DB')
+  })
+
+  it('shows the live round and folds the regular season away while a round is on', async () => {
+    stubApi(dashboard(LEAGUES), NO_UNDERDOG, NO_DRAFTERS, ROUND)
+
+    render(<LeaderboardsPage />)
+
+    const round = await screen.findByRole('region', { name: 'Round 2' })
+    expect(round).toHaveTextContent('Leading 1 of 1 pod')
+    expect(await screen.findByRole('article', { name: '$50K Play-Action Round 2' })).toBeVisible()
+    const season = screen.getByText('Regular season').closest('details') as HTMLDetailsElement
+    expect(season.open).toBe(false)
+    expect(screen.getByText('Advancing now')).not.toBeVisible()
+  })
+
+  it('keeps the regular season open when there is no live round', async () => {
+    stubApi()
+
+    render(<LeaderboardsPage />)
+
+    expect(await screen.findByText('Advancing now')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Round 2' })).toBeNull()
+  })
+
+  it('remembers opening the regular season during a round', async () => {
+    stubApi(dashboard(LEAGUES), NO_UNDERDOG, NO_DRAFTERS, ROUND)
+    const { unmount } = render(<LeaderboardsPage />)
+    await screen.findByRole('article', { name: '$50K Play-Action Round 2' })
+    const season = screen.getByText('Regular season').closest('details') as HTMLDetailsElement
+
+    season.open = true
+    fireEvent(season, new Event('toggle'))
+    unmount()
+    render(<LeaderboardsPage />)
+    await screen.findByRole('article', { name: '$50K Play-Action Round 2' })
+
+    expect(screen.getByText('Advancing now')).toBeVisible()
   })
 })

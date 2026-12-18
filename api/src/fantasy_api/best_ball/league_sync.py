@@ -65,6 +65,7 @@ class LeagueSync:
         *,
         user_key: str,
         draft_group_ids: Collection[int],
+        round_draft_groups: Collection[int] = (),
         max_concurrent: int = 4,
         pause_seconds: float = PAUSE_SECONDS,
         runs: int = SIMULATIONS,
@@ -74,6 +75,7 @@ class LeagueSync:
         self._client = client
         self._user_key = user_key
         self._draft_groups = draft_group_ids
+        self._round_groups = round_draft_groups
         self._max_concurrent = max_concurrent
         self._pause = pause_seconds
         self._runs = runs
@@ -103,7 +105,8 @@ class LeagueSync:
         return self.result
 
     async def refresh(self) -> list[dict[str, Any]]:
-        """Re-fetch the live contests, then every best-ball league's standings and weeks.
+        """Re-fetch the live contests, every best-ball league's standings and weeks, and
+        the live leaderboard of every pod in a later round.
 
         A failed live contests read (usually an expired cookie) raises before anything is
         replaced, so the stored data stays as it was.
@@ -114,6 +117,7 @@ class LeagueSync:
             self._path, [(league_store.LIVE_CONTESTS_KEY, json.dumps(contests))], _now_ms()
         )
         leagues = best_ball_leagues(contests, self._draft_groups)
+        pods = best_ball_leagues(contests, self._round_groups)
         slots = asyncio.Semaphore(self._max_concurrent)
 
         async def store(key: str, fetch: Callable[[], Awaitable[str]]) -> None:
@@ -137,10 +141,14 @@ class LeagueSync:
                     tasks.create_task(
                         store(league_store.contests_key(league_id), self._weeks(league_id))
                     )
+                for contest in pods:
+                    pod_id = int(contest["ContestId"])
+                    tasks.create_task(store(league_store.round_key(pod_id), self._pod(pod_id)))
         except* draftkings.DraftKingsAuthError as rejected:
             raise rejected.exceptions[0] from None
         self._log(
-            f"refreshed {len(leagues)} leagues: {self.result.requests} DraftKings requests,"
+            f"refreshed {len(leagues)} leagues and {len(pods)} round pods:"
+            f" {self.result.requests} DraftKings requests,"
             f" {len(self.result.failures)} failed"
         )
         return leagues
@@ -202,6 +210,9 @@ class LeagueSync:
 
     def _leaderboard(self, league_id: int) -> Callable[[], Awaitable[str]]:
         return lambda: draftkings.fetch_leaderboard(self._client, str(league_id))
+
+    def _pod(self, contest_id: int) -> Callable[[], Awaitable[str]]:
+        return lambda: draftkings.fetch_weekly_leaderboard(self._client, str(contest_id))
 
     def _weeks(self, league_id: int) -> Callable[[], Awaitable[str]]:
         return lambda: draftkings.fetch_league_weeks(self._client, self._user_key, str(league_id))

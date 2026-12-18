@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { type SyntheticEvent, useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../playoff/api'
 import {
   fetchDashboard,
   fetchDrafters,
+  fetchRound,
   fetchSyncStatus,
   fetchTopWeeks,
   fetchUnderdog,
@@ -12,6 +13,7 @@ import {
 import DraftersSection from './DraftersSection'
 import LeagueCard from './LeagueCard'
 import { useRememberedOpen } from './rememberedOpen'
+import RoundSection from './RoundSection'
 import UnderdogSection from './UnderdogSection'
 import {
   DEFAULT_LOOKBACK,
@@ -28,6 +30,7 @@ import {
   latestWeek,
   onesToWatch,
   ordinal,
+  savedAt,
   sheetRows,
   siteTotals,
   type SiteTotal,
@@ -48,6 +51,8 @@ export const SYNC_POLL_MS = 3000
 const ALL = 'All'
 const VIEW_KEY = 'leaderboards-view'
 const BY_TOURNAMENT_KEY = 'leaderboards-by-tournament-open'
+const SEASON_OPEN_KEY = 'leaderboards-regular-season-open'
+const LIVE_ROUND = 2
 const SORTS = Object.keys(SORT_LABELS) as SortMode[]
 
 type Load =
@@ -82,6 +87,17 @@ function loadView(): View {
     }
   } catch {
     return DEFAULT_VIEW
+  }
+}
+
+const fetchLiveRound = () => fetchRound(LIVE_ROUND)
+
+function loadSeasonOpen(): boolean | null {
+  try {
+    const saved = localStorage.getItem(SEASON_OPEN_KEY)
+    return saved === null ? null : saved === 'true'
+  } catch {
+    return null
   }
 }
 
@@ -178,16 +194,6 @@ function useSiteBoard<Board>(
 
 function errorMessage(error: unknown): string {
   return error instanceof ApiError ? error.message : 'Something went wrong loading the leaderboards'
-}
-
-function savedAt(iso: string): string {
-  return new Date(iso).toLocaleString([], {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  })
 }
 
 interface BarsProps {
@@ -289,10 +295,11 @@ function TopWeeks() {
 
 interface SyncControlProps {
   leagues: number
+  pods: number
   onDone: () => void
 }
 
-function SyncControl({ leagues, onDone }: SyncControlProps) {
+function SyncControl({ leagues, pods, onDone }: SyncControlProps) {
   const [status, setStatus] = useState<SyncStatus | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const running = status?.state === 'running'
@@ -325,7 +332,7 @@ function SyncControl({ leagues, onDone }: SyncControlProps) {
   }, [running, onDone])
 
   async function sync() {
-    const requests = leagues * 2 + leagues + 1
+    const requests = leagues * 2 + leagues + pods + 1
     const ok = window.confirm(
       `This calls DraftKings about ${requests.toLocaleString()} times and takes a few minutes. Sync now?`,
     )
@@ -407,6 +414,24 @@ function LeaderboardsPage() {
   const reload = useCallback(() => setReloads((count) => count + 1), [])
   const [underdog, underdogFailed, reloadUnderdog] = useSiteBoard(fetchUnderdog)
   const [drafters, draftersFailed, reloadDrafters] = useSiteBoard(fetchDrafters)
+  const [round, , reloadRound] = useSiteBoard(fetchLiveRound)
+  const [seasonChoice, setSeasonChoice] = useState<boolean | null>(loadSeasonOpen)
+  const seasonOpen = seasonChoice ?? !(round !== null && round.pods.length > 0)
+  const synced = useCallback(() => {
+    reload()
+    reloadRound()
+  }, [reload, reloadRound])
+
+  function toggleSeason(event: SyntheticEvent<HTMLDetailsElement>) {
+    const next = event.currentTarget.open
+    if (next === seasonOpen) return
+    setSeasonChoice(next)
+    try {
+      localStorage.setItem(SEASON_OPEN_KEY, String(next))
+    } catch {
+      // Storage can be unavailable (private windows); the choice just won't be remembered.
+    }
+  }
 
   useEffect(() => {
     let ignore = false
@@ -485,216 +510,223 @@ function LeaderboardsPage() {
             ? `Saved standings from ${savedAt(load.data.fetched_at)}.`
             : 'Standings have not been pulled from DraftKings yet.'}
         </p>
-        <SyncControl leagues={all.length} onDone={reload} />
+        <SyncControl leagues={all.length} pods={round?.pods.length ?? 0} onDone={synced} />
         <AdvancementControl />
       </div>
 
-      <div className="lb-controls">
-        <label>
-          Tournament
-          <select
-            value={tournament}
-            onChange={(event) => change({ tournament: event.target.value })}
-          >
-            <option
-              value={ALL}
-            >{`All tournaments (${allAdvancing}/${allEntries} advancing)`}</option>
-            {groups.map((group) => (
-              <option key={group.name} value={group.name}>
-                {`${group.label} (${group.advancing}/${group.entries})`}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="lb-control">
-          <span id="sort-label">Sort</span>
-          <div className="segmented" role="group" aria-labelledby="sort-label">
-            {SORTS.map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                aria-pressed={view.sort === mode}
-                onClick={() => change({ sort: mode })}
-              >
-                {SORT_LABELS[mode]}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="lb-control">
-          <span id="lookback-label">Lookback</span>
-          <div className="segmented" role="group" aria-labelledby="lookback-label">
-            {LOOKBACKS.map((weeks) => (
-              <button
-                key={weeks}
-                type="button"
-                aria-pressed={view.lookback === weeks}
-                onClick={() => change({ lookback: weeks })}
-              >
-                {`${weeks} wk`}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="lb-control">
-          <span id="show-label">Show</span>
-          <div className="segmented" role="group" aria-labelledby="show-label">
-            <button
-              type="button"
-              aria-pressed={!view.showAll}
-              onClick={() => change({ showAll: false })}
-            >
-              {`Top ${PAGE_SIZE}`}
-            </button>
-            <button
-              type="button"
-              aria-pressed={view.showAll}
-              onClick={() => change({ showAll: true })}
-            >
-              All
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <ByTournament groups={groups} others={others} />
+      <RoundSection round={LIVE_ROUND} board={round} />
       <UnderdogSection board={underdog} failed={underdogFailed} onImported={reloadUnderdog} />
       <DraftersSection board={drafters} failed={draftersFailed} onImported={reloadDrafters} />
 
-      <dl className="lb-tiles">
-        <div>
-          <dt>Advancing now</dt>
-          <dd className="lb-tile-value">
-            {summary.advancing + totalOf(shownSites, 'advancing')}
-            <span className="playoff-muted">{` of ${summary.leagues + totalOf(shownSites, 'entries')}`}</span>
-          </dd>
-          {advancingParts.length > 0 && (
+      <details className="lb-regular-season" open={seasonOpen} onToggle={toggleSeason}>
+        <summary>
+          <h3 id="regular-season-heading">Regular season</h3>
+        </summary>
+        <div className="lb-controls">
+          <label>
+            Tournament
+            <select
+              value={tournament}
+              onChange={(event) => change({ tournament: event.target.value })}
+            >
+              <option
+                value={ALL}
+              >{`All tournaments (${allAdvancing}/${allEntries} advancing)`}</option>
+              {groups.map((group) => (
+                <option key={group.name} value={group.name}>
+                  {`${group.label} (${group.advancing}/${group.entries})`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="lb-control">
+            <span id="sort-label">Sort</span>
+            <div className="segmented" role="group" aria-labelledby="sort-label">
+              {SORTS.map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={view.sort === mode}
+                  onClick={() => change({ sort: mode })}
+                >
+                  {SORT_LABELS[mode]}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="lb-control">
+            <span id="lookback-label">Lookback</span>
+            <div className="segmented" role="group" aria-labelledby="lookback-label">
+              {LOOKBACKS.map((weeks) => (
+                <button
+                  key={weeks}
+                  type="button"
+                  aria-pressed={view.lookback === weeks}
+                  onClick={() => change({ lookback: weeks })}
+                >
+                  {`${weeks} wk`}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="lb-control">
+            <span id="show-label">Show</span>
+            <div className="segmented" role="group" aria-labelledby="show-label">
+              <button
+                type="button"
+                aria-pressed={!view.showAll}
+                onClick={() => change({ showAll: false })}
+              >
+                {`Top ${PAGE_SIZE}`}
+              </button>
+              <button
+                type="button"
+                aria-pressed={view.showAll}
+                onClick={() => change({ showAll: true })}
+              >
+                All
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <ByTournament groups={groups} others={others} />
+
+        <dl className="lb-tiles">
+          <div>
+            <dt>Advancing now</dt>
+            <dd className="lb-tile-value">
+              {summary.advancing + totalOf(shownSites, 'advancing')}
+              <span className="playoff-muted">{` of ${summary.leagues + totalOf(shownSites, 'entries')}`}</span>
+            </dd>
+            {advancingParts.length > 0 && (
+              <dd className="playoff-muted">
+                {`DraftKings ${summary.advancing} of ${summary.leagues}, ${advancingParts.join(', ')}`}
+              </dd>
+            )}
+          </div>
+          <div>
+            <dt>Currently winning</dt>
+            <dd className="lb-tile-value">
+              {formatMoney(summary.winning + totalOf(shownSites, 'payouts'))}
+            </dd>
             <dd className="playoff-muted">
-              {`DraftKings ${summary.advancing} of ${summary.leagues}, ${advancingParts.join(', ')}`}
+              {winningParts.length > 0
+                ? `DraftKings ${formatMoney(summary.winning)} in ${summary.winningLeagues} of ${summary.leagues}, ${winningParts.join(', ')}`
+                : `in ${summary.winningLeagues} of ${summary.leagues}`}
             </dd>
-          )}
-        </div>
-        <div>
-          <dt>Currently winning</dt>
-          <dd className="lb-tile-value">
-            {formatMoney(summary.winning + totalOf(shownSites, 'payouts'))}
-          </dd>
-          <dd className="playoff-muted">
-            {winningParts.length > 0
-              ? `DraftKings ${formatMoney(summary.winning)} in ${summary.winningLeagues} of ${summary.leagues}, ${winningParts.join(', ')}`
-              : `in ${summary.winningLeagues} of ${summary.leagues}`}
-          </dd>
-        </div>
-        <div>
-          <dt>Expected to advance</dt>
-          <dd className="lb-tile-value">{summary.expected.toFixed(1)}</dd>
-          {summary.expectedChange !== null && (
-            <dd className={changeClass(summary.expectedChange, 1)}>
-              {`${formatSigned(summary.expectedChange)} since last week`}
-            </dd>
-          )}
-        </div>
-        <div>
-          <dt>{week === null ? 'Won the week' : `Won week ${week}`}</dt>
-          <dd className="lb-tile-value">{summary.wonLatestWeek}</dd>
-        </div>
-        <div>
-          <dt>Status</dt>
-          <dd className="lb-statuses">
-            {STATUSES.map((status) => (
-              <span key={status} className={`lb-status status-${status}`}>
-                {`${STATUS_LABELS[status]} ${summary.statusCounts[status]}`}
-              </span>
-            ))}
-          </dd>
-        </div>
-      </dl>
-
-      <div className="lb-charts">
-        <section className="lb-section" aria-labelledby="trend-heading">
-          <h3 id="trend-heading">Expected advancers by week</h3>
-          <Bars
-            label={`Expected advancers by week: ${trend.map((point) => `week ${point.week} ${point.expected.toFixed(1)}`).join(', ')}`}
-            max={Math.max(peak, 1)}
-            bars={trend.map((point, index) => ({
-              key: String(point.week),
-              label: String(point.week),
-              value: point.expected,
-              shown:
-                index === 0 || index === trend.length - 1 || point.expected === peak
-                  ? point.expected.toFixed(1)
-                  : '',
-              highlight: index === trend.length - 1,
-            }))}
-          />
-        </section>
-        <section className="lb-section" aria-labelledby="places-heading">
-          <h3 id="places-heading">Where you stand</h3>
-          <Bars
-            label={`Leagues by place: ${summary.placeCounts.map((count, index) => `${ordinal(index + 1)} ${count}`).join(', ')}`}
-            max={Math.max(1, ...summary.placeCounts)}
-            bars={summary.placeCounts.map((count, index) => ({
-              key: String(index + 1),
-              label: ordinal(index + 1),
-              value: count,
-              shown: String(count),
-              highlight: index < 2,
-            }))}
-          />
-          {summary.scoreStats && (
-            <p className="playoff-muted">
-              {`1st place: high ${summary.scoreStats[0].max.toFixed(1)}, average ${summary.scoreStats[0].average.toFixed(1)}, low ${summary.scoreStats[0].low.toFixed(1)}. 2nd: high ${summary.scoreStats[1].max.toFixed(1)}, average ${summary.scoreStats[1].average.toFixed(1)}, low ${summary.scoreStats[1].low.toFixed(1)}.`}
-            </p>
-          )}
-        </section>
-      </div>
-
-      <section className="lb-section" aria-labelledby="watch-heading">
-        <h3 id="watch-heading">Ones to watch</h3>
-        <p className="playoff-muted">{`Outside the cut and gaining on it over the last ${view.lookback} weeks.`}</p>
-        {watch.length === 0 ? (
-          <p>None right now.</p>
-        ) : (
-          <ol className="lb-watch">
-            {watch.map(({ card, gained, change: oddsChange }) => (
-              <li key={card.league_id}>
-                <a href={card.link} target="_blank" rel="noopener noreferrer">
-                  {shortName(card.contest_name)}
-                </a>
-                <span>
-                  {`${ordinal(card.rank)}, behind ${Math.abs(card.margin).toFixed(1)}, gained `}
-                  <span className="positive">{formatSigned(gained)}</span>
-                  {`, ${formatOdds(card.advance_odds ?? 0)} `}
-                  {oddsChange && (
-                    <span className={changeClass(oddsChange.change)}>
-                      {formatOddsChange(oddsChange.change)}
-                    </span>
-                  )}
+          </div>
+          <div>
+            <dt>Expected to advance</dt>
+            <dd className="lb-tile-value">{summary.expected.toFixed(1)}</dd>
+            {summary.expectedChange !== null && (
+              <dd className={changeClass(summary.expectedChange, 1)}>
+                {`${formatSigned(summary.expectedChange)} since last week`}
+              </dd>
+            )}
+          </div>
+          <div>
+            <dt>{week === null ? 'Won the week' : `Won week ${week}`}</dt>
+            <dd className="lb-tile-value">{summary.wonLatestWeek}</dd>
+          </div>
+          <div>
+            <dt>Status</dt>
+            <dd className="lb-statuses">
+              {STATUSES.map((status) => (
+                <span key={status} className={`lb-status status-${status}`}>
+                  {`${STATUS_LABELS[status]} ${summary.statusCounts[status]}`}
                 </span>
-              </li>
-            ))}
-          </ol>
-        )}
-      </section>
+              ))}
+            </dd>
+          </div>
+        </dl>
 
-      <section className="lb-section" aria-labelledby="cards-heading">
-        <h3 id="cards-heading">
-          Leagues{' '}
-          <span className="playoff-muted">{`by ${SORT_LABELS[view.sort].toLowerCase()}`}</span>
-        </h3>
-        <div className="lb-cards">
-          {(view.showAll ? sorted : sorted.slice(0, shown)).map((card) => (
-            <LeagueCard key={card.league_id} card={card} lookback={view.lookback} />
-          ))}
+        <div className="lb-charts">
+          <section className="lb-section" aria-labelledby="trend-heading">
+            <h3 id="trend-heading">Expected advancers by week</h3>
+            <Bars
+              label={`Expected advancers by week: ${trend.map((point) => `week ${point.week} ${point.expected.toFixed(1)}`).join(', ')}`}
+              max={Math.max(peak, 1)}
+              bars={trend.map((point, index) => ({
+                key: String(point.week),
+                label: String(point.week),
+                value: point.expected,
+                shown:
+                  index === 0 || index === trend.length - 1 || point.expected === peak
+                    ? point.expected.toFixed(1)
+                    : '',
+                highlight: index === trend.length - 1,
+              }))}
+            />
+          </section>
+          <section className="lb-section" aria-labelledby="places-heading">
+            <h3 id="places-heading">Where you stand</h3>
+            <Bars
+              label={`Leagues by place: ${summary.placeCounts.map((count, index) => `${ordinal(index + 1)} ${count}`).join(', ')}`}
+              max={Math.max(1, ...summary.placeCounts)}
+              bars={summary.placeCounts.map((count, index) => ({
+                key: String(index + 1),
+                label: ordinal(index + 1),
+                value: count,
+                shown: String(count),
+                highlight: index < 2,
+              }))}
+            />
+            {summary.scoreStats && (
+              <p className="playoff-muted">
+                {`1st place: high ${summary.scoreStats[0].max.toFixed(1)}, average ${summary.scoreStats[0].average.toFixed(1)}, low ${summary.scoreStats[0].low.toFixed(1)}. 2nd: high ${summary.scoreStats[1].max.toFixed(1)}, average ${summary.scoreStats[1].average.toFixed(1)}, low ${summary.scoreStats[1].low.toFixed(1)}.`}
+              </p>
+            )}
+          </section>
         </div>
-        {!view.showAll && shown < sorted.length && (
-          <button type="button" className="lb-more" onClick={() => setShown(shown + PAGE_SIZE)}>
-            {`Show ${Math.min(PAGE_SIZE, sorted.length - shown)} more of ${sorted.length - shown}`}
-          </button>
-        )}
-      </section>
 
-      <TopWeeks />
+        <section className="lb-section" aria-labelledby="watch-heading">
+          <h3 id="watch-heading">Ones to watch</h3>
+          <p className="playoff-muted">{`Outside the cut and gaining on it over the last ${view.lookback} weeks.`}</p>
+          {watch.length === 0 ? (
+            <p>None right now.</p>
+          ) : (
+            <ol className="lb-watch">
+              {watch.map(({ card, gained, change: oddsChange }) => (
+                <li key={card.league_id}>
+                  <a href={card.link} target="_blank" rel="noopener noreferrer">
+                    {shortName(card.contest_name)}
+                  </a>
+                  <span>
+                    {`${ordinal(card.rank)}, behind ${Math.abs(card.margin).toFixed(1)}, gained `}
+                    <span className="positive">{formatSigned(gained)}</span>
+                    {`, ${formatOdds(card.advance_odds ?? 0)} `}
+                    {oddsChange && (
+                      <span className={changeClass(oddsChange.change)}>
+                        {formatOddsChange(oddsChange.change)}
+                      </span>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+
+        <section className="lb-section" aria-labelledby="cards-heading">
+          <h3 id="cards-heading">
+            Leagues{' '}
+            <span className="playoff-muted">{`by ${SORT_LABELS[view.sort].toLowerCase()}`}</span>
+          </h3>
+          <div className="lb-cards">
+            {(view.showAll ? sorted : sorted.slice(0, shown)).map((card) => (
+              <LeagueCard key={card.league_id} card={card} lookback={view.lookback} />
+            ))}
+          </div>
+          {!view.showAll && shown < sorted.length && (
+            <button type="button" className="lb-more" onClick={() => setShown(shown + PAGE_SIZE)}>
+              {`Show ${Math.min(PAGE_SIZE, sorted.length - shown)} more of ${sorted.length - shown}`}
+            </button>
+          )}
+        </section>
+
+        <TopWeeks />
+      </details>
     </section>
   )
 }

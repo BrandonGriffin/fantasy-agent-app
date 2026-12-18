@@ -26,6 +26,7 @@ def write_league(
     advancing_spots: int = 2,
     my_odds: Sequence[tuple[int, float]] = (),
     season: int = 2026,
+    round_number: int = 1,
 ) -> None:
     """A league stored the way the old app saves one: standings ranked by points, every week."""
     create_schema(path)
@@ -48,8 +49,10 @@ def write_league(
     }
     with closing(sqlite3.connect(path)) as db, db:
         db.execute(
-            "INSERT INTO leagues VALUES (?, ?, ?, ?, ?)",
-            (league_id, contest_name, season, len(totals), advancing_spots),
+            "INSERT INTO leagues"
+            " (league_id, contest_name, season, league_size, advancing_spots, round)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (league_id, contest_name, season, len(totals), advancing_spots, round_number),
         )
         db.executemany(
             "INSERT INTO dk_responses VALUES (?, ?, ?)",

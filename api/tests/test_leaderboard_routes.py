@@ -1,9 +1,11 @@
+import json
 from collections.abc import Mapping
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-from league_db import ME, write_league
+from league_db import ME, write_league, write_live_contests
 
+from fantasy_api.best_ball import league_store
 from fantasy_api.best_ball.advancement import AdvancementPlan, Finish
 from fantasy_api.best_ball.leaderboard_routes import DashboardCache, season_sheet
 from fantasy_api.config import Settings
@@ -168,3 +170,80 @@ def test_marking_advancement_needs_the_season_sheet(tmp_path: Path) -> None:
 
     assert response.status_code == 503
     assert "GOOGLE_SHEET_SEASON_ID" in response.json()["detail"]
+
+
+ROUND_TWO = 900002
+
+
+def round_client(db: Path | None, groups: Mapping[int, int] | None = None) -> TestClient:
+    app = create_app(
+        Settings(
+            _env_file=None,
+            best_ball_db=db,
+            draftkings_username=ME,
+            draftkings_round_draft_groups={ROUND_TWO: 2} if groups is None else groups,
+        )
+    )
+    return TestClient(app)
+
+
+def stored_round(tmp_path: Path) -> Path:
+    db = tmp_path / "bestball.sqlite3"
+    live = [
+        {
+            "ContestId": 202,
+            "ContestName": "Fixture Pod",
+            "DraftGroupId": ROUND_TWO,
+            "NumberOfEntrants": 6,
+        },
+        {
+            "ContestId": 101,
+            "ContestName": "Fixture League",
+            "DraftGroupId": 1,
+            "NumberOfEntrants": 12,
+        },
+    ]
+    write_live_contests(db, live)
+    leaderboard = {
+        "leaderBoard": [
+            {"userName": "user01", "fantasyPoints": 65.14, "rank": 1, "timeRemaining": 1079.0},
+            {"userName": ME, "fantasyPoints": 50.94, "rank": 2, "timeRemaining": 1038.7},
+        ]
+    }
+    league_store.save_responses(db, [(league_store.round_key(202), json.dumps(leaderboard))], 1)
+    return db
+
+
+def test_a_round_returns_a_card_per_pod(tmp_path: Path) -> None:
+    with round_client(stored_round(tmp_path)) as client:
+        body = client.get("/best-ball/leaderboards/round/2").json()
+
+    [card] = body["pods"]
+    assert body["round"] == 2
+    assert card["contest_id"] == 202
+    assert card["entrants"] == 6
+    assert card["rank"] == 2
+    assert card["margin"] == -14.2
+    assert [team["mine"] for team in card["teams"]] == [False, True]
+
+
+def test_a_round_with_no_draft_groups_is_not_found(tmp_path: Path) -> None:
+    with round_client(stored_round(tmp_path)) as client:
+        response = client.get("/best-ball/leaderboards/round/3")
+
+    assert response.status_code == 404
+    assert "DRAFTKINGS_ROUND_DRAFT_GROUPS" in response.json()["detail"]
+
+
+def test_round_one_is_the_regular_season_dashboard(tmp_path: Path) -> None:
+    with round_client(stored_round(tmp_path), {ROUND_TWO: 1}) as client:
+        response = client.get("/best-ball/leaderboards/round/1")
+
+    assert response.status_code == 422
+
+
+def test_a_round_needs_the_league_database(tmp_path: Path) -> None:
+    with round_client(tmp_path / "nope.sqlite3") as client:
+        response = client.get("/best-ball/leaderboards/round/2")
+
+    assert response.status_code == 503

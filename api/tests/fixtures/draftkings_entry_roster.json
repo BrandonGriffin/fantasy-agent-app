@@ -1,0 +1,71 @@
+{
+    "entries": [
+        {
+            "roster": {
+                "scorecards": [
+                    {
+                        "firstName": "Jahmyr",
+                        "lastName": "Gibbs",
+                        "shortName": "J. Gibbs",
+                        "displayName": "Jahmyr Gibbs",
+                        "rosterPositionId": 67,
+                        "rosterPosition": "RB",
+                        "rosterPositionSortOrder": 1,
+                        "playerUtilizations": [{"displayKey": "ALL", "value": "33.33"}],
+                        "percentDrafted": 33.33,
+                        "draftableId": 45360460,
+                        "score": 0,
+                        "competition": {"competitionId": 6176648, "name": "DET @ MIN"}
+                    },
+                    {
+                        "firstName": "Luther",
+                        "lastName": "Burden III",
+                        "shortName": "L. Burden III",
+                        "displayName": "Luther Burden III",
+                        "rosterPositionId": 68,
+                        "rosterPosition": "WR",
+                        "rosterPositionSortOrder": 2,
+                        "playerUtilizations": [{"displayKey": "ALL", "value": "16.67"}],
+                        "percentDrafted": 16.67,
+                        "draftableId": 45360592,
+                        "score": 0,
+                        "competition": {"competitionId": 6176402, "name": "CHI @ BUF"}
+                    },
+                    {
+                        "firstName": "Najee",
+                        "lastName": "Harris",
+                        "shortName": "N. Harris",
+                        "displayName": "Najee Harris",
+                        "rosterPositionId": 627,
+                        "rosterPosition": "BN",
+                        "rosterPositionSortOrder": 3,
+                        "playerUtilizations": [{"displayKey": "ALL", "value": "8.33"}],
+                        "isNonScoring": true,
+                        "percentDrafted": 8.33,
+                        "draftableId": 45361068,
+                        "score": 0,
+                        "missingCompetitionText": "No Game"
+                    }
+                ],
+                "scoringDivider": "BENCH PLAYERS",
+                "rosterKey": "300000001"
+            },
+            "draftGroupId": 900003,
+            "contestKey": "100000201",
+            "entryKey": "200000201",
+            "lineupId": 300000001,
+            "userName": "fixture-me",
+            "userKey": "00000000-0000-4000-8000-000000000001",
+            "userEntryCount": 1,
+            "userEntryIndex": 1,
+            "rank": 1,
+            "fantasyPoints": 0,
+            "fantasyPointsOpponent": 0,
+            "userNameOpponent": "user01",
+            "ticketsValue": 0,
+            "winningValue": 0,
+            "winnings": [],
+            "scoringPrecision": 2
+        }
+    ]
+}

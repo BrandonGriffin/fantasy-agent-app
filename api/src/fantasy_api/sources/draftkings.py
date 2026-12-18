@@ -30,6 +30,7 @@ _LEAGUE_WEEKS_URL = (
     "https://api.draftkings.com/scores/v1/contest/entered/{user_key}/megacontest/{league_id}"
 )
 _WEEKLY_LEADERBOARD_URL = "https://api.draftkings.com/scores/v1/leaderboards/{contest_id}"
+_ENTRY_ROSTER_URL = "https://api.draftkings.com/scores/v2/entries/{draft_group_id}/{entry_key}"
 _LIVE_CONTESTS_KEY = re.compile(r"\blive:\s*")
 _UPCOMING_CONTESTS_KEY = re.compile(r"\bupcoming:\s*")
 _TIMEOUT_SECONDS = 20
@@ -131,6 +132,26 @@ async def fetch_weekly_leaderboard(client: httpx.AsyncClient, weekly_contest_id:
 
     url = _WEEKLY_LEADERBOARD_URL.format(contest_id=weekly_contest_id)
     return await _get(client, url, params={"format": "json", "embed": "leaderboard"})
+
+
+async def fetch_entry_roster(client: httpx.AsyncClient, draft_group_id: int, entry_key: str) -> str:
+    """Download one entry's roster, with each player's share of the teams in its contest."""
+
+    url = _ENTRY_ROSTER_URL.format(draft_group_id=draft_group_id, entry_key=entry_key)
+    return await _get(client, url, params={"format": "json", "embed": "roster"})
+
+
+@dataclass(frozen=True)
+class RosterPlayer:
+    name: str
+    percent_drafted: float  # share of the teams in the entry's contest with him, in percent
+
+
+@dataclass(frozen=True)
+class EntryRoster:
+    contest_key: str
+    entry_key: str
+    players: list[RosterPlayer]
 
 
 @dataclass(frozen=True)
@@ -307,6 +328,28 @@ def parse_weekly_leaderboard(text: str) -> list[WeeklyScore]:
     except (ValueError, TypeError, KeyError) as err:
         raise DraftKingsResponseError(
             f"response is not a weekly leaderboard ({type(err).__name__})"
+        ) from err
+
+
+def parse_entry_roster(text: str) -> EntryRoster:
+    """Read one entry's players; usernames in the response are left behind."""
+
+    try:
+        [entry] = json.loads(text)["entries"]
+        players = [
+            RosterPlayer(name=card["displayName"], percent_drafted=float(card["percentDrafted"]))
+            for card in entry["roster"]["scorecards"]
+        ]
+        if not players:
+            raise DraftKingsResponseError("entry has no players")
+        return EntryRoster(
+            contest_key=str(entry["contestKey"]),
+            entry_key=str(entry["entryKey"]),
+            players=players,
+        )
+    except (ValueError, TypeError, KeyError) as err:
+        raise DraftKingsResponseError(
+            f"response is not an entry roster ({type(err).__name__})"
         ) from err
 
 

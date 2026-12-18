@@ -34,6 +34,7 @@ async def sync(settings: Settings, *, refresh: bool, today: date, log: Log = pri
             client,
             user_key=settings.draftkings_user_key.get_secret_value(),
             draft_group_ids=settings.draftkings_draft_group_ids,
+            round_draft_groups=settings.draftkings_round_draft_groups.keys(),
             max_concurrent=settings.draftkings_max_concurrent_requests,
             log=log,
         )

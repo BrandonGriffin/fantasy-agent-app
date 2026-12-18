@@ -95,3 +95,14 @@ parser reads (week, status, home/away, scores, neutral site, the first odds entr
 ESPN spells Washington `WSH`, and its `spread` is the home team's line (negative when the
 home team is favored). Scheduled games show scores of `"0"`. Nothing personal to sanitize;
 sportsbook links and logos were dropped.
+
+## draftkings_entry_roster.json
+
+A real `scores/v2/entries/{draft_group}/{entry}?embed=roster` response for one of my playoff
+round-2 entries, captured on 2026-12-16 and trimmed to 3 of its 20 scorecards (a 4-of-12, a
+2-of-12 and a 1-of-12 player, the last with no game this week), keeping the fields around what
+the parser reads.
+
+Sanitized before committing: usernames replaced (`fixture-me`, `user01`); contest, entry, lineup,
+roster, user and draft group IDs replaced with fakes; winnings zeroed; sportsbook links and
+per-game display fields dropped. Kept as-is: player names, percentDrafted and draftable IDs.
