@@ -435,3 +435,35 @@
 .lb-underdog > summary h3 {
   display: inline;
 }
+
+.lb-regular-season {
+  margin-top: 1.5rem;
+}
+
+.lb-regular-season > summary {
+  cursor: pointer;
+  margin-bottom: 0.75rem;
+}
+
+.lb-regular-season > summary h3 {
+  display: inline;
+}
+
+.pod-standing {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.pod-minutes {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.pod-teams {
+  font-size: 0.8rem;
+}
+
+.pod-contest {
+  margin: 0;
+  font-size: 0.8rem;
+}

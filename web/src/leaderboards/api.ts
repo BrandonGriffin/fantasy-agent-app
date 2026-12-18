@@ -4,6 +4,7 @@ import type {
   DraftersBoard,
   DraftersImport,
   LeaderboardDashboard,
+  RoundBoard,
   SyncStatus,
   TopWeeksResponse,
   UnderdogBoard,
@@ -13,6 +14,11 @@ import type {
 export async function fetchDashboard(): Promise<LeaderboardDashboard> {
   const response = await request('/best-ball/leaderboards/dashboard')
   return (await response.json()) as LeaderboardDashboard
+}
+
+export async function fetchRound(round: number): Promise<RoundBoard> {
+  const response = await request(`/best-ball/leaderboards/round/${round}`)
+  return (await response.json()) as RoundBoard
 }
 
 export async function fetchTopWeeks(mine: boolean): Promise<TopWeeksResponse> {

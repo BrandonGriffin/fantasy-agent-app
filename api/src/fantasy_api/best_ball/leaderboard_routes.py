@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import Path as PathParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from fantasy_api.best_ball import drafters, league_store, underdog_store
@@ -16,6 +17,7 @@ from fantasy_api.best_ball.advancement import (
 )
 from fantasy_api.best_ball.leaderboard_dashboard import LeaderboardDashboard, build_dashboard
 from fantasy_api.best_ball.league_sync import Log, SyncResult
+from fantasy_api.best_ball.round_board import RoundBoard, build_round_board
 from fantasy_api.best_ball.routes import get_settings
 from fantasy_api.best_ball.sync_cli import missing_settings, sync
 from fantasy_api.best_ball.sync_job import Runner, SyncJob, SyncStatus
@@ -171,6 +173,30 @@ async def top_weeks(
             for row in rows
         ]
     )
+
+
+@router.get("/round/{round_number}")
+async def round_board(
+    settings: Annotated[Settings, Depends(get_settings)],
+    round_number: Annotated[
+        int, PathParam(ge=2, description="A playoff round; 1 is the dashboard.")
+    ],
+) -> RoundBoard:
+    """A card for every pod of a playoff round, from the stored data. Never calls DraftKings."""
+    groups = [
+        group
+        for group, number in settings.draftkings_round_draft_groups.items()
+        if number == round_number
+    ]
+    if not groups:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            f"No draft groups for round {round_number}: add them to DRAFTKINGS_ROUND_DRAFT_GROUPS",
+        )
+    path = _league_db(settings)
+    username = _username(settings)
+    pods = await asyncio.to_thread(league_store.load_round, path, groups)
+    return build_round_board(round_number, pods, username)
 
 
 def sync_job(request: Request) -> SyncJob:

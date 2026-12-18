@@ -473,3 +473,46 @@ def test_parse_draft_ownership_skips_players_without_a_percentage() -> None:
     ownership = draftkings.parse_draft_ownership(json.dumps(status))
 
     assert "Christian McCaffrey" not in ownership
+
+
+@pytest.mark.anyio
+async def test_fetch_entry_roster_asks_for_the_entry_with_its_roster() -> None:
+    body = load_fixture("draftkings_entry_roster.json")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url == (
+            "https://api.draftkings.com/scores/v2/entries/900003/200000201?format=json&embed=roster"
+        )
+        return httpx.Response(200, text=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await draftkings.fetch_entry_roster(client, 900003, "200000201") == body
+
+
+def test_parse_entry_roster_reads_each_player_and_his_share_of_the_contest() -> None:
+    roster = draftkings.parse_entry_roster(load_fixture("draftkings_entry_roster.json"))
+
+    assert roster == draftkings.EntryRoster(
+        contest_key="100000201",
+        entry_key="200000201",
+        players=[
+            draftkings.RosterPlayer(name="Jahmyr Gibbs", percent_drafted=33.33),
+            draftkings.RosterPlayer(name="Luther Burden III", percent_drafted=16.67),
+            draftkings.RosterPlayer(name="Najee Harris", percent_drafted=8.33),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not json",
+        "{}",
+        '{"entries": []}',
+        '{"entries": [{"contestKey": 1, "entryKey": 2, "roster": {"scorecards": []}}]}',
+        '{"entries": [{"contestKey": 1, "entryKey": 2, "roster": {"scorecards": [{}]}}]}',
+    ],
+)
+def test_parse_entry_roster_rejects_unexpected_response(text: str) -> None:
+    with pytest.raises(DraftKingsResponseError):
+        draftkings.parse_entry_roster(text)

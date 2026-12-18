@@ -16,28 +16,53 @@ from fantasy_api.sources.draftkings import DraftKingsAuthError
 
 USER_KEY = "fixture-user-key"
 BEST_BALL = 900001
+ROUND_TWO = 900002
+POD = 202
 SEASON = 2026
 TEAMS = {"fixture-me": [150.0, 120.0], "user01": [140.0, 110.0], "user02": [100.0, 90.0]}
+
+
+POD_LEADERBOARD = {
+    "contestKey": str(POD),
+    "leaderBoard": [
+        {
+            "entryKey": f"{user}-pod-entry",
+            "userName": user,
+            "fantasyPoints": points,
+            "rank": rank,
+            "timeRemaining": remaining,
+            "maxTimeRemaining": 1200,
+        }
+        for rank, (user, points, remaining) in enumerate(
+            [("user01", 65.14, 1079.0), ("fixture-me", 50.94, 1038.7), ("user02", 0.0, 1200.0)],
+            start=1,
+        )
+    ],
+}
 
 
 class FakeDraftKings:
     """Answers the DraftKings URLs the sync uses and records every path asked for."""
 
-    def __init__(self, *, finalized: int = 2, fail: set[str] | None = None) -> None:
+    def __init__(
+        self, *, finalized: int = 2, fail: set[str] | None = None, reject: bool = False
+    ) -> None:
         self.finalized = finalized
         self.fail = fail or set()
+        self.reject = reject
         self.paths: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         self.paths.append(path)
         if path in self.fail:
-            return httpx.Response(401 if path == "/mycontests" else 500)
+            return httpx.Response(401 if path == "/mycontests" or self.reject else 500)
         if path == "/mycontests":
             live = [
                 {"ContestId": 101, "ContestName": "Fixture League", "DraftGroupId": BEST_BALL},
                 {"ContestId": 101, "ContestName": "Fixture League", "DraftGroupId": BEST_BALL},
                 {"ContestId": 555, "ContestName": "Not Best Ball", "DraftGroupId": 1},
+                {"ContestId": POD, "ContestName": "Fixture Round 2", "DraftGroupId": ROUND_TWO},
             ]
             return httpx.Response(
                 200, text=f"<script>var contests = {{ live: {json.dumps(live)} }};</script>"
@@ -60,6 +85,8 @@ class FakeDraftKings:
                     "Contests": [{"ContestId": 10100 + week} for week in range(1, 5)],
                 },
             )
+        if path == f"/scores/v1/leaderboards/{POD}":
+            return httpx.Response(200, json=POD_LEADERBOARD)
         if path.startswith("/scores/v1/leaderboards/"):
             week = int(path.rsplit("/", 1)[1]) - 10100
             rows = [
@@ -81,13 +108,20 @@ class FakeDraftKings:
         return [path for path in self.paths if path.startswith("/scores/v1/leaderboards/")]
 
 
-async def run_sync(db: Path, fake: FakeDraftKings, *, refresh: bool = True) -> LeagueSync:
+async def run_sync(
+    db: Path,
+    fake: FakeDraftKings,
+    *,
+    refresh: bool = True,
+    round_draft_groups: tuple[int, ...] = (),
+) -> LeagueSync:
     async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
         sync = LeagueSync(
             db,
             client,
             user_key=USER_KEY,
             draft_group_ids=[BEST_BALL],
+            round_draft_groups=round_draft_groups,
             pause_seconds=0,
             runs=500,
             log=lambda _: None,
@@ -181,6 +215,55 @@ async def test_a_league_that_fails_to_refresh_is_reported(tmp_path: Path) -> Non
 
     assert any("league-101" in failure for failure in sync.result.failures)
     assert any("league 101" in failure for failure in sync.result.failures)
+
+
+@pytest.mark.anyio
+async def test_a_refresh_stores_each_round_pods_live_leaderboard(tmp_path: Path) -> None:
+    db = tmp_path / "bestball.sqlite3"
+    fake = FakeDraftKings()
+
+    sync = await run_sync(db, fake, round_draft_groups=(ROUND_TWO,))
+
+    [(body,)] = rows(db, f"SELECT body FROM dk_responses WHERE cache_key = 'round-{POD}'")
+    assert json.loads(body) == POD_LEADERBOARD
+    assert rows(db, "SELECT league_id FROM leagues") == [(101,)]
+    assert f"/scores/v1/leaderboards/{POD}" in fake.paths
+    assert sync.result.leagues == 1
+    assert sync.result.requests == 6
+    assert sync.result.failures == []
+
+
+@pytest.mark.anyio
+async def test_round_pods_are_skipped_without_round_draft_groups(tmp_path: Path) -> None:
+    db = tmp_path / "bestball.sqlite3"
+    fake = FakeDraftKings()
+
+    await run_sync(db, fake)
+
+    assert f"/scores/v1/leaderboards/{POD}" not in fake.paths
+    assert rows(db, "SELECT count(*) FROM dk_responses WHERE cache_key LIKE 'round-%'") == [(0,)]
+
+
+@pytest.mark.anyio
+async def test_a_round_pod_that_fails_is_reported_and_the_leagues_still_sync(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "bestball.sqlite3"
+    fake = FakeDraftKings(fail={f"/scores/v1/leaderboards/{POD}"})
+
+    sync = await run_sync(db, fake, round_draft_groups=(ROUND_TWO,))
+
+    assert sync.result.failures == [f"round-{POD}: DraftKings returned HTTP 500"]
+    assert sync.result.weeks_added == 2
+
+
+@pytest.mark.anyio
+async def test_a_round_pod_that_rejects_the_cookie_stops_the_sync(tmp_path: Path) -> None:
+    db = tmp_path / "bestball.sqlite3"
+    fake = FakeDraftKings(fail={f"/scores/v1/leaderboards/{POD}"}, reject=True)
+
+    with pytest.raises(DraftKingsAuthError):
+        await run_sync(db, fake, round_draft_groups=(ROUND_TWO,))
 
 
 def test_odds_after_the_last_week_are_the_final_standings(tmp_path: Path) -> None:

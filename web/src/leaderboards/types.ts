@@ -150,3 +150,34 @@ export interface UnderdogImport {
   pods: number
   unrecognized: number
 }
+
+export interface PodTeam {
+  rank: number
+  username: string
+  points: number
+  minutes_remaining: number | null
+  mine: boolean
+}
+
+export interface PodCard {
+  contest_id: number
+  contest_name: string
+  entry_name: string | null
+  link: string
+  entrants: number
+  rank: number | null
+  points: number | null
+  leader_points: number | null
+  margin: number | null
+  leading: boolean | null
+  minutes_remaining: number | null
+  max_minutes_remaining: number | null
+  fetched_at: string | null
+  teams: PodTeam[]
+}
+
+export interface RoundBoard {
+  round: number
+  fetched_at: string | null
+  pods: PodCard[]
+}

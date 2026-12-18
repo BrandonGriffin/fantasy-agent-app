@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     draftkings_username: str | None = None
     draftkings_user_key: SecretStr | None = None  # the key in DK's entered-megacontest URLs
     draftkings_draft_group_ids: list[int] = []
+    draftkings_round_draft_groups: dict[int, int] = {}  # playoff draft group ID -> round number
     draftkings_max_concurrent_requests: int = Field(default=4, gt=0)
     draftkings_replay_db: FilePath | None = None
     underdog_token: SecretStr | None = None

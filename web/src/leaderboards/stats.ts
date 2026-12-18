@@ -376,3 +376,13 @@ export function ordinal(place: number): string {
   const value = place % 100
   return `${place}${suffixes[(value - 20) % 10] ?? suffixes[value] ?? suffixes[0]}`
 }
+
+export function savedAt(iso: string): string {
+  return new Date(iso).toLocaleString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}

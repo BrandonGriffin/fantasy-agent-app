@@ -9,7 +9,7 @@ writes here.
 import json
 import sqlite3
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS leagues (
     contest_name    TEXT NOT NULL,
     season          INTEGER NOT NULL,
     league_size     INTEGER,
-    advancing_spots INTEGER
+    advancing_spots INTEGER,
+    round           INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS weekly_scores (
@@ -46,6 +47,16 @@ CREATE TABLE IF NOT EXISTS odds_history (
     PRIMARY KEY (league_id, week_number, user_name)
 );
 
+CREATE TABLE IF NOT EXISTS dk_round_rosters (
+    contest_id      INTEGER NOT NULL,
+    entry_key       TEXT NOT NULL,
+    round           INTEGER NOT NULL,
+    entrants        INTEGER NOT NULL,
+    player_name     TEXT NOT NULL,
+    percent_drafted REAL NOT NULL,
+    PRIMARY KEY (contest_id, player_name)
+);
+
 CREATE TABLE IF NOT EXISTS dk_responses (
     cache_key  TEXT PRIMARY KEY,
     body       TEXT NOT NULL,
@@ -62,6 +73,10 @@ def league_key(league_id: int) -> str:
 
 def contests_key(league_id: int) -> str:
     return f"contests-{league_id}"
+
+
+def round_key(contest_id: int) -> str:
+    return f"round-{contest_id}"
 
 
 @dataclass(frozen=True)
@@ -103,6 +118,25 @@ class SeasonData:
 
 
 @dataclass(frozen=True)
+class PodStanding:
+    username: str
+    points: float
+    rank: int
+    time_remaining: float | None
+    max_time_remaining: float | None
+
+
+@dataclass(frozen=True)
+class RoundPod:
+    contest_id: int
+    contest_name: str
+    entry_name: str | None
+    entrants: int
+    standings: list[PodStanding]
+    fetched_at: datetime | None
+
+
+@dataclass(frozen=True)
 class TopWeek:
     username: str
     points: float
@@ -122,17 +156,25 @@ def create_schema(path: Path) -> None:
     with closing(connect(path)) as db, db:
         db.execute("PRAGMA journal_mode = WAL")
         db.executescript(SCHEMA)
+        _add_round_column(db)
+
+
+def _add_round_column(db: sqlite3.Connection) -> None:
+    columns = {row[1] for row in db.execute("PRAGMA table_info(leagues)")}
+    if "round" not in columns:
+        db.execute("ALTER TABLE leagues ADD COLUMN round INTEGER NOT NULL DEFAULT 1")
 
 
 def load_season(path: Path, username: str) -> SeasonData | None:
-    """Everything the dashboard shows for the latest season, or None before any league is stored."""
+    """Everything the dashboard shows for the latest regular season, or None before any
+    regular-season league is stored. Later playoff rounds are left out."""
     with closing(connect(path)) as db:
-        [(season,)] = db.execute("SELECT max(season) FROM leagues").fetchall()
+        [(season,)] = db.execute("SELECT max(season) FROM leagues WHERE round = 1").fetchall()
         if season is None:
             return None
         rows = db.execute(
             "SELECT league_id, contest_name, league_size, advancing_spots FROM leagues"
-            " WHERE season = ? ORDER BY league_id",
+            " WHERE season = ? AND round = 1 ORDER BY league_id",
             (season,),
         ).fetchall()
         responses = {
@@ -144,7 +186,8 @@ def load_season(path: Path, username: str) -> SeasonData | None:
         scores: dict[int, dict[str, list[WeekScore]]] = defaultdict(lambda: defaultdict(list))
         for league_id, user, week, points, rank in db.execute(
             "SELECT league_id, user_name, week_number, points, weekly_rank FROM weekly_scores"
-            " JOIN leagues USING (league_id) WHERE season = ? ORDER BY week_number",
+            " JOIN leagues USING (league_id) WHERE season = ? AND round = 1"
+            " ORDER BY week_number",
             (season,),
         ):
             scores[league_id][user].append(WeekScore(week=week, points=points, rank=rank))
@@ -205,6 +248,68 @@ def _league(
     )
 
 
+def load_round(path: Path, draft_group_ids: Collection[int]) -> list[RoundPod]:
+    """Every pod of a playoff round in the stored live contests list, with the live standings
+    the last refresh saved. A pod whose leaderboard is missing or unreadable has no standings."""
+    with closing(connect(path)) as db:
+        responses = {
+            key: (body, fetched_at)
+            for key, body, fetched_at in db.execute(
+                "SELECT cache_key, body, fetched_at FROM dk_responses"
+                " WHERE cache_key = ? OR cache_key LIKE 'round-%'",
+                (LIVE_CONTESTS_KEY,),
+            )
+        }
+    live = json.loads(responses[LIVE_CONTESTS_KEY][0]) if LIVE_CONTESTS_KEY in responses else []
+    pods = {
+        int(contest["ContestId"]): contest
+        for contest in live or []
+        if contest.get("DraftGroupId") in draft_group_ids
+    }
+    return [
+        _pod(pods[contest_id], responses.get(round_key(contest_id))) for contest_id in sorted(pods)
+    ]
+
+
+def _pod(contest: dict[str, Any], response: tuple[str, int] | None) -> RoundPod:
+    standings = _pod_standings(response[0]) if response else []
+    return RoundPod(
+        contest_id=int(contest["ContestId"]),
+        contest_name=contest.get("ContestName") or "",
+        entry_name=_entry_name(contest.get("EntryName")),
+        entrants=int(contest.get("NumberOfEntrants") or len(standings)),
+        standings=standings,
+        fetched_at=datetime.fromtimestamp(response[1] / 1000, UTC) if response else None,
+    )
+
+
+def _pod_standings(body: str) -> list[PodStanding]:
+    try:
+        rows = json.loads(body)["leaderBoard"] or []
+        standings = [
+            PodStanding(
+                username=row["userName"],
+                points=float(row["fantasyPoints"]),
+                rank=int(row["rank"]),
+                time_remaining=_optional_float(row.get("timeRemaining")),
+                max_time_remaining=_optional_float(row.get("maxTimeRemaining")),
+            )
+            for row in rows
+        ]
+    except ValueError, TypeError, KeyError:
+        return []
+    return sorted(standings, key=lambda standing: standing.rank)
+
+
+def _entry_name(value: Any) -> str | None:
+    name = value.get("Name") if isinstance(value, dict) else value
+    return name if isinstance(name, str) and name else None
+
+
+def _optional_float(value: Any) -> float | None:
+    return None if value is None else float(value)
+
+
 def top_weeks(
     path: Path, *, limit: int, contest_name: str | None, username: str | None
 ) -> list[TopWeek]:
@@ -214,7 +319,7 @@ def top_weeks(
             "SELECT ws.user_name, ws.points, ws.week_number, ws.weekly_rank, ws.league_id,"
             " l.contest_name, l.league_size"
             " FROM weekly_scores ws JOIN leagues l USING (league_id)"
-            " WHERE l.season = (SELECT max(season) FROM leagues)"
+            " WHERE l.round = 1 AND l.season = (SELECT max(season) FROM leagues WHERE round = 1)"
             " AND (:contest IS NULL OR l.contest_name = :contest)"
             " AND (:user IS NULL OR ws.user_name = :user)"
             " ORDER BY ws.points DESC LIMIT :limit",
@@ -328,12 +433,59 @@ def season_week_stats(path: Path, season: int, week: int) -> tuple[int, float, f
     with closing(connect(path)) as db:
         [(count, mean, square)] = db.execute(
             "SELECT count(*), avg(points), avg(points * points) FROM weekly_scores"
-            " JOIN leagues USING (league_id) WHERE season = ? AND week_number <= ?",
+            " JOIN leagues USING (league_id)"
+            " WHERE season = ? AND round = 1 AND week_number <= ?",
             (season, week),
         ).fetchall()
     if not count:
         return 0, 0.0, 0.0
     return int(count), float(mean), max(float(square) - float(mean) ** 2, 0.0)
+
+
+@dataclass(frozen=True)
+class RoundRosterRow:
+    contest_id: int
+    entrants: int
+    player_name: str
+    percent_drafted: float
+
+
+def stored_round_entry_keys(path: Path) -> set[str]:
+    with closing(connect(path)) as db:
+        rows = db.execute("SELECT DISTINCT entry_key FROM dk_round_rosters").fetchall()
+    return {str(row[0]) for row in rows}
+
+
+def save_round_roster(
+    path: Path,
+    contest_id: int,
+    entry_key: str,
+    round_number: int,
+    entrants: int,
+    players: Sequence[tuple[str, float]],
+) -> None:
+    """One entry's whole roster, replacing whatever was stored for its contest."""
+    with closing(connect(path)) as db, db:
+        db.execute("DELETE FROM dk_round_rosters WHERE contest_id = ?", (contest_id,))
+        db.executemany(
+            "INSERT INTO dk_round_rosters"
+            " (contest_id, entry_key, round, entrants, player_name, percent_drafted)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (contest_id, entry_key, round_number, entrants, name, percent)
+                for name, percent in players
+            ],
+        )
+
+
+def round_rosters(path: Path, round_number: int) -> list[RoundRosterRow]:
+    with closing(connect(path)) as db:
+        rows = db.execute(
+            "SELECT contest_id, entrants, player_name, percent_drafted FROM dk_round_rosters"
+            " WHERE round = ? ORDER BY contest_id, player_name",
+            (round_number,),
+        ).fetchall()
+    return [RoundRosterRow(*row) for row in rows]
 
 
 def add_week_odds(path: Path, league_id: int, week: int, odds: Mapping[str, float]) -> None:
