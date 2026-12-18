@@ -57,6 +57,16 @@ CREATE TABLE IF NOT EXISTS dk_round_rosters (
     PRIMARY KEY (contest_id, player_name)
 );
 
+CREATE TABLE IF NOT EXISTS dk_round_opponents (
+    contest_id      INTEGER NOT NULL,
+    entry_key       TEXT NOT NULL,
+    round           INTEGER NOT NULL,
+    user_name       TEXT NOT NULL,
+    player_name     TEXT NOT NULL,
+    percent_drafted REAL NOT NULL,
+    PRIMARY KEY (entry_key, player_name)
+);
+
 CREATE TABLE IF NOT EXISTS dk_responses (
     cache_key  TEXT PRIMARY KEY,
     body       TEXT NOT NULL,
@@ -124,6 +134,7 @@ class PodStanding:
     rank: int
     time_remaining: float | None
     max_time_remaining: float | None
+    entry_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +145,7 @@ class RoundPod:
     entrants: int
     standings: list[PodStanding]
     fetched_at: datetime | None
+    draft_group_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -280,6 +292,7 @@ def _pod(contest: dict[str, Any], response: tuple[str, int] | None) -> RoundPod:
         entrants=int(contest.get("NumberOfEntrants") or len(standings)),
         standings=standings,
         fetched_at=datetime.fromtimestamp(response[1] / 1000, UTC) if response else None,
+        draft_group_id=int(contest["DraftGroupId"]) if contest.get("DraftGroupId") else None,
     )
 
 
@@ -293,6 +306,7 @@ def _pod_standings(body: str) -> list[PodStanding]:
                 rank=int(row["rank"]),
                 time_remaining=_optional_float(row.get("timeRemaining")),
                 max_time_remaining=_optional_float(row.get("maxTimeRemaining")),
+                entry_key=str(row["entryKey"]) if row.get("entryKey") else None,
             )
             for row in rows
         ]
@@ -486,6 +500,53 @@ def round_rosters(path: Path, round_number: int) -> list[RoundRosterRow]:
             (round_number,),
         ).fetchall()
     return [RoundRosterRow(*row) for row in rows]
+
+
+@dataclass(frozen=True)
+class OpponentRosterRow:
+    contest_id: int
+    entry_key: str
+    user_name: str
+    player_name: str
+    percent_drafted: float
+
+
+def stored_opponent_entry_keys(path: Path) -> set[str]:
+    with closing(connect(path)) as db:
+        rows = db.execute("SELECT DISTINCT entry_key FROM dk_round_opponents").fetchall()
+    return {str(row[0]) for row in rows}
+
+
+def save_opponent_roster(
+    path: Path,
+    contest_id: int,
+    entry_key: str,
+    round_number: int,
+    user_name: str,
+    players: Sequence[tuple[str, float]],
+) -> None:
+    """One opponent entry's whole roster, replacing whatever was stored for that entry."""
+    with closing(connect(path)) as db, db:
+        db.execute("DELETE FROM dk_round_opponents WHERE entry_key = ?", (entry_key,))
+        db.executemany(
+            "INSERT INTO dk_round_opponents"
+            " (contest_id, entry_key, round, user_name, player_name, percent_drafted)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (contest_id, entry_key, round_number, user_name, name, percent)
+                for name, percent in players
+            ],
+        )
+
+
+def opponent_rosters(path: Path, round_number: int) -> list[OpponentRosterRow]:
+    with closing(connect(path)) as db:
+        rows = db.execute(
+            "SELECT contest_id, entry_key, user_name, player_name, percent_drafted"
+            " FROM dk_round_opponents WHERE round = ? ORDER BY contest_id, entry_key, player_name",
+            (round_number,),
+        ).fetchall()
+    return [OpponentRosterRow(*row) for row in rows]
 
 
 def add_week_odds(path: Path, league_id: int, week: int, odds: Mapping[str, float]) -> None:
