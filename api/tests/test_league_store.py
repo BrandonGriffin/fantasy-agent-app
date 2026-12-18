@@ -99,6 +99,7 @@ ROUND_TWO = 900002
 POD_ROWS = [
     {
         "userName": "user01",
+        "entryKey": "e-user01",
         "fantasyPoints": 65.14,
         "rank": 1,
         "timeRemaining": 1079.0,
@@ -106,6 +107,7 @@ POD_ROWS = [
     },
     {
         "userName": ME,
+        "entryKey": "e-me",
         "fantasyPoints": 50.94,
         "rank": 2,
         "timeRemaining": 1038.7,
@@ -152,6 +154,8 @@ def test_a_round_holds_each_pods_live_standings_in_rank_order(tmp_path: Path) ->
         (2, ME, 50.94),
         (3, "user02", 0.0),
     ]
+    assert pod.draft_group_id == ROUND_TWO
+    assert [s.entry_key for s in pod.standings] == ["e-user01", "e-me", None]
     assert (pod.standings[1].time_remaining, pod.standings[1].max_time_remaining) == (
         1038.7,
         1200.0,
@@ -184,3 +188,21 @@ def test_a_round_is_empty_before_any_contest_list_is_stored(tmp_path: Path) -> N
     league_store.create_schema(db_path)
 
     assert league_store.load_round(db_path, [ROUND_TWO]) == []
+
+
+def test_opponent_rosters_are_stored_once_per_entry(tmp_path: Path) -> None:
+    db_path = tmp_path / "bestball.sqlite3"
+    league_store.create_schema(db_path)
+
+    league_store.save_opponent_roster(
+        db_path, 202, "e-user01", 2, "user01", [("Brock Purdy", 33.33), ("Tee Higgins", 66.67)]
+    )
+    league_store.save_opponent_roster(
+        db_path, 202, "e-user01", 2, "user01", [("Brock Purdy", 33.33)]
+    )
+    league_store.save_opponent_roster(db_path, 303, "e-user02", 3, "user02", [("Puka Nacua", 8.33)])
+
+    assert league_store.stored_opponent_entry_keys(db_path) == {"e-user01", "e-user02"}
+    assert league_store.opponent_rosters(db_path, 2) == [
+        league_store.OpponentRosterRow(202, "e-user01", "user01", "Brock Purdy", 33.33)
+    ]
