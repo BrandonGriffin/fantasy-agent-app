@@ -14,6 +14,8 @@ from fantasy_api.best_ball.suggestions import (
     DEFAULT_WEIGHTS,
     IDEAL_BONUS,
     NEW_TEAM_DISCOUNT,
+    OPEN_PAIR_BONUS,
+    OPEN_PAIR_DISCOUNT,
     TEAMMATE_DISCOUNT,
     WILD_CARD_BONUS,
     PairImpact,
@@ -829,3 +831,117 @@ def test_the_simulation_bonus_uses_the_can_wait_factor_it_is_given() -> None:
     )
 
     assert waiting.score == pytest.approx(2.0)
+
+
+ST_BROWN = player("Amon-Ra St. Brown", "WR", "DET", 5.0)
+HIGGINS = player("Tee Higgins", "WR", "CIN", 11.5)
+GOFF = player("Jared Goff", "QB", "DET", 29.0)
+BURROW = player("Joe Burrow", "QB", "CIN", 14.5)
+
+
+def test_an_open_pair_counts_at_the_factor_when_a_starting_qb_should_last() -> None:
+    suggestions = suggest_picks(
+        Platform.UNDERDOG,
+        [ST_BROWN],
+        [HIGGINS, GOFF, BURROW],
+        later_pick=17,
+        current_pick=8,
+    )
+
+    [impact] = by_name(suggestions)["Tee Higgins"].impacts
+    assert impact.open is True
+    assert {impact.main, impact.secondary} == {"DET", "CIN"}
+    closeness = 1 / (1 + impact.need_after) - 1 / (1 + impact.need_before)
+    assert impact.value == pytest.approx(closeness * OPEN_PAIR_DISCOUNT)
+
+
+def test_an_open_pair_does_not_count_when_neither_starting_qb_should_last() -> None:
+    early_goff = replace(GOFF, adp=9.0)
+    early_burrow = replace(BURROW, adp=9.0)
+
+    suggestions = suggest_picks(
+        Platform.UNDERDOG,
+        [ST_BROWN],
+        [HIGGINS, early_goff, early_burrow],
+        later_pick=17,
+        current_pick=8,
+    )
+
+    assert by_name(suggestions)["Tee Higgins"].impacts == []
+
+
+def test_a_backup_qb_does_not_keep_an_open_pair_alive() -> None:
+    backup = player("Kyle Allen", "QB", "DET", 60.0)
+
+    suggestions = suggest_picks(
+        Platform.UNDERDOG,
+        [ST_BROWN],
+        [HIGGINS, backup],
+        later_pick=17,
+        current_pick=8,
+        taken=[GOFF, BURROW],
+    )
+
+    assert by_name(suggestions)["Tee Higgins"].impacts == []
+
+
+def test_a_qb_on_the_roster_closes_the_pair_to_open_credit() -> None:
+    suggestions = suggest_picks(
+        Platform.UNDERDOG,
+        [ST_BROWN, GOFF],
+        [HIGGINS, BURROW],
+        later_pick=17,
+        current_pick=8,
+    )
+
+    impacts = by_name(suggestions)["Tee Higgins"].impacts
+    assert impacts
+    assert all(not impact.open for impact in impacts)
+
+
+def test_small_combos_are_scored_against_the_floor() -> None:
+    weights = ScoreWeights(combo_floor=0.2)
+
+    [kelce] = suggest_picks(Platform.DRAFTKINGS, [MAHOMES, BROWN], [KELCE], weights=weights)
+
+    assert kelce.combo < 0.2
+    assert kelce.score == pytest.approx(kelce.combo / 0.2)
+
+
+def test_starting_an_open_pair_adds_the_bonus_to_the_score() -> None:
+    suggestions = suggest_picks(
+        Platform.UNDERDOG, [ST_BROWN], [HIGGINS, GOFF, BURROW], later_pick=17, current_pick=8
+    )
+
+    assert by_name(suggestions)["Tee Higgins"].open_pair_bonus == pytest.approx(OPEN_PAIR_BONUS)
+    assert by_name(suggestions)["Jared Goff"].open_pair_bonus == 0
+
+
+def test_the_open_pair_bonus_shrinks_when_other_rosters_already_have_the_pair() -> None:
+    covered = [
+        ComboCount(main="DET", secondary="CIN", rosters=1, ideal=0),
+        ComboCount(main="CIN", secondary="DET", rosters=1, ideal=0),
+    ]
+
+    suggestions = suggest_picks(
+        Platform.UNDERDOG,
+        [ST_BROWN],
+        [HIGGINS, GOFF, BURROW],
+        coverage=covered,
+        later_pick=17,
+        current_pick=8,
+    )
+
+    assert by_name(suggestions)["Tee Higgins"].open_pair_bonus == pytest.approx(OPEN_PAIR_BONUS / 2)
+
+
+def test_no_open_pair_bonus_when_neither_starting_qb_should_last() -> None:
+    suggestions = suggest_picks(
+        Platform.UNDERDOG,
+        [ST_BROWN],
+        [HIGGINS, replace(GOFF, adp=9.0), replace(BURROW, adp=9.0)],
+        later_pick=17,
+        current_pick=8,
+    )
+
+    assert by_name(suggestions)["Tee Higgins"].open_pair_bonus == 0

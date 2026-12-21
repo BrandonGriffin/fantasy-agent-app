@@ -14,9 +14,13 @@ from fantasy_api.best_ball.pod import POD_SIZE
 from fantasy_api.best_ball.suggestions import (
     BYE_OVER_CAP_DISCOUNT,
     CAN_WAIT_DISCOUNT,
+    COMBO_FLOOR,
     COMPLETE_BONUS,
     IDEAL_BONUS,
     NEW_TEAM_DISCOUNT,
+    OPEN_PAIR_BONUS,
+    OPEN_PAIR_DISCOUNT,
+    OPEN_PAIR_QB_ODDS,
     TEAMMATE_DISCOUNT,
     WILD_CARD_BONUS,
     RosterGrid,
@@ -152,6 +156,32 @@ class SuggestionsRequest(BaseModel):
         le=1,
         description="Multiplies the score of a player from a team the roster doesn't have "
         "once it has 4 teams, once per team past 4.",
+    )
+    open_pair_factor: float = Field(
+        default=OPEN_PAIR_DISCOUNT,
+        ge=0,
+        le=1,
+        description="Multiplies a combo between two rostered teams with neither QB rostered "
+        "yet; 0 ignores such combos.",
+    )
+    open_pair_qb_odds: float = Field(
+        default=OPEN_PAIR_QB_ODDS,
+        ge=0,
+        le=1,
+        description="How likely one of an open pair's starting QBs must be to be there at "
+        "the later pick for the pair to count.",
+    )
+    open_pair_bonus: float = Field(
+        default=OPEN_PAIR_BONUS,
+        ge=0,
+        le=5,
+        description="Added for starting an open pair, divided by 1 + rosters that already have it.",
+    )
+    combo_floor: float = Field(
+        default=COMBO_FLOOR,
+        ge=0,
+        le=5,
+        description="Combo totals are relative to the best available, or to this if larger.",
     )
     adjustments: dict[str, float] = Field(
         default={},
@@ -342,6 +372,10 @@ def score_weights(body: SuggestionsRequest) -> ScoreWeights:
         bye_over_cap_factor=body.bye_over_cap_factor,
         teammate_factor=body.teammate_factor,
         new_team_factor=body.new_team_factor,
+        open_pair_factor=body.open_pair_factor,
+        open_pair_qb_odds=body.open_pair_qb_odds,
+        open_pair_bonus=body.open_pair_bonus,
+        combo_floor=body.combo_floor,
     )
 
 

@@ -351,6 +351,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "capped": None,
         "simulation": None,
         "combo": 1.5,
+        "open_pair_bonus": 0.0,
         "teammates": 2,
         "stack_factor": 1.0,
         "teams": 2,
@@ -367,6 +368,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
                 "ideal": False,
                 "value": 1.5,
                 "super_bowl_odds": None,
+                "open": False,
             }
         ],
     }

@@ -641,6 +641,7 @@ async def playoff_suggestions(
         weights=score_weights(body),
         current_pick=current_pick,
         spread=spread,
+        taken=[players[key] for key in map(sheet.player_key, taken) if key in players],
     )
     simulation_runs = None
     stats_through_week = None
