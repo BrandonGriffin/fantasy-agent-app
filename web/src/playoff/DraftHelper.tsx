@@ -90,6 +90,7 @@ const DEFAULT_WEIGHTS = {
 
 type Result =
   | { status: 'idle' }
+  | { status: 'finished' }
   | { status: 'loading' }
   | { status: 'loaded'; data: SuggestionsResponse }
   | { status: 'error'; message: string }
@@ -480,6 +481,11 @@ function DraftHelper({
     }
     setDraft(next)
     saveDraft(next)
+    const finished = upcoming.length === 0 && board.picks.some((pick) => pick.mine)
+    if (finished) {
+      setResult({ status: 'finished' })
+      return
+    }
     void runSuggestions(next)
   }
 
@@ -754,6 +760,11 @@ function DraftHelper({
           {result.status === 'idle' && (
             <p className="playoff-muted">
               Load a DraftKings draft, or type your picks under Picks, then Suggest picks.
+            </p>
+          )}
+          {result.status === 'finished' && (
+            <p className="playoff-muted">
+              All your picks are in on this board, so there’s nothing to suggest.
             </p>
           )}
           {result.status === 'error' && <p role="alert">{result.message}</p>}
