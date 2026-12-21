@@ -30,6 +30,9 @@ const BOARD: BoardResponse = {
   next_pick: 3,
   my_upcoming_picks: [11, 14],
   unmatched: [],
+  draft_id: null,
+  saved: false,
+  sheet: null,
 }
 
 function stubFetch(respond: () => Promise<Response>) {
@@ -65,6 +68,7 @@ describe('BoardPaste', () => {
     expect(JSON.parse(String(init?.body))).toEqual({
       text: 'C. McCaffrey\n\n1\n\nRB - SF\n\nC. McCaffrey\n1.1',
       seat: 2,
+      advancing: 2,
     })
     expect(onLoad).toHaveBeenCalledWith(BOARD, { seat: 2, advancing: 2 })
   })
@@ -107,18 +111,53 @@ describe('BoardPaste', () => {
     expect(onLoad).not.toHaveBeenCalled()
   })
 
-  it('won’t let as many advance as there are teams', async () => {
-    stubFetch(async () => Response.json(BOARD))
+  it('sends the draft link, then says it saved the draft and filled the sheet', async () => {
+    const link = 'https://app.underdogsports.com/draft/0a1b2c3d-0000-4000-8000-00000000abcd'
+    const fetch = stubFetch(async () =>
+      Response.json({
+        ...BOARD,
+        draft_id: '0a1b2c3d-0000-4000-8000-00000000abcd',
+        saved: true,
+        sheet: { sheet_row: 22, written: 3, error: null, draft_speed: null },
+      }),
+    )
+
+    render(<BoardPaste onLoad={vi.fn()} />)
+    paste('board')
+    fireEvent.change(screen.getByLabelText('Draft link (optional)'), {
+      target: { value: ` ${link} ` },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Read board' }))
+
+    expect(
+      await screen.findByText('Saved for draft history · Sheet: filled 3 cells at row 22'),
+    ).toBeInTheDocument()
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({ draft_link: link })
+  })
+
+  it('says when the sheet couldn’t be updated', async () => {
+    stubFetch(async () =>
+      Response.json({
+        ...BOARD,
+        saved: true,
+        sheet: {
+          sheet_row: null,
+          written: 0,
+          error: 'every Rosters block is in use',
+          draft_speed: null,
+        },
+      }),
+    )
     const onLoad = vi.fn()
 
     render(<BoardPaste onLoad={onLoad} />)
     paste('board')
-    fireEvent.change(screen.getByLabelText('Teams advancing'), { target: { value: '6' } })
     fireEvent.click(screen.getByRole('button', { name: 'Read board' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Advancing has to be fewer than the 6 teams on the board',
+      'Sheet not updated: every Rosters block is in use',
     )
-    expect(onLoad).not.toHaveBeenCalled()
+    expect(screen.getByText('Saved for draft history')).toBeInTheDocument()
+    expect(onLoad).toHaveBeenCalled()
   })
 })

@@ -11,13 +11,14 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Qu
 
 from fantasy_api.best_ball import combos
 from fantasy_api.best_ball.availability import DEFAULT_SPREAD, AdpSpread, fit_spread
-from fantasy_api.best_ball.board_paste import parse_board
+from fantasy_api.best_ball.board_paste import draft_id, parse_board
 from fantasy_api.best_ball.draft_store import (
     DraftLoad,
     DraftStore,
     FieldOwnership,
     PodWinSnapshot,
     SuggestionLog,
+    UnderdogBoard,
 )
 from fantasy_api.best_ball.exposure import exposure, overlaps
 from fantasy_api.best_ball.future_picks import DraftPlan, fill_picks
@@ -113,6 +114,11 @@ HISTORY_LIMITS = {
     "WR": PositionLimit(min=4, max=5),
     "TE": PositionLimit(min=2, max=2),
 }  # the draft helper's DraftKings defaults, for the picks a history entry still has to make
+UNDERDOG_HISTORY_LIMITS = {
+    "QB": PositionLimit(min=2, max=2),
+    "RB": PositionLimit(min=2, max=3),
+    "W/T": PositionLimit(min=4, max=6),
+}  # and its Underdog ones
 STATS_MAX_AGE = timedelta(hours=12)
 UNDRAFTED_OWNERSHIP = 0.05  # a DK own % below this shows as 0.0%
 
@@ -429,9 +435,22 @@ async def refresh_playoff_sheet(
 async def playoff_board(
     body: BoardRequest,
     cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
+    store: Annotated[DraftStore, Depends(draft_store)],
+    filler: Annotated[RosterFiller | None, Depends(sheet_filler)],
 ) -> BoardResponse:
     """The picks on a pasted Underdog draft board, in order and matched to the Underdog ADP
-    tab, with your picks to come when your seat is sent."""
+    tab, with your picks to come when your seat is sent.
+
+    With the draft link and your seat too, the board is saved for draft history, replacing
+    any earlier paste of the draft, and your matched picks are filled into the Rosters tab
+    by the same rules as a DraftKings draft: only blank cells are written.
+    """
+    found_id = draft_id(body.draft_link) if body.draft_link else None
+    if body.draft_link and found_id is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "That isn't an Underdog draft link: copy it from the address bar on the draft page",
+        )
     sheet = (await _read_playoff_sheet(cache.get)).value
     board = parse_board(body.text, sheet.players.get(Platform.UNDERDOG, {}).values())
     if not board.picks:
@@ -446,6 +465,47 @@ async def playoff_board(
         )
     next_pick = board.on_the_clock or board.picks[-1].overall + 1
     rounds = draft_rounds(Platform.UNDERDOG)
+    if body.advancing >= teams:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Advancing has to be fewer than the {teams} teams on the board",
+        )
+    saved = False
+    fill = None
+    if found_id is not None and body.seat is not None:
+        store.save_underdog_board(
+            UnderdogBoard(
+                draft_id=found_id,
+                saved_at=datetime.now(UTC),
+                teams=teams,
+                seat=body.seat,
+                advancing=body.advancing,
+                picks=[
+                    LivePick(
+                        overall=pick.overall,
+                        round=pick.round,
+                        name=pick.player.name if pick.player else pick.shown,
+                        nfl_team=pick.nfl_team,
+                        drafter="",
+                        mine=snake_slot(pick.overall, teams) == body.seat,
+                    )
+                    for pick in board.picks
+                ],
+            )
+        )
+        saved = True
+        if filler is not None:
+            mine = [
+                (pick.round, pick.player.name)
+                for pick in board.picks
+                if pick.player is not None and snake_slot(pick.overall, teams) == body.seat
+            ]
+            fill = await filler.fill_underdog(
+                found_id, mine, seat=body.seat, rounds=rounds, league_name=body.league_name
+            )
+            if fill.written:
+                with suppress(SheetError):
+                    await cache.refresh()
     return BoardResponse(
         teams=teams,
         picks=[
@@ -469,6 +529,9 @@ async def playoff_board(
             and (overall := snake_pick(round_number, body.seat, teams)) >= next_pick
         ),
         unmatched=[pick.shown for pick in board.picks if pick.player is None],
+        draft_id=found_id,
+        saved=saved,
+        sheet=fill,
     )
 
 
@@ -945,21 +1008,27 @@ async def playoff_history(
     samples: Annotated[PlayoffSamplesCache, Depends(playoff_samples)],
     stats: Annotated[RefreshableCache[SeasonStats], Depends(season_stats)],
 ) -> DraftHistoryResponse:
-    """Your DraftKings drafts on the playoff sheet, newest first, each with its chance to win
-    its pod in Wild Card week.
+    """Your drafts on the playoff sheet, newest first, each with its chance to advance from
+    its pod in Wild Card week: to win it, or for an Underdog pod to finish in its advancing
+    spots.
 
-    A draft has a pod win chance once it's been loaded here, so its pod's picks are known:
-    the picks not made yet are simulated, yours like the draft helper's later picks within its
-    default position limits, the others by ADP. The odds are ESPN's, unadjusted.
+    A draft has a pod chance once its pod's picks are known: a DraftKings draft once it's
+    been loaded here, an Underdog draft once its board has been pasted with its draft link.
+    The picks not made yet are simulated, yours like the draft helper's later picks within
+    its default position limits, the others by ADP. The odds are ESPN's, unadjusted.
     """
     sheet = (await _read_playoff_sheet(cache.get)).value
     forecast = await _super_bowl_odds(odds, adjusted, {})
     playoffs = await samples.get(forecast) if forecast is not None else None
     season = await _season_stats(stats)
-    teams = [team for team in sheet.rosters.teams if team.platform == Platform.DRAFTKINGS]
+    teams = sheet.rosters.teams
     snapshots = store.pod_win_snapshots()
+    boards = store.underdog_boards()
     entries = await asyncio.to_thread(
-        lambda: [_history_entry(team, sheet, store, season, playoffs, snapshots) for team in teams]
+        lambda: [
+            _history_entry(team, sheet, store, season, playoffs, snapshots, boards)
+            for team in teams
+        ]
     )
     now = datetime.now(UTC)
     for entry in entries:
@@ -981,18 +1050,27 @@ def _history_entry(
     season: SeasonStats | None,
     playoffs: PlayoffSamples | None,
     snapshots: Mapping[str, PodWinSnapshot],
+    boards: Mapping[str, UnderdogBoard],
 ) -> DraftHistoryEntry:
-    picks = store.contest_picks(team.league_id)
+    board = boards.get(team.league_id) if team.platform == Platform.UNDERDOG else None
+    if team.platform == Platform.UNDERDOG:
+        picks = board.picks if board else []
+        state = None
+    else:
+        picks = store.contest_picks(team.league_id)
+        state = store.draft_states().get(team.league_id)
     mine = [pick for pick in picks if pick.mine]
     snapshot = snapshots.get(team.league_id)
     entry = DraftHistoryEntry(
         contest_key=team.league_id,
+        platform=team.platform,
         league_name=team.league_name,
         entry_fee_cents=team.entry_fee_cents,
         draft_date=team.draft_date,
-        state=store.draft_states().get(team.league_id),
+        state=state,
         picks=len(mine) if picks else len(team.picks),
-        rounds=draft_rounds(Platform.DRAFTKINGS),
+        rounds=draft_rounds(team.platform),
+        advancing=board.advancing if board else 1,
         pod_size=0,
         pod_win=None,
         drafted=snapshot.pod_win if snapshot else None,
@@ -1001,7 +1079,16 @@ def _history_entry(
         wild_card_players=None,
         pod_wild_card_players=None,
     )
-    pod = _pod_now(picks, sheet, store, season, playoffs)
+    pod = _pod_now(
+        picks,
+        sheet,
+        store,
+        season,
+        playoffs,
+        platform=team.platform,
+        size=board.teams if board else POD_SIZE,
+        advancing=entry.advancing,
+    )
     return entry if pod is None else entry.model_copy(update=pod)
 
 
@@ -1011,6 +1098,10 @@ def _pod_now(
     store: DraftStore,
     season: SeasonStats | None,
     playoffs: PlayoffSamples | None,
+    *,
+    platform: Platform = Platform.DRAFTKINGS,
+    size: int = POD_SIZE,
+    advancing: int = 1,
 ) -> dict[str, Any] | None:
     """Your roster's pod as it stands: its size, your pod win chance, Wild Card players and
     every roster in it.
@@ -1018,7 +1109,6 @@ def _pod_now(
     None without your picks or the playoff odds. Picks not made yet are simulated, yours like
     the draft helper's later picks within the default position limits, the others by ADP.
     """
-    platform = Platform.DRAFTKINGS
     players = sheet.players.get(platform, {})
     rounds = draft_rounds(platform)
     mine = [pick for pick in picks if pick.mine]
@@ -1030,12 +1120,12 @@ def _pod_now(
 
     current_pick = len(picks) + 1
     roster = [info for pick in mine if (info := find(pick.name)) is not None]
-    opponents = pod_opponents(picks, find, current_pick, rounds)
-    slot = snake_slot(mine[0].overall)
+    opponents = pod_opponents(picks, find, current_pick, rounds, size)
+    slot = snake_slot(mine[0].overall, size)
     later = [
         overall
         for round_number in range(1, rounds + 1)
-        if (overall := snake_pick(round_number, slot)) > current_pick
+        if (overall := snake_pick(round_number, slot, size)) > current_pick
     ]
     gone = {sheet.player_key(pick.name) for pick in picks}
     available = _drafted_by_the_field(
@@ -1049,7 +1139,7 @@ def _pod_now(
         picks=later,
         current_pick=current_pick,
         spread=DEFAULT_SPREAD,
-        limits=HISTORY_LIMITS,
+        limits=HISTORY_LIMITS if platform == Platform.DRAFTKINGS else UNDERDOG_HISTORY_LIMITS,
     )
     _, outcome = _simulate(
         platform,
@@ -1064,6 +1154,7 @@ def _pod_now(
         plan,
         opponents,
         on_the_clock=False,
+        advancing=advancing,
     )
     others = [wild_card_players(playoffs, opponent.roster) for opponent in opponents]
     return {
@@ -1071,7 +1162,7 @@ def _pod_now(
         "pod_win": outcome.win if outcome else None,
         "wild_card_players": wild_card_players(playoffs, roster),
         "pod_wild_card_players": sum(others) / len(others) if others else None,
-        "pod": _pod_rosters(picks, find, opponents, outcome, playoffs) if outcome else [],
+        "pod": _pod_rosters(picks, find, opponents, outcome, playoffs, size) if outcome else [],
     }
 
 
@@ -1081,11 +1172,12 @@ def _pod_rosters(
     opponents: list[Opponent],
     outcome: PodOutcome,
     playoffs: PlayoffSamples,
+    size: int = POD_SIZE,
 ) -> list[PodRoster]:
     """Every roster in the pod by draft slot: picks made, then the simulated rest."""
     mine = [pick for pick in picks if pick.mine]
-    my_slot = snake_slot(mine[0].overall)
-    drafters = {snake_slot(pick.overall): pick.drafter for pick in picks}
+    my_slot = snake_slot(mine[0].overall, size)
+    drafters = {snake_slot(pick.overall, size): pick.drafter or None for pick in picks}
 
     def made(pick: LivePick) -> PodPick:
         info = find(pick.name)
@@ -1112,8 +1204,8 @@ def _pod_rosters(
         return wild_card_players(playoffs, [*infos, *rest_infos])
 
     by_slot = {
-        slot: [made(pick) for pick in picks if snake_slot(pick.overall) == slot]
-        for slot in range(1, POD_SIZE + 1)
+        slot: [made(pick) for pick in picks if snake_slot(pick.overall, size) == slot]
+        for slot in range(1, size + 1)
     }
     my_rest = [simulated(future.pick, info) for future, info in outcome.later]
     rosters = [
@@ -1126,7 +1218,7 @@ def _pod_rosters(
             picks=[*by_slot[my_slot], *my_rest],
         )
     ]
-    slots = [slot for slot in range(1, POD_SIZE + 1) if slot != my_slot]
+    slots = [slot for slot in range(1, size + 1) if slot != my_slot]
     for n, (slot, opponent) in enumerate(zip(slots, opponents, strict=True)):
         filled = outcome.rosters[n][len(opponent.roster) :]
         rest = [

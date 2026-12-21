@@ -86,11 +86,24 @@ export async function fetchSuggestions(body: SuggestionsRequest): Promise<Sugges
   return (await response.json()) as SuggestionsResponse
 }
 
-export async function readBoard(text: string, seat: number): Promise<BoardResponse> {
+export interface BoardRead {
+  text: string
+  seat: number
+  advancing: number
+  draftLink: string
+}
+
+export async function readBoard({
+  text,
+  seat,
+  advancing,
+  draftLink,
+}: BoardRead): Promise<BoardResponse> {
+  const link = draftLink.trim()
   const response = await request('/best-ball/playoff/board', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, seat }),
+    body: JSON.stringify({ text, seat, advancing, ...(link ? { draft_link: link } : {}) }),
   })
   return (await response.json()) as BoardResponse
 }

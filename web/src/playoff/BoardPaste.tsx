@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { ApiError, readBoard } from './api'
-import type { BoardResponse } from './types'
+import type { BoardResponse, SheetFill } from './types'
 
 const SETTINGS_KEY = 'playoff-ud-board'
 const MAX_TEAMS = 20
@@ -53,12 +53,26 @@ function summary({ picks, next_pick, teams, unmatched }: BoardResponse): string 
     : `${read} · all matched`
 }
 
+function savedStatus({ saved, sheet }: BoardResponse): string | null {
+  if (!saved) return null
+  return [`Saved for draft history`, sheetStatus(sheet)].filter(Boolean).join(' · ')
+}
+
+function sheetStatus(sheet: SheetFill | null): string | null {
+  if (sheet === null || sheet.error !== null || sheet.sheet_row === null) return null
+  const cells = sheet.written === 1 ? 'cell' : 'cells'
+  return sheet.written > 0
+    ? `Sheet: filled ${sheet.written} ${cells} at row ${sheet.sheet_row}`
+    : `Sheet: up to date at row ${sheet.sheet_row}`
+}
+
 interface BoardPasteProps {
   onLoad: (board: BoardResponse, settings: BoardSettings) => void
 }
 
 function BoardPaste({ onLoad }: BoardPasteProps) {
   const [text, setText] = useState('')
+  const [draftLink, setDraftLink] = useState('')
   const [settings, setSettings] = useState<BoardSettings>(loadSettings)
   const [result, setResult] = useState<Status>({ status: 'idle' })
 
@@ -72,14 +86,7 @@ function BoardPaste({ onLoad }: BoardPasteProps) {
     event.preventDefault()
     setResult({ status: 'loading' })
     try {
-      const board = await readBoard(text, settings.seat)
-      if (settings.advancing >= board.teams) {
-        setResult({
-          status: 'error',
-          message: `Advancing has to be fewer than the ${board.teams} teams on the board`,
-        })
-        return
-      }
+      const board = await readBoard({ text, draftLink, ...settings })
       setResult({ status: 'loaded', board })
       onLoad(board, settings)
     } catch (error) {
@@ -97,6 +104,15 @@ function BoardPaste({ onLoad }: BoardPasteProps) {
           placeholder="On the draft page, press Ctrl+A, copy, and paste here"
           value={text}
           onChange={(event) => setText(event.target.value)}
+        />
+      </label>
+      <label>
+        Draft link (optional)
+        <input
+          type="url"
+          placeholder="Copy from the address bar to save the draft to the sheet and history"
+          value={draftLink}
+          onChange={(event) => setDraftLink(event.target.value)}
         />
       </label>
       <div className="board-paste-settings">
@@ -128,6 +144,14 @@ function BoardPaste({ onLoad }: BoardPasteProps) {
       </button>
       {result.status === 'loaded' && (
         <p className="playoff-muted board-paste-summary">{summary(result.board)}</p>
+      )}
+      {result.status === 'loaded' && savedStatus(result.board) && (
+        <p className="playoff-muted board-paste-summary">{savedStatus(result.board)}</p>
+      )}
+      {result.status === 'loaded' && result.board.sheet?.error && (
+        <p role="alert" className="board-paste-error">
+          {`Sheet not updated: ${result.board.sheet.error}`}
+        </p>
       )}
       {result.status === 'error' && (
         <p role="alert" className="board-paste-error">

@@ -1,4 +1,6 @@
 """Where loaded DraftKings drafts are kept: their picks and DraftKings' ownership numbers.
+Underdog draft boards you paste are kept apart, by draft ID, so they never mix into the
+DraftKings numbers (field ownership, the ADP spread, your other drafts).
 
 With DRAFT_DB set, every load goes into a SQLite file, so DK own % survives restarts and
 the boards and ownership history build up for later analysis (running ownership across
@@ -25,11 +27,12 @@ from typing import Protocol
 
 from fantasy_api.best_ball.models import LiveDraft, LivePick
 from fantasy_api.best_ball.ownership import OwnershipSnapshot
+from fantasy_api.best_ball.pod import snake_slot
 from fantasy_api.config import Settings
 
 logger = logging.getLogger(__name__)
 
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 FINISHED = "Completed"  # DraftKings' draftLifecycleState for a draft with every pick made
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS draft_loads (
@@ -69,6 +72,21 @@ CREATE TABLE IF NOT EXISTS pod_win_snapshots (
     contest_key TEXT PRIMARY KEY,
     taken_at TEXT NOT NULL,
     pod_win REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS underdog_boards (
+    draft_id TEXT PRIMARY KEY,
+    saved_at TEXT NOT NULL,
+    teams INTEGER NOT NULL,
+    seat INTEGER NOT NULL,
+    advancing INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS underdog_board_picks (
+    draft_id TEXT NOT NULL REFERENCES underdog_boards (draft_id),
+    overall INTEGER NOT NULL,
+    round INTEGER NOT NULL,
+    player TEXT NOT NULL,
+    nfl_team TEXT NOT NULL,
+    PRIMARY KEY (draft_id, overall)
 );
 """
 
@@ -111,6 +129,21 @@ class PodWinSnapshot:
     pod_win: float
 
 
+@dataclass(frozen=True)
+class UnderdogBoard:
+    """An Underdog draft's board as last pasted: every pick made, and your seat in it."""
+
+    draft_id: str
+    saved_at: datetime
+    teams: int
+    seat: int
+    advancing: int  # rosters that advance from the pod
+    picks: list[LivePick]  # in pick order; mine are those from your seat
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "picks", sorted(self.picks, key=lambda pick: pick.overall))
+
+
 class DraftStore(Protocol):
     def record_load(self, load: DraftLoad) -> None: ...
 
@@ -147,6 +180,12 @@ class DraftStore(Protocol):
         """Keeps the first snapshot of a draft; later ones are ignored."""
         ...
 
+    def save_underdog_board(self, board: UnderdogBoard) -> None:
+        """Replaces any board saved for the draft; a later paste has every earlier pick."""
+        ...
+
+    def underdog_boards(self) -> dict[str, UnderdogBoard]: ...
+
 
 class MemoryDraftStore:
     """Keeps only the latest ownership snapshot; lost when the API restarts."""
@@ -157,6 +196,7 @@ class MemoryDraftStore:
         self._picks: dict[str, list[LivePick]] = {}
         self._logs: list[SuggestionLog] = []
         self._snapshots: dict[str, PodWinSnapshot] = {}
+        self._underdog: dict[str, UnderdogBoard] = {}
 
     def record_load(self, load: DraftLoad) -> None:
         names = frozenset(pick.name for pick in load.draft.picks)
@@ -209,6 +249,12 @@ class MemoryDraftStore:
 
     def save_pod_win_snapshot(self, contest_key: str, snapshot: PodWinSnapshot) -> None:
         self._snapshots.setdefault(contest_key, snapshot)
+
+    def save_underdog_board(self, board: UnderdogBoard) -> None:
+        self._underdog[board.draft_id] = board
+
+    def underdog_boards(self) -> dict[str, UnderdogBoard]:
+        return dict(self._underdog)
 
 
 class SqliteDraftStore:
@@ -402,6 +448,65 @@ class SqliteDraftStore:
                 " VALUES (?, ?, ?)",
                 (contest_key, snapshot.taken_at.isoformat(), snapshot.pod_win),
             )
+
+    def save_underdog_board(self, board: UnderdogBoard) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute("DELETE FROM underdog_board_picks WHERE draft_id = ?", (board.draft_id,))
+            db.execute(
+                "INSERT INTO underdog_boards (draft_id, saved_at, teams, seat, advancing)"
+                " VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT (draft_id) DO UPDATE SET saved_at = excluded.saved_at,"
+                " teams = excluded.teams, seat = excluded.seat, advancing = excluded.advancing",
+                (
+                    board.draft_id,
+                    board.saved_at.isoformat(),
+                    board.teams,
+                    board.seat,
+                    board.advancing,
+                ),
+            )
+            db.executemany(
+                "INSERT INTO underdog_board_picks (draft_id, overall, round, player, nfl_team)"
+                " VALUES (?, ?, ?, ?, ?)",
+                [
+                    (board.draft_id, pick.overall, pick.round, pick.name, pick.nfl_team)
+                    for pick in board.picks
+                ],
+            )
+
+    def underdog_boards(self) -> dict[str, UnderdogBoard]:
+        with closing(self._connect()) as db:
+            boards = db.execute(
+                "SELECT draft_id, saved_at, teams, seat, advancing FROM underdog_boards"
+            ).fetchall()
+            rows = db.execute(
+                "SELECT draft_id, overall, round, player, nfl_team FROM underdog_board_picks"
+                " ORDER BY draft_id, overall"
+            ).fetchall()
+        picks: dict[str, list[tuple[int, int, str, str]]] = {}
+        for draft_id, overall, round_number, player, nfl_team in rows:
+            picks.setdefault(draft_id, []).append((overall, round_number, player, nfl_team))
+        return {
+            draft_id: UnderdogBoard(
+                draft_id=draft_id,
+                saved_at=datetime.fromisoformat(saved_at),
+                teams=teams,
+                seat=seat,
+                advancing=advancing,
+                picks=[
+                    LivePick(
+                        overall=overall,
+                        round=round_number,
+                        name=player,
+                        nfl_team=nfl_team,
+                        drafter="",
+                        mine=snake_slot(overall, teams) == seat,
+                    )
+                    for overall, round_number, player, nfl_team in picks.get(draft_id, [])
+                ],
+            )
+            for draft_id, saved_at, teams, seat, advancing in boards
+        }
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._path)

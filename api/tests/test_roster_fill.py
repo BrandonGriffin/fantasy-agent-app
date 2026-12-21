@@ -15,6 +15,7 @@ from fantasy_api.best_ball.roster_fill import (
     plan_adp_snapshot,
     plan_roster_fill,
     plan_speed,
+    plan_underdog_fill,
 )
 from fantasy_api.sources.sheets_api import SheetsAuth
 
@@ -455,3 +456,107 @@ async def test_filler_reports_sheet_errors_instead_of_raising() -> None:
     assert fill.sheet_row is None
     assert fill.error is not None
     assert "Editor" in fill.error
+
+
+UD_DRAFT = "0a1b2c3d-0000-4000-8000-00000000abcd"
+UD_BLOCK = {
+    "Fantasy Platform": "Underdog",
+    "League Name": "The Little Mitten",
+    "Entry Fee": "$3.00",
+}
+
+
+def test_an_underdog_board_claims_a_block_named_and_priced_like_your_last_underdog_one() -> None:
+    rows = block(CLAIMED, ["Someone"]) + block(UD_BLOCK, ["Someone"]) + block()
+
+    plan = plan_underdog_fill(
+        rows,
+        UD_DRAFT,
+        [(1, "Ja'Marr Chase"), (2, "Joe Burrow")],
+        seat=5,
+        rounds=10,
+        today=TODAY,
+    )
+
+    assert plan.sheet_row == 43
+    assert plan.cells == {
+        "B44": "Underdog",
+        "B45": UD_DRAFT,
+        "B46": "Playoff",
+        "B47": "The Little Mitten",
+        "B48": "$3.00",
+        "B50": "11/29/2026",
+        "B51": "5",
+        "B52": f"https://app.underdogsports.com/draft/{UD_DRAFT}",
+        "E44": "Ja'Marr Chase",
+        "E45": "Joe Burrow",
+    }
+    assert not plan.snapshot_due
+
+
+def test_an_underdog_league_you_name_is_used_with_its_own_fee() -> None:
+    other = {**UD_BLOCK, "League Name": "Puppy Bowl", "Entry Fee": "$5.00"}
+    rows = block(other, ["Someone"]) + block(UD_BLOCK, ["Someone"]) + block()
+
+    plan = plan_underdog_fill(
+        rows, UD_DRAFT, [], seat=1, rounds=10, today=TODAY, league_name="Puppy Bowl"
+    )
+
+    assert plan.cells["B47"] == "Puppy Bowl"
+    assert plan.cells["B48"] == "$5.00"
+
+
+def test_a_repasted_underdog_board_adds_only_new_picks_to_its_own_block() -> None:
+    meta = {**UD_BLOCK, "League ID (Required)": UD_DRAFT, "League Type": "Playoff"}
+    rows = block() + block(meta, ["Ja'Marr Chase"])
+
+    plan = plan_underdog_fill(
+        rows, UD_DRAFT, [(1, "Ja'Marr Chase"), (2, "Joe Burrow")], seat=5, rounds=10, today=TODAY
+    )
+
+    assert plan.sheet_row == 22
+    assert plan.cells == {
+        "B29": "11/29/2026",
+        "B30": "5",
+        "B31": f"https://app.underdogsports.com/draft/{UD_DRAFT}",
+        "E24": "Joe Burrow",
+    }
+
+
+def test_the_underdog_snapshot_is_due_once_all_your_picks_are_in() -> None:
+    meta = {**UD_BLOCK, "League ID (Required)": UD_DRAFT}
+    rows = with_adp(block(meta), ("3.2", "5.0"))
+    picks = [(n, f"Player {n}") for n in range(1, 11)]
+
+    def due(made: int) -> bool:
+        return plan_underdog_fill(
+            rows, UD_DRAFT, picks[:made], seat=1, rounds=10, today=TODAY
+        ).snapshot_due
+
+    assert due(10)
+    assert not due(9)
+
+
+@pytest.mark.anyio
+async def test_filler_writes_an_underdog_board_then_snapshots_adp() -> None:
+    meta = {**UD_BLOCK, "League ID (Required)": UD_DRAFT, "League Type": "Playoff"}
+    names = [f"Player {n}" for n in range(1, 11)]
+    before = with_adp(block(meta, names[:9]), ("", ""))
+    after = with_adp(block(meta, names), ("3.2", "5.0"))
+    reads = iter([[{"values": before}], [{"values": after}]])
+    writes: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"valueRanges": next(reads)})
+        writes.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    fill = await filler_with(handler).fill_underdog(
+        UD_DRAFT, list(enumerate(names, start=1)), seat=3, rounds=10
+    )
+
+    assert fill.error is None
+    picks, snapshot = writes
+    assert {"range": "'Rosters'!E11", "values": [["Player 10"]]} in picks["data"]
+    assert len(snapshot["data"]) == 2

@@ -1,4 +1,5 @@
-"""Fill your picks from a live DraftKings draft into the playoff sheet's Rosters tab.
+"""Fill your picks from a live DraftKings draft, or a pasted Underdog board, into the
+playoff sheet's Rosters tab.
 
 A draft's block is the one whose League ID is the contest key; a new draft claims the first
 unused block. Only blank cells are written, so anything typed by hand is never overwritten,
@@ -16,6 +17,11 @@ block claimed for a new draft first has any snapshot left in it cleared.
 
 DraftKings doesn't say whether a draft is fast or slow, so Draft Speed is set by hand: the
 fill reports it, and set_speed writes it to a draft's block when it's blank.
+
+An Underdog draft's League ID is the ID in its draft link. Its board says nothing about the
+league or the fee, so the League Name is the one you pick, or else your latest Underdog
+block's, and the Entry Fee is copied from your latest block with that League Name. Names
+are written as the UD ADP tab spells them, so the sheet's lookups find them.
 """
 
 import re
@@ -32,6 +38,7 @@ from fantasy_api.sources.google_sheet import BLOCK_SIZE, PLAYOFF_ROSTERS, SheetE
 from fantasy_api.sources.sheets_api import SheetsAuth, fetch_tabs, update_cells
 
 DRAFT_URL = "https://www.draftkings.com/draft/snake/{contest_key}"
+UNDERDOG_DRAFT_URL = "https://app.underdogsports.com/draft/{draft_id}"
 LISTS_TAB = "Lists"
 LEAGUE_NAMES_COLUMN = 4  # E
 
@@ -79,7 +86,6 @@ def plan_roster_fill(
     """The blank cells of the draft's block to fill, from what DraftKings knows about it
     and your names for its leagues."""
     start = _block_start(rows, contest_key)
-    claiming = _own_block(rows, contest_key) is None
     name = (match_league(league_name, league_names) or league_name) if league_name else None
     meta = {
         "Fantasy Platform": "DraftKings",
@@ -91,7 +97,50 @@ def plan_roster_fill(
         "Draft Pick": str(_first_pick(draft) or ""),
         "Draft URL": DRAFT_URL.format(contest_key=contest_key),
     }
+    mine = [(pick.round, pick.name) for pick in draft.picks if pick.mine]
+    done = not draft.my_upcoming_picks and bool(mine)
+    return _plan_block(rows, contest_key, meta, mine, done=done)
 
+
+def plan_underdog_fill(
+    rows: Sequence[Sequence[str]],
+    draft_id: str,
+    picks: Sequence[tuple[int, str]],
+    *,
+    seat: int,
+    rounds: int,
+    today: date,
+    league_name: str | None = None,
+) -> RosterFillPlan:
+    """The blank cells of an Underdog draft's block to fill from its pasted board: your
+    picks as (round, name), and your seat."""
+    start = _block_start(rows, draft_id)
+    name = league_name or _latest_league(rows, "Underdog", skip=start)
+    meta = {
+        "Fantasy Platform": "Underdog",
+        "League ID (Required)": draft_id,
+        "League Type": "Playoff",
+        "League Name": name or "",
+        "Entry Fee": (entry_fee(rows, name, start) or "") if name else "",
+        "Draft Start Date": f"{today.month}/{today.day}/{today.year}",
+        "Draft Pick": str(seat),
+        "Draft URL": UNDERDOG_DRAFT_URL.format(draft_id=draft_id),
+    }
+    return _plan_block(rows, draft_id, meta, picks, done=len(picks) >= rounds)
+
+
+def _plan_block(
+    rows: Sequence[Sequence[str]],
+    league_id: str,
+    meta: dict[str, str],
+    picks: Sequence[tuple[int, str]],
+    *,
+    done: bool,
+) -> RosterFillPlan:
+    """The block's blank metadata and pick cells to fill. A block claimed for a new draft
+    has any ADP snapshot left in it cleared."""
+    start = _block_start(rows, league_id)
+    claiming = _own_block(rows, league_id) is None
     cells: dict[str, str] = {}
     if claiming:
         for row in _adp_rows(rows, start):
@@ -101,12 +150,11 @@ def plan_roster_fill(
         row = start + _LABELS.index(label) + 1
         if value and _cell(rows, row, _VALUE) == "":
             cells[_a1(row, _VALUE)] = value
-    for pick in draft.picks:
-        row = start + pick.round
-        if pick.mine and 1 <= pick.round < BLOCK_SIZE and _cell(rows, row, _NAME) == "":
-            cells[_a1(row, _NAME)] = pick.name
+    for round_number, name in picks:
+        row = start + round_number
+        if 1 <= round_number < BLOCK_SIZE and _cell(rows, row, _NAME) == "":
+            cells[_a1(row, _NAME)] = name
 
-    done = not draft.my_upcoming_picks and any(pick.mine for pick in draft.picks)
     blank = any(claiming or _cell(rows, row, _ADP_SNAPSHOT) == "" for row in _adp_rows(rows, start))
     return RosterFillPlan(
         sheet_row=start + 1,
@@ -114,6 +162,16 @@ def plan_roster_fill(
         draft_speed=_speed(rows, start),
         snapshot_due=done and blank,
     )
+
+
+def _latest_league(rows: Sequence[Sequence[str]], platform: str, skip: int) -> str | None:
+    """The League Name of the last block on this platform other than the one at row skip."""
+    name = None
+    for start in range(0, len(rows) - BLOCK_SIZE + 1, BLOCK_SIZE):
+        if start == skip or _cell(rows, start + _PLATFORM_ROW, _VALUE) != platform:
+            continue
+        name = _cell(rows, start + _LEAGUE_NAME_ROW, _VALUE) or name
+    return name
 
 
 def plan_adp_snapshot(rows: Sequence[Sequence[str]], contest_key: str) -> RosterFillPlan:
@@ -273,10 +331,39 @@ class RosterFiller:
             )
 
         fill, written = await self._write_plan([ROSTERS_TAB, LISTS_TAB], plan)
+        return await self._snapshot_if_due(fill, written, contest_key)
+
+    async def fill_underdog(
+        self,
+        draft_id: str,
+        picks: Sequence[tuple[int, str]],
+        *,
+        seat: int,
+        rounds: int,
+        league_name: str | None = None,
+    ) -> SheetFill:
+        """Writes an Underdog draft's picks, as (round, name), and details to its block."""
+        fill, written = await self._write_plan(
+            [ROSTERS_TAB],
+            lambda tabs: plan_underdog_fill(
+                tabs[0],
+                draft_id,
+                picks,
+                seat=seat,
+                rounds=rounds,
+                today=self._today(),
+                league_name=league_name,
+            ),
+        )
+        return await self._snapshot_if_due(fill, written, draft_id)
+
+    async def _snapshot_if_due(
+        self, fill: SheetFill, written: RosterFillPlan | None, league_id: str
+    ) -> SheetFill:
         if written is None or not written.snapshot_due:
             return fill
         snapshot, _ = await self._write_plan(
-            [ROSTERS_TAB], lambda tabs: plan_adp_snapshot(tabs[0], contest_key)
+            [ROSTERS_TAB], lambda tabs: plan_adp_snapshot(tabs[0], league_id)
         )
         return fill.model_copy(
             update={"written": fill.written + snapshot.written, "error": snapshot.error}

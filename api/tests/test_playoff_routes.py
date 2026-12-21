@@ -10,9 +10,21 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fantasy_api import normalize
-from fantasy_api.best_ball.draft_store import DraftLoad, MemoryDraftStore, PodWinSnapshot
+from fantasy_api.best_ball.draft_store import (
+    DraftLoad,
+    MemoryDraftStore,
+    PodWinSnapshot,
+    UnderdogBoard,
+)
 from fantasy_api.best_ball.lineup_sim import PlayoffSamplesCache
-from fantasy_api.best_ball.models import DraftedTeam, DraftPick, LiveDraft, LivePick, Platform
+from fantasy_api.best_ball.models import (
+    DraftedTeam,
+    DraftPick,
+    LiveDraft,
+    LivePick,
+    Platform,
+    SheetFill,
+)
 from fantasy_api.best_ball.odds import Forecast
 from fantasy_api.best_ball.playoff import PlayoffSheet
 from fantasy_api.best_ball.pod import snake_pick
@@ -24,6 +36,7 @@ from fantasy_api.best_ball.routes import (
     playoff_samples,
     playoff_sheet,
     season_stats,
+    sheet_filler,
 )
 from fantasy_api.best_ball.seeding import SeasonOdds
 from fantasy_api.cache import RefreshableCache
@@ -1444,3 +1457,157 @@ def test_advancing_has_to_be_fewer_than_the_pod() -> None:
         )
 
     assert response.status_code == 422
+
+
+DRAFT_ID = "0a1b2c3d-0000-4000-8000-00000000abcd"
+DRAFT_LINK = f"https://app.underdogsports.com/draft/{DRAFT_ID.upper()}"
+
+
+class FakeFiller:
+    """Records what an Underdog board would fill into the sheet."""
+
+    def __init__(self) -> None:
+        self.fills: list[dict[str, Any]] = []
+
+    async def fill_underdog(
+        self,
+        draft_id: str,
+        picks: list[tuple[int, str]],
+        *,
+        seat: int,
+        rounds: int,
+        league_name: str | None = None,
+    ) -> SheetFill:
+        self.fills.append(
+            {
+                "draft_id": draft_id,
+                "picks": picks,
+                "seat": seat,
+                "rounds": rounds,
+                "league_name": league_name,
+            }
+        )
+        return SheetFill(sheet_row=22, written=len(picks), error=None)
+
+
+def test_a_board_with_its_draft_link_is_saved_and_your_picks_go_to_the_sheet() -> None:
+    text = "\n\n".join(
+        [
+            underdog_block("P. Mahomes", 1, "QB", "KC", "1.1"),
+            underdog_block("J. Hurts", 2, "QB", "PHI", "1.2"),
+            underdog_block("G. Kittle", 11, "W/T", "SF", "2.5"),
+            underdog_block("T. Kelce", 12, "W/T", "KC", "2.6"),
+        ]
+    )
+    store = MemoryDraftStore()
+    filler = FakeFiller()
+    request = {"text": text, "seat": 1, "draft_link": DRAFT_LINK, "advancing": 2}
+
+    with client_with_sheet(underdog_sheet(), store) as client:
+        client.app.dependency_overrides[sheet_filler] = lambda: filler  # type: ignore[attr-defined]
+        body = client.post("/best-ball/playoff/board", json=request).json()
+
+    assert body["draft_id"] == DRAFT_ID
+    assert body["saved"] is True
+    assert body["sheet"] == {"sheet_row": 22, "written": 2, "error": None, "draft_speed": None}
+    assert filler.fills == [
+        {
+            "draft_id": DRAFT_ID,
+            "picks": [(1, "Patrick Mahomes"), (2, "Travis Kelce")],
+            "seat": 1,
+            "rounds": 10,
+            "league_name": None,
+        }
+    ]
+    saved = store.underdog_boards()[DRAFT_ID]
+    assert (saved.teams, saved.seat, saved.advancing) == (6, 1, 2)
+    assert [pick.name for pick in saved.picks if pick.mine] == ["Patrick Mahomes", "Travis Kelce"]
+    assert [pick.name for pick in saved.picks] == [
+        "Patrick Mahomes",
+        "Jalen Hurts",
+        "G. Kittle",
+        "Travis Kelce",
+    ]
+
+
+def test_a_board_without_its_draft_link_or_seat_is_not_saved() -> None:
+    text = underdog_block("P. Mahomes", 1, "QB", "KC", "1.1")
+    store = MemoryDraftStore()
+    filler = FakeFiller()
+
+    with client_with_sheet(underdog_sheet(), store) as client:
+        client.app.dependency_overrides[sheet_filler] = lambda: filler  # type: ignore[attr-defined]
+        no_link = client.post("/best-ball/playoff/board", json={"text": text, "seat": 1}).json()
+        no_seat = client.post(
+            "/best-ball/playoff/board", json={"text": text, "draft_link": DRAFT_LINK}
+        ).json()
+
+    assert no_link["saved"] is False
+    assert no_link["sheet"] is None
+    assert no_seat["draft_id"] == DRAFT_ID
+    assert no_seat["saved"] is False
+    assert store.underdog_boards() == {}
+    assert filler.fills == []
+
+
+def test_a_link_without_a_draft_id_is_rejected() -> None:
+    text = underdog_block("P. Mahomes", 1, "QB", "KC", "1.1")
+
+    with client_with_sheet(underdog_sheet()) as client:
+        response = client.post(
+            "/best-ball/playoff/board",
+            json={"text": text, "seat": 1, "draft_link": "https://app.underdogsports.com/lobby"},
+        )
+
+    assert response.status_code == 422
+    assert "draft link" in response.json()["detail"]
+
+
+def test_draft_history_lists_an_underdog_draft_with_its_pasted_pod() -> None:
+    team = roster(["Patrick Mahomes"], DRAFT_ID, Platform.UNDERDOG)
+    sheet = underdog_sheet()
+    sheet.teams = [team]
+    store = MemoryDraftStore()
+    store.save_underdog_board(
+        UnderdogBoard(
+            draft_id=DRAFT_ID,
+            saved_at=FETCHED_AT,
+            teams=6,
+            seat=1,
+            advancing=2,
+            picks=[
+                LivePick(
+                    overall=1, round=1, name="Patrick Mahomes", nfl_team="KC", drafter="", mine=True
+                ),
+                LivePick(
+                    overall=2, round=1, name="Jalen Hurts", nfl_team="PHI", drafter="", mine=False
+                ),
+            ],
+        )
+    )
+
+    with client_with_sheet(sheet, store, odds=kc_phi_favored) as client:
+        [entry] = client.get("/best-ball/playoff/history").json()["drafts"]
+
+    assert entry["platform"] == "Underdog"
+    assert entry["rounds"] == 10
+    assert entry["advancing"] == 2
+    assert entry["pod_size"] == 6
+    assert 0 <= entry["pod_win"] <= 1
+    assert [roster["slot"] for roster in entry["pod"]] == [1, 2, 3, 4, 5, 6]
+    assert all(roster["drafter"] is None for roster in entry["pod"])
+    assert sum(roster["pod_win"] for roster in entry["pod"]) == pytest.approx(2.0)
+
+
+def test_draft_history_lists_an_underdog_draft_without_a_board_unsimulated() -> None:
+    sheet = underdog_sheet()
+    sheet.teams = [roster(["Patrick Mahomes"], DRAFT_ID, Platform.UNDERDOG)]
+
+    with client_with_sheet(sheet, MemoryDraftStore(), odds=kc_phi_favored) as client:
+        [entry] = client.get("/best-ball/playoff/history").json()["drafts"]
+
+    assert entry["platform"] == "Underdog"
+    assert entry["picks"] == 1
+    assert entry["advancing"] == 1
+    assert entry["pod_size"] == 0
+    assert entry["pod_win"] is None

@@ -13,6 +13,7 @@ from fantasy_api.best_ball.draft_store import (
     PodWinSnapshot,
     SqliteDraftStore,
     SuggestionLog,
+    UnderdogBoard,
 )
 from fantasy_api.best_ball.models import LiveDraft, LivePick
 from fantasy_api.best_ball.ownership import OwnershipSnapshot
@@ -313,3 +314,57 @@ def test_the_first_pod_win_snapshot_of_a_draft_is_kept(
     store.save_pod_win_snapshot("100000101", PodWinSnapshot(taken_at=LATER, pod_win=0.1))
 
     assert store.pod_win_snapshots() == {"100000101": first}
+
+
+def underdog_board(saved_at: datetime, picks: list[LivePick], seat: int = 2) -> UnderdogBoard:
+    return UnderdogBoard(
+        draft_id="0a1b2c3d-0000-4000-8000-00000000abcd",
+        saved_at=saved_at,
+        teams=6,
+        seat=seat,
+        advancing=2,
+        picks=picks,
+    )
+
+
+def board_pick(overall: int, name: str, *, mine: bool = False) -> LivePick:
+    return LivePick(
+        overall=overall,
+        round=(overall - 1) // 6 + 1,
+        name=name,
+        nfl_team="KC",
+        drafter="",
+        mine=mine,
+    )
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_a_repasted_underdog_board_replaces_the_one_saved(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    store.save_underdog_board(underdog_board(EARLY, [board_pick(2, "Patrick Mahomes", mine=True)]))
+    later = underdog_board(
+        LATER,
+        [
+            board_pick(11, "Travis Kelce", mine=True),
+            board_pick(1, "Christian McCaffrey"),
+            board_pick(2, "Patrick Mahomes", mine=True),
+        ],
+    )
+
+    store.save_underdog_board(later)
+
+    assert store.underdog_boards() == {later.draft_id: later}
+    assert [pick.overall for pick in later.picks] == [1, 2, 11]
+
+
+def test_underdog_boards_stay_out_of_the_draftkings_numbers(tmp_path: Path) -> None:
+    store = SqliteDraftStore(tmp_path / "drafts.sqlite3")
+    store.save_underdog_board(underdog_board(EARLY, [board_pick(2, "Patrick Mahomes", mine=True)]))
+
+    reopened = SqliteDraftStore(tmp_path / "drafts.sqlite3")
+
+    assert list(reopened.underdog_boards()) == ["0a1b2c3d-0000-4000-8000-00000000abcd"]
+    assert reopened.my_picks() == {}
+    assert reopened.draft_states() == {}

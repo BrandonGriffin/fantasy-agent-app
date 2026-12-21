@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from fantasy_api.best_ball.board_paste import parse_board, short_name
+from fantasy_api.best_ball.board_paste import draft_id, parse_board, short_name
 from fantasy_api.sources.google_sheet import PlayerInfo
 
 BOARD = (Path(__file__).parent / "fixtures" / "underdog_board.txt").read_text()
@@ -104,3 +104,11 @@ def test_text_with_no_board_has_no_picks() -> None:
     board = parse_board("Lineup\nQB\nRB\nW/T\nW/T\nFLX", POOL)
 
     assert board.picks == []
+
+
+def test_the_draft_id_is_read_from_a_link_or_on_its_own() -> None:
+    uuid = "0A1B2C3D-0000-4000-8000-00000000ABCD"
+
+    assert draft_id(f"https://app.underdogsports.com/draft/{uuid}?tab=board") == uuid.lower()
+    assert draft_id(f" {uuid} ") == uuid.lower()
+    assert draft_id("https://app.underdogsports.com/lobby") is None
