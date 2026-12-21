@@ -1,4 +1,4 @@
-import { Fragment, useState, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, fetchSuggestions } from './api'
 import BoardPaste, { type BoardSettings } from './BoardPaste'
 import { BONUS_SLIDERS, type Bonuses, bonusText, DEFAULT_BONUSES, loadBonuses } from './bonuses'
@@ -414,6 +414,7 @@ function DraftHelper({
   const [draft, setDraft] = useState<Draft>(loadDraft)
   const [result, setResult] = useState<Result>({ status: 'idle' })
   const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
+  const lastPodWin = useRef<{ picks: string[]; win: number } | null>(null)
   const [position, setPosition] = useState('All')
   const [open, setOpen] = useState<string | null>(null)
 
@@ -425,10 +426,16 @@ function DraftHelper({
 
   async function runSuggestions(current: Draft) {
     setResult({ status: 'loading' })
+    const picks = lines(current.picks)
+    const last = lastPodWin.current
+    const podWin =
+      last !== null && picks.length > 0 && last.picks.every((name) => picks.includes(name))
+        ? last.win
+        : null
     try {
       const data = await fetchSuggestions({
         platform: current.platform,
-        picks: lines(current.picks),
+        picks,
         taken: lines(current.taken),
         exclude: [...excluded],
         byes: [...byes],
@@ -458,7 +465,9 @@ function DraftHelper({
         ...(current.fromBoard && current.board.length > 0
           ? { board: current.board, pod_size: current.podSize, advancing: current.advancing }
           : {}),
+        ...(podWin !== null ? { pod_win: podWin } : {}),
       })
+      lastPodWin.current = data.pod_win != null ? { picks, win: data.pod_win } : null
       setResult({ status: 'loaded', data })
       setOpen(null)
       onRoster(data.roster)

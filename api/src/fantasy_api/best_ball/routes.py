@@ -9,7 +9,7 @@ from typing import Annotated, Any
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request, status
 
-from fantasy_api.best_ball import combos
+from fantasy_api.best_ball import combo_health, combos
 from fantasy_api.best_ball.availability import DEFAULT_SPREAD, AdpSpread, fit_spread
 from fantasy_api.best_ball.board_paste import draft_id, parse_board
 from fantasy_api.best_ball.draft_store import (
@@ -399,16 +399,22 @@ def playoff_sheet(request: Request) -> RefreshableCache[PlayoffSheet]:
 @router.get("/playoff/combos")
 async def playoff_combos(
     cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
+    store: Annotated[DraftStore, Depends(draft_store)],
+    odds: Annotated[RefreshableCache[Forecast], Depends(playoff_odds)],
+    adjusted: Annotated[AdjustedForecasts, Depends(adjusted_odds)],
     exclude: Annotated[
         list[str] | None,
         Query(description="Teams expected to miss the playoffs, e.g. exclude=NYJ&exclude=CAR."),
     ] = None,
 ) -> PlayoffCombosResponse:
-    """Super Bowl combo coverage across every playoff roster, from the cached sheet."""
+    """Super Bowl combo coverage across every playoff roster, from the cached sheet, with
+    each combo's health: the chance at least one roster with it advances from its pod."""
 
     excluded = _excluded_teams(exclude or [])
     cached = await _read_playoff_sheet(cache.get)
     coverage = _coverage(cached.value, excluded)
+    chances = _roster_chances(cached.value, store)
+    forecast = await _super_bowl_odds(odds, adjusted, {})
 
     return PlayoffCombosResponse(
         fetched_at=cached.fetched_at,
@@ -417,6 +423,12 @@ async def playoff_combos(
         gaps=coverage.gaps,
         rosters=coverage.rosters,
         skipped=cached.value.rosters.skipped,
+        health=combo_health.combo_health(
+            coverage.rosters,
+            chances,
+            excluded,
+            forecast.value.odds.super_bowls if forecast else None,
+        ),
     )
 
 
@@ -612,6 +624,10 @@ async def playoff_suggestions(
     )
     weighting_odds = forecast_odds if body.odds_weight > 0 else None
     coverage = _coverage(sheet, excluded)
+    held_coverage = combo_health.pair_coverage(
+        [r for r in coverage.rosters if r.league_id != body.contest_key],
+        _roster_chances(sheet, store),
+    )
     picks = _named(body.picks)
     taken = _named(body.taken)
     gone = {sheet.player_key(name) for name in [*picks, *taken]}
@@ -642,6 +658,8 @@ async def playoff_suggestions(
         current_pick=current_pick,
         spread=spread,
         taken=[players[key] for key in map(sheet.player_key, taken) if key in players],
+        held_coverage=held_coverage,
+        viability=_viability(body.pod_win, body.advancing, body.pod_size),
     )
     simulation_runs = None
     stats_through_week = None
@@ -1008,6 +1026,19 @@ def _excluded_teams(raw: Iterable[str]) -> list[str]:
     except ValueError as err:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
     return excluded
+
+
+def _roster_chances(sheet: PlayoffSheet, store: DraftStore) -> dict[str, float]:
+    saved = {key: snapshot.pod_win for key, snapshot in store.pod_win_snapshots().items()}
+    boards = {key: (board.teams, board.advancing) for key, board in store.underdog_boards().items()}
+    return combo_health.roster_chances(sheet.rosters.teams, saved, boards)
+
+
+def _viability(pod_win: float | None, advancing: int, pod_size: int) -> float:
+    """The roster's pod chance relative to an even share, at most 1; 1 when unknown."""
+    if pod_win is None:
+        return 1.0
+    return min(1.0, pod_win / (advancing / pod_size))
 
 
 def _coverage(sheet: PlayoffSheet, excluded: Collection[str]) -> combos.ComboCoverage:

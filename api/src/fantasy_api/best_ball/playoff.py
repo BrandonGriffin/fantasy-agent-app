@@ -7,6 +7,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from fantasy_api import normalize
+from fantasy_api.best_ball.combo_health import ComboHealth
 from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
 from fantasy_api.best_ball.exposure import SuperBowlExposure
 from fantasy_api.best_ball.models import Platform, SheetFill
@@ -16,6 +17,7 @@ from fantasy_api.best_ball.suggestions import (
     CAN_WAIT_DISCOUNT,
     COMBO_FLOOR,
     COMPLETE_BONUS,
+    COVERAGE_TARGET,
     IDEAL_BONUS,
     NEW_TEAM_DISCOUNT,
     OPEN_PAIR_BONUS,
@@ -61,6 +63,7 @@ class PlayoffCombosResponse(BaseModel):
     gaps: list[Pair]
     rosters: list[RosterCombos]
     skipped: list[SkippedBlock]
+    health: list[ComboHealth]  # every combo of non-excluded teams, thinnest first
 
 
 class PlayoffSheetStatus(BaseModel):
@@ -176,6 +179,21 @@ class SuggestionsRequest(BaseModel):
         ge=0,
         le=5,
         description="Added for starting an open pair, divided by 1 + rosters that already have it.",
+    )
+    coverage_target: float = Field(
+        default=COVERAGE_TARGET,
+        gt=0,
+        le=1,
+        description="The chance at least one of your rosters with a combo advances at which "
+        "the combo counts as held; below it, a combo counts as open in proportion.",
+    )
+    pod_win: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        description="Your roster's pod chance from the previous suggestions. Below an even "
+        "share of the pod, it scales down combo credit: a combo on a roster unlikely to "
+        "advance adds little.",
     )
     combo_floor: float = Field(
         default=COMBO_FLOOR,
@@ -376,6 +394,7 @@ def score_weights(body: SuggestionsRequest) -> ScoreWeights:
         open_pair_qb_odds=body.open_pair_qb_odds,
         open_pair_bonus=body.open_pair_bonus,
         combo_floor=body.combo_floor,
+        coverage_target=body.coverage_target,
     )
 
 

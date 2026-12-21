@@ -636,6 +636,29 @@ describe('DraftHelper', () => {
     ).toBeInTheDocument()
   })
 
+  it('sends the last pod chance with the next request for the same roster only', async () => {
+    const fetch = stubSuggestions(async () =>
+      Response.json({ ...RESPONSE, simulation_runs: 2000, pod_opponents: 5, pod_win: 0.1 }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+    await screen.findByRole('table', { name: 'Suggested picks' })
+    fillDraft('Patrick Mahomes\nTravis Kelce')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await screen.findByRole('table', { name: 'Suggested picks' })
+    fillDraft('Jalen Hurts')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+
+    const sent = fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))
+    expect(sent[0]).not.toHaveProperty('pod_win')
+    expect(sent[1]).toMatchObject({ pod_win: 0.1 })
+    expect(sent[2]).not.toHaveProperty('pod_win')
+  })
+
   it('shows each player’s chance to win the pod for a loaded draft', async () => {
     const [smith, hurts] = RESPONSE.suggestions
     const simulation = {
