@@ -1,6 +1,7 @@
 import type {
   BoardResponse,
   DraftHistory,
+  SitePrices,
   DraftSpeed,
   DraftsResponse,
   LiveDraftResponse,
@@ -70,6 +71,11 @@ export async function fetchPlayoffOdds(
 export async function refreshPlayoffOdds(): Promise<PlayoffOdds> {
   const response = await request('/best-ball/playoff/odds/refresh', { method: 'POST' })
   return (await response.json()) as PlayoffOdds
+}
+
+export async function fetchSitePrices(): Promise<SitePrices> {
+  const response = await request('/best-ball/playoff/prices')
+  return (await response.json()) as SitePrices
 }
 
 export async function fetchDraftHistory(): Promise<DraftHistory> {

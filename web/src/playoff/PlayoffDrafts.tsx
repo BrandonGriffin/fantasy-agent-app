@@ -3,6 +3,7 @@ import { ApiError, fetchPlayoffCombos, refreshPlayoffSheet } from './api'
 import ComboGrid, { type MatchupOdds } from './ComboGrid'
 import DraftHelper from './DraftHelper'
 import DraftHistory from './DraftHistory'
+import SitePrices from './SitePrices'
 import { loadLimits, type PlatformLimits, saveLimits } from './limits'
 import PositionLimits from './PositionLimits'
 import PlayoffOdds, { type Adjustments, type OddsToggles, type TeamStatus } from './PlayoffOdds'
@@ -75,12 +76,12 @@ function formatTime(iso: string): string {
   })
 }
 
-type Tab = 'draft' | 'setup' | 'history'
+type Tab = 'draft' | 'setup' | 'history' | 'prices'
 
 function loadTab(): Tab {
   try {
     const saved = localStorage.getItem(TAB_KEY)
-    return saved === 'setup' || saved === 'history' ? saved : 'draft'
+    return saved === 'setup' || saved === 'history' || saved === 'prices' ? saved : 'draft'
   } catch {
     return 'draft'
   }
@@ -139,6 +140,7 @@ function PlayoffDrafts() {
   const [refreshing, setRefreshing] = useState(false)
   const [tab, setTab] = useState<Tab>(loadTab)
   const [historyOpened, setHistoryOpened] = useState(tab === 'history')
+  const [pricesOpened, setPricesOpened] = useState(tab === 'prices')
   const [odds, setOdds] = useState<Odds | null>(null)
   const [stack, setStack] = useState<string[]>([])
 
@@ -161,6 +163,7 @@ function PlayoffDrafts() {
     setTab(next)
     saveTab(next)
     if (next === 'history') setHistoryOpened(true)
+    if (next === 'prices') setPricesOpened(true)
   }
 
   function setStatus(team: string, status: TeamStatus) {
@@ -267,6 +270,16 @@ function PlayoffDrafts() {
             onClick={() => showTab('history')}
           >
             Draft history
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="playoff-tab-prices"
+            aria-selected={tab === 'prices'}
+            aria-controls="playoff-panel-prices"
+            onClick={() => showTab('prices')}
+          >
+            Prices
           </button>
         </div>
         <div className="playoff-freshness">
@@ -383,6 +396,15 @@ function PlayoffDrafts() {
         hidden={tab !== 'history'}
       >
         {historyOpened && <DraftHistory />}
+      </div>
+
+      <div
+        role="tabpanel"
+        id="playoff-panel-prices"
+        aria-labelledby="playoff-tab-prices"
+        hidden={tab !== 'prices'}
+      >
+        {pricesOpened && <SitePrices />}
       </div>
     </section>
   )

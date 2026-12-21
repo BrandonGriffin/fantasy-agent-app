@@ -1611,3 +1611,33 @@ def test_draft_history_lists_an_underdog_draft_without_a_board_unsimulated() -> 
     assert entry["advancing"] == 1
     assert entry["pod_size"] == 0
     assert entry["pod_win"] is None
+
+
+def test_prices_compare_each_player_on_both_sites_with_your_exposure() -> None:
+    sheet = underdog_sheet()
+    sheet.draftkings = {
+        normalize.player_name(name): PlayerInfo(
+            name=name, position=position, nfl_team=team, adp=adp
+        )
+        for name, position, team, adp in [
+            ("Patrick Mahomes", "QB", "KC", 3.6),
+            ("Jalen Hurts", "QB", "PHI", 10.8),
+            ("Travis Kelce", "TE", "KC", 7.2),
+        ]
+    }
+    sheet.teams = [roster(["Patrick Mahomes", "Travis Kelce"], "100000101")]
+
+    with client_with_sheet(sheet) as client:
+        body = client.get("/best-ball/playoff/prices").json()
+
+    assert body["dk_rosters"] == 1
+    assert body["ud_rosters"] == 0
+    edges = [player["edge"] for player in body["players"]]
+    assert len(edges) == 3
+    assert edges == sorted(edges, reverse=True)
+    kelce = next(player for player in body["players"] if player["name"] == "Travis Kelce")
+    assert kelce["position"] == "TE"
+    assert kelce["dk_exposure"] == 1
+    assert kelce["ud_exposure"] == 0
+    assert kelce["capped"] is False
+    assert {team["nfl_team"] for team in body["teams"]} == {"KC", "PHI"}

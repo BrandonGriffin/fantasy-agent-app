@@ -756,3 +756,28 @@
   font-style: italic;
   color: var(--muted);
 }
+
+.site-prices-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.site-prices-filters label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.site-prices-tables {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1.5rem;
+}
+
+.site-prices-table th[scope='row'] {
+  text-align: left;
+}
