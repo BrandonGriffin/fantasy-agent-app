@@ -533,7 +533,7 @@ function DraftHelper({
       <div className="draft-layout">
         <div className="draft-side">
           <LiveDraftPicker onLoad={loadFromDraftKings} />
-          {draft.platform === 'Underdog' && <BoardPaste onLoad={loadFromBoard} />}
+          <BoardPaste onLoad={loadFromBoard} />
           {draft.fromBoard && (
             <p className="draft-helper-source">
               Picks filled from the Underdog board.{' '}

@@ -99,3 +99,12 @@ def _find(
     if len(found) > 1:
         found = [info for info in found if info.adp] or found
     return found[0] if len(found) == 1 else None
+
+
+_DRAFT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
+def draft_id(link: str) -> str | None:
+    """The draft ID in an Underdog draft link, or a bare ID; None if there's none."""
+    found = _DRAFT_ID.search(link)
+    return found.group().lower() if found else None

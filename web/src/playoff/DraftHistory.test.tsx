@@ -5,12 +5,14 @@ import type { DraftHistory as History, DraftHistoryEntry } from './types'
 
 const ENTRY: DraftHistoryEntry = {
   contest_key: '100000102',
+  platform: 'DraftKings',
   league_name: 'Play-Action',
   entry_fee_cents: 300,
   draft_date: '2026-12-03',
   state: 'Completed',
   picks: 12,
   rounds: 12,
+  advancing: 1,
   pod_size: 6,
   pod_win: 0.252,
   drafted: 0.231,
@@ -92,11 +94,11 @@ describe('DraftHistory', () => {
 
     const table = await screen.findByRole('table', { name: 'Draft history' })
     const [, done, live, unloaded] = within(table).getAllByRole('row')
-    expect(done).toHaveTextContent('12/3/2026Play-Action$3.00Done23.1%25.2% (+2.1)11.3 / 8.1')
-    expect(live).toHaveTextContent('11/30/2026Nickel$5.0010/12–4.7%6.7 / 8.6')
-    expect(unloaded).toHaveTextContent('11/29/2026Unloaded$3.00Done–––')
+    expect(done).toHaveTextContent('12/3/2026DKPlay-Action$3.00Done23.1%25.2% (+2.1)11.3 / 8.1')
+    expect(live).toHaveTextContent('11/30/2026DKNickel$5.0010/12–4.7%6.7 / 8.6')
+    expect(unloaded).toHaveTextContent('11/29/2026DKUnloaded$3.00Done–––')
     expect(
-      screen.getByText(/expected to win 0\.30; an even share would be 0\.33/),
+      screen.getByText(/expected to advance 0\.30; an even share would be 0\.33/),
     ).toBeInTheDocument()
     expect(screen.getByText(/2,000 simulated playoffs/)).toBeInTheDocument()
     expect(fetch).toHaveBeenCalledWith('/best-ball/playoff/history', undefined)
@@ -107,19 +109,19 @@ describe('DraftHistory', () => {
 
     render(<DraftHistory />)
     const table = await screen.findByRole('table', { name: 'Draft history' })
-    fireEvent.click(within(table).getByRole('button', { name: 'Pod win now' }))
+    fireEvent.click(within(table).getByRole('button', { name: 'Advance now' }))
 
     const leagues = () =>
       within(table)
         .getAllByRole('rowheader')
         .map((cell) => cell.textContent)
     expect(leagues()).toEqual(['Play-Action', 'Nickel', 'Unloaded'])
-    expect(within(table).getByRole('columnheader', { name: /Pod win now/ })).toHaveAttribute(
+    expect(within(table).getByRole('columnheader', { name: /Advance now/ })).toHaveAttribute(
       'aria-sort',
       'descending',
     )
 
-    fireEvent.click(within(table).getByRole('button', { name: /Pod win now/ }))
+    fireEvent.click(within(table).getByRole('button', { name: /Advance now/ }))
     expect(leagues()).toEqual(['Nickel', 'Play-Action', 'Unloaded'])
 
     fireEvent.click(within(table).getByRole('button', { name: 'League' }))
@@ -137,7 +139,7 @@ describe('DraftHistory', () => {
     expect(league).toHaveAttribute('aria-expanded', 'true')
     const mine = screen.getByRole('region', { name: 'Slot 1' })
     expect(mine).toHaveTextContent('Slot 1: You')
-    expect(mine).toHaveTextContent('Pod win 25.2% · 11.3 Wild Card players')
+    expect(mine).toHaveTextContent('Advance 25.2% · 11.3 Wild Card players')
     expect(mine).toHaveTextContent('1.01 Josh Allen QB BUF')
     expect(mine).toHaveTextContent('2.06 Khalil Shakir WR BUF (simulated)')
     expect(screen.getByRole('region', { name: 'Slot 2' })).toHaveTextContent('Slot 2: user01')
@@ -175,5 +177,36 @@ describe('DraftHistory', () => {
     render(<DraftHistory />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('could not read the playoff sheet')
+  })
+
+  it('shows an Underdog draft with its advancing spots in the even share', async () => {
+    const underdog: DraftHistoryEntry = {
+      ...ENTRY,
+      contest_key: '0a1b2c3d-0000-4000-8000-00000000abcd',
+      platform: 'Underdog',
+      league_name: 'The Little Mitten',
+      picks: 10,
+      rounds: 10,
+      advancing: 2,
+      pod_win: 0.3,
+      drafted: null,
+      drafted_at: null,
+      pod: [],
+    }
+    stubHistory(async () => Response.json({ ...HISTORY, drafts: [underdog] }))
+
+    render(<DraftHistory />)
+
+    const table = await screen.findByRole('table', { name: 'Draft history' })
+    const [, row] = within(table).getAllByRole('row')
+    expect(row).toHaveTextContent('12/3/2026UDThe Little Mitten$3.00Done–30.0%')
+    expect(within(row).getByText(/30\.0%/)).toHaveClass('history-behind')
+    expect(
+      screen.getByText(/expected to advance 0\.30; an even share would be 0\.33/),
+    ).toBeInTheDocument()
+    fireEvent.click(within(table).getByRole('button', { name: 'The Little Mitten' }))
+    expect(
+      screen.getByText('No pod yet: paste its board in the draft helper with its draft link.'),
+    ).toBeInTheDocument()
   })
 })

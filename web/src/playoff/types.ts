@@ -158,6 +158,9 @@ export interface BoardResponse {
   next_pick: number
   my_upcoming_picks: number[]
   unmatched: string[]
+  draft_id: string | null
+  saved: boolean
+  sheet: SheetFill | null
 }
 
 export interface SuggestionsResponse {
@@ -197,12 +200,14 @@ export interface PodRoster {
 
 export interface DraftHistoryEntry {
   contest_key: string
+  platform: Platform
   league_name: string
   entry_fee_cents: number | null
   draft_date: string
   state: string | null
   picks: number
   rounds: number
+  advancing: number
   pod_size: number
   pod_win: number | null
   drafted: number | null

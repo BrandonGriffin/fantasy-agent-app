@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from fantasy_api import normalize
 from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
 from fantasy_api.best_ball.exposure import SuperBowlExposure
-from fantasy_api.best_ball.models import Platform
+from fantasy_api.best_ball.models import Platform, SheetFill
 from fantasy_api.best_ball.pod import POD_SIZE
 from fantasy_api.best_ball.suggestions import (
     BYE_OVER_CAP_DISCOUNT,
@@ -254,6 +254,18 @@ class BoardRequest(BaseModel):
         le=20,
         description="Your draft slot, 1 for the first pick; picks from it are yours.",
     )
+    draft_link: str | None = Field(
+        default=None,
+        max_length=500,
+        description="The draft's link from the address bar. With a seat, the board is saved"
+        " for draft history and your picks are filled into the Rosters tab.",
+    )
+    league_name: str | None = Field(
+        default=None,
+        max_length=200,
+        description="The League Name for a new block; your latest Underdog block's if not sent.",
+    )
+    advancing: int = Field(default=1, ge=1, le=19, description="Rosters that advance from the pod.")
 
 
 class BoardPick(BaseModel):
@@ -277,6 +289,9 @@ class BoardResponse(BaseModel):
     next_pick: int  # the pick on the clock, or the one after the last pick read
     my_upcoming_picks: list[int]  # yours from next_pick on; empty without a seat
     unmatched: list[str]  # picks not found on the ADP tab, as the board shows them
+    draft_id: str | None  # from the draft link; None without one
+    saved: bool  # kept for draft history: needs the draft link and your seat
+    sheet: SheetFill | None  # what was written to the Rosters tab; None if nothing was tried
 
 
 def score_weights(body: SuggestionsRequest) -> ScoreWeights:
@@ -338,16 +353,18 @@ class PodRoster(BaseModel):
 class DraftHistoryEntry(BaseModel):
     model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
 
-    contest_key: str
+    contest_key: str  # DraftKings' contest key, or the Underdog draft ID
+    platform: Platform
     league_name: str
     entry_fee_cents: int | None
     draft_date: date
-    state: str | None  # as of the draft's last load here; None if never loaded
+    state: str | None  # as of the draft's last DraftKings load; None if never loaded
     picks: int  # your picks made
     rounds: int
+    advancing: int  # rosters that advance from the pod: 1, or as sent with an Underdog board
     pod_size: int  # rosters in the pod, yours included; 0 without the draft's picks
-    pod_win: float | None  # chance your roster wins its pod in Wild Card week, unmade picks
-    # simulated; None without the draft's picks or the playoff odds
+    pod_win: float | None  # chance your roster finishes in its pod's advancing spots in Wild
+    # Card week, unmade picks simulated; None without the draft's picks or the playoff odds
     drafted: float | None  # pod_win as it stood once your last pick was in; None until then
     drafted_at: date | None  # when that was snapshotted
     wild_card_players: float | None  # your players expected to play in Wild Card week

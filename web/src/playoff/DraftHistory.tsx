@@ -6,7 +6,7 @@ import type { DraftHistory as History, DraftHistoryEntry, PodRoster } from './ty
 type Load =
   { status: 'loading' } | { status: 'loaded'; data: History } | { status: 'error'; message: string }
 
-type SortKey = 'drafted' | 'league' | 'fee' | 'picks' | 'atLastPick' | 'now' | 'wildCard'
+type SortKey = 'drafted' | 'site' | 'league' | 'fee' | 'picks' | 'atLastPick' | 'now' | 'wildCard'
 
 interface Sort {
   key: SortKey
@@ -21,11 +21,12 @@ interface Column {
 
 const COLUMNS: Column[] = [
   { key: 'drafted', label: 'Drafted', value: (entry) => entry.draft_date },
+  { key: 'site', label: 'Site', value: (entry) => entry.platform },
   { key: 'league', label: 'League', value: (entry) => entry.league_name.toLowerCase() },
   { key: 'fee', label: 'Fee', value: (entry) => entry.entry_fee_cents },
   { key: 'picks', label: 'Picks', value: (entry) => entry.picks / entry.rounds },
-  { key: 'atLastPick', label: 'Pod win at your last pick', value: (entry) => entry.drafted },
-  { key: 'now', label: 'Pod win now', value: (entry) => entry.pod_win },
+  { key: 'atLastPick', label: 'Advance at your last pick', value: (entry) => entry.drafted },
+  { key: 'now', label: 'Advance now', value: (entry) => entry.pod_win },
   {
     key: 'wildCard',
     label: 'Wild Card players (you / pod)',
@@ -34,7 +35,7 @@ const COLUMNS: Column[] = [
 ]
 
 const DEFAULT_SORT: Sort = { key: 'drafted', descending: true }
-const POD_SIZE = 6
+const SITES = { DraftKings: 'DK', Underdog: 'UD' } as const
 
 function percent(share: number): string {
   return `${(share * 100).toFixed(1)}%`
@@ -70,26 +71,30 @@ function change({ drafted, pod_win }: DraftHistoryEntry): string | null {
   return `${points > 0 ? '+' : '−'}${Math.abs(points).toFixed(1)}`
 }
 
-function winClass({ pod_win, pod_size }: DraftHistoryEntry): string {
-  if (pod_win === null || pod_size === 0) return 'odds-out'
-  return pod_win >= 1 / pod_size ? 'history-ahead' : 'history-behind'
+function evenShare({ advancing, pod_size }: DraftHistoryEntry): number {
+  return advancing / pod_size
+}
+
+function winClass(entry: DraftHistoryEntry): string {
+  if (entry.pod_win === null || entry.pod_size === 0) return 'odds-out'
+  return entry.pod_win >= evenShare(entry) ? 'history-ahead' : 'history-behind'
 }
 
 function summary(drafts: DraftHistoryEntry[]): string | null {
   const simulated = drafts.filter((entry) => entry.pod_win !== null && entry.pod_size > 0)
   if (simulated.length === 0) return null
   const expected = simulated.reduce((total, entry) => total + (entry.pod_win ?? 0), 0)
-  const even = simulated.reduce((total, entry) => total + 1 / entry.pod_size, 0)
+  const even = simulated.reduce((total, entry) => total + evenShare(entry), 0)
   const pods = simulated.length === 1 ? 'pod' : 'pods'
-  return `Across ${simulated.length} ${pods} you're expected to win ${expected.toFixed(2)}; an even share would be ${even.toFixed(2)}.`
+  return `Across ${simulated.length} ${pods} you're expected to advance ${expected.toFixed(2)}; an even share would be ${even.toFixed(2)}.`
 }
 
 function notes(data: History): string {
   const source =
     data.simulation_runs === null
       ? 'Playoff odds unavailable, so pods were not simulated.'
-      : `Pod win is how often your roster outscores the other rosters in its pod in Wild Card week, over ${data.simulation_runs.toLocaleString()} simulated playoffs from ESPN's odds${data.stats_through_week === null ? '' : ` and stats through week ${data.stats_through_week}`}. Picks not made yet are simulated: yours like the draft helper's, the others by ADP.`
-  return `${source} An even share is 1 in 6. A draft shows a pod win once you've loaded it in the draft helper. The pod win at your last pick is saved when you load a draft after your last pick; drafts finished before then got theirs the first time this page simulated them. Click a league to see its pod.`
+      : `Advance is how often your roster finishes in its pod's advancing spots in Wild Card week (first for DraftKings; for Underdog, as many as you set when pasting the board), over ${data.simulation_runs.toLocaleString()} simulated playoffs from ESPN's odds${data.stats_through_week === null ? '' : ` and stats through week ${data.stats_through_week}`}. Picks not made yet are simulated: yours like the draft helper's, the others by ADP.`
+  return `${source} An even share is the advancing spots over the pod's rosters, 1 in 6 for a DraftKings pod. A DraftKings draft shows a chance once you've loaded it in the draft helper; an Underdog draft once you've pasted its board there with its draft link. The chance at your last pick is saved the first time this page simulates a finished draft. Click a league to see its pod.`
 }
 
 function sorted(drafts: DraftHistoryEntry[], sort: Sort): DraftHistoryEntry[] {
@@ -111,15 +116,27 @@ function nextSort(current: Sort, key: SortKey): Sort {
   return { key, descending: key !== 'league' }
 }
 
-function pickLabel(overall: number): string {
-  const round = Math.ceil(overall / POD_SIZE)
-  const inRound = overall - (round - 1) * POD_SIZE
+function pickLabel(overall: number, size: number): string {
+  const round = Math.ceil(overall / size)
+  const inRound = overall - (round - 1) * size
   return `${round}.${String(inRound).padStart(2, '0')}`
 }
 
-function PodView({ pod }: { pod: PodRoster[] }) {
+function PodView({
+  pod,
+  platform,
+  size,
+}: {
+  pod: PodRoster[]
+  platform: DraftHistoryEntry['platform']
+  size: number
+}) {
   if (pod.length === 0) {
-    return <p className="playoff-muted">No pod yet: load this draft in the draft helper.</p>
+    const how =
+      platform === 'Underdog'
+        ? 'paste its board in the draft helper with its draft link'
+        : 'load this draft in the draft helper'
+    return <p className="playoff-muted">{`No pod yet: ${how}.`}</p>
   }
   return (
     <div className="history-pod">
@@ -130,10 +147,10 @@ function PodView({ pod }: { pod: PodRoster[] }) {
           aria-label={`Slot ${roster.slot}`}
         >
           <h4>
-            {`Slot ${roster.slot}: ${roster.mine ? 'You' : (roster.drafter ?? 'Not picked yet')}`}
+            {`Slot ${roster.slot}: ${roster.mine ? 'You' : (roster.drafter ?? (platform === 'Underdog' ? 'Opponent' : 'Not picked yet'))}`}
           </h4>
           <p className="playoff-muted">
-            {`Pod win ${roster.pod_win === null ? '–' : percent(roster.pod_win)} · ${roster.wild_card_players.toFixed(1)} Wild Card players`}
+            {`Advance ${roster.pod_win === null ? '–' : percent(roster.pod_win)} · ${roster.wild_card_players.toFixed(1)} Wild Card players`}
           </p>
           <ol>
             {roster.picks.map((pick) => (
@@ -141,7 +158,7 @@ function PodView({ pod }: { pod: PodRoster[] }) {
                 key={pick.overall}
                 className={pick.simulated ? 'history-pod-simulated' : undefined}
               >
-                <span className="history-pod-pick">{pickLabel(pick.overall)}</span>
+                <span className="history-pod-pick">{pickLabel(pick.overall, size)}</span>
                 {` ${pick.name}`}
                 <span className="playoff-muted">
                   {` ${[pick.position, pick.nfl_team].filter(Boolean).join(' ')}`}
@@ -193,7 +210,7 @@ export default function DraftHistory() {
   return (
     <section className="draft-history" aria-labelledby="draft-history-heading">
       <div className="draft-history-header">
-        <h3 id="draft-history-heading">Your DraftKings drafts</h3>
+        <h3 id="draft-history-heading">Your drafts</h3>
         <button type="button" onClick={reload} disabled={load.status === 'loading'}>
           Recalculate
         </button>
@@ -201,7 +218,7 @@ export default function DraftHistory() {
       {load.status === 'loading' && <p className="playoff-muted">Simulating your pods…</p>}
       {load.status === 'error' && <p role="alert">{load.message}</p>}
       {load.status === 'loaded' && load.data.drafts.length === 0 && (
-        <p className="playoff-muted">No DraftKings drafts on the playoff sheet yet.</p>
+        <p className="playoff-muted">No drafts on the playoff sheet yet.</p>
       )}
       {load.status === 'loaded' && load.data.drafts.length > 0 && (
         <>
@@ -239,6 +256,7 @@ export default function DraftHistory() {
                   <Fragment key={entry.contest_key}>
                     <tr>
                       <td>{draftDate(entry.draft_date)}</td>
+                      <td>{SITES[entry.platform]}</td>
                       <th scope="row">
                         <button
                           type="button"
@@ -269,7 +287,11 @@ export default function DraftHistory() {
                     {open === entry.contest_key && (
                       <tr className="history-pod-row">
                         <td colSpan={COLUMNS.length}>
-                          <PodView pod={entry.pod} />
+                          <PodView
+                            pod={entry.pod}
+                            platform={entry.platform}
+                            size={entry.pod_size}
+                          />
                         </td>
                       </tr>
                     )}
