@@ -15,7 +15,9 @@ A combo between two rostered teams with neither team's QB on the roster yet is a
 A non-QB from one of them gets the pair's better direction, multiplied by the open-pair
 factor, but only when one of the two teams' starting QBs (the lowest-ADP QB) is still
 available and at least open_pair_qb_odds likely to be there at your later pick: a pair whose
-QBs you won't get isn't worth building toward.
+QBs you won't get isn't worth building toward. A player with such a pair also gets the
+open-pair bonus added to his score, divided by 1 + the rosters that already have its best
+open pair, so starting a stack the portfolio lacks counts even though its first step is small.
 
 A player's combo total is his best COMBOS_COUNTED combos, and his combo score is that total
 relative to the best total of any available player, or to COMBO_FLOOR if that is larger, so
@@ -89,6 +91,7 @@ BYE_CAP = 3
 BYE_OVER_CAP_DISCOUNT = 0.8
 OPEN_PAIR_DISCOUNT = 0.5
 OPEN_PAIR_QB_ODDS = 0.5
+OPEN_PAIR_BONUS = 0.3
 COMBO_FLOOR = 0.05
 
 _STARTERS = frozenset({"QB", "RB", "WR", "TE", RECEIVER})
@@ -132,6 +135,7 @@ class Suggestion:
     simulation: PlayerSim | None = None  # None when simulation is off or he wasn't simulated
     availability: float | None = None  # odds he's there at the later pick; None without one
     combo: float = 0.0  # his best COMBOS_COUNTED combos' values, before scaling
+    open_pair_bonus: float = 0.0  # added for starting a stack the portfolio lacks
     teammates: int = 0  # roster players already on his team
     stack_factor: float = 1.0  # what his score is multiplied by for those teammates
     teams: int = 0  # NFL teams on the roster before him
@@ -159,6 +163,7 @@ class ScoreWeights:
     new_team_factor: float = NEW_TEAM_DISCOUNT
     open_pair_factor: float = OPEN_PAIR_DISCOUNT
     open_pair_qb_odds: float = OPEN_PAIR_QB_ODDS
+    open_pair_bonus: float = OPEN_PAIR_BONUS
     combo_floor: float = COMBO_FLOOR
 
 
@@ -417,7 +422,10 @@ def suggest_picks(
             if later_pick is not None
             else None
         )
+        open_rosters = [impact.rosters for impact in impacts if impact.open]
+        open_bonus = weights.open_pair_bonus / (1 + min(open_rosters)) if open_rosters else 0.0
         score = (combo / best_combo if best_combo > 0 else 0.0) + value_weight * value
+        score += open_bonus
         with_wild_card = wild_card_lineup(platform, [*roster, candidate], byes, excluded)
         wild_card_gain = with_wild_card.filled - wild_card.filled
         on_bye = candidate.nfl_team in byes
@@ -437,6 +445,7 @@ def suggest_picks(
                 adp=candidate.adp,
                 value=value,
                 combo=combo,
+                open_pair_bonus=open_bonus,
                 can_wait=odds is not None and odds >= 0.5,
                 availability=odds,
                 score=score * wait_discount(odds, weights.can_wait_factor),

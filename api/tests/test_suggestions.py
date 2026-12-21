@@ -14,6 +14,7 @@ from fantasy_api.best_ball.suggestions import (
     DEFAULT_WEIGHTS,
     IDEAL_BONUS,
     NEW_TEAM_DISCOUNT,
+    OPEN_PAIR_BONUS,
     OPEN_PAIR_DISCOUNT,
     TEAMMATE_DISCOUNT,
     WILD_CARD_BONUS,
@@ -905,3 +906,42 @@ def test_small_combos_are_scored_against_the_floor() -> None:
 
     assert kelce.combo < 0.2
     assert kelce.score == pytest.approx(kelce.combo / 0.2)
+
+
+def test_starting_an_open_pair_adds_the_bonus_to_the_score() -> None:
+    suggestions = suggest_picks(
+        Platform.UNDERDOG, [ST_BROWN], [HIGGINS, GOFF, BURROW], later_pick=17, current_pick=8
+    )
+
+    assert by_name(suggestions)["Tee Higgins"].open_pair_bonus == pytest.approx(OPEN_PAIR_BONUS)
+    assert by_name(suggestions)["Jared Goff"].open_pair_bonus == 0
+
+
+def test_the_open_pair_bonus_shrinks_when_other_rosters_already_have_the_pair() -> None:
+    covered = [
+        ComboCount(main="DET", secondary="CIN", rosters=1, ideal=0),
+        ComboCount(main="CIN", secondary="DET", rosters=1, ideal=0),
+    ]
+
+    suggestions = suggest_picks(
+        Platform.UNDERDOG,
+        [ST_BROWN],
+        [HIGGINS, GOFF, BURROW],
+        coverage=covered,
+        later_pick=17,
+        current_pick=8,
+    )
+
+    assert by_name(suggestions)["Tee Higgins"].open_pair_bonus == pytest.approx(OPEN_PAIR_BONUS / 2)
+
+
+def test_no_open_pair_bonus_when_neither_starting_qb_should_last() -> None:
+    suggestions = suggest_picks(
+        Platform.UNDERDOG,
+        [ST_BROWN],
+        [HIGGINS, replace(GOFF, adp=9.0), replace(BURROW, adp=9.0)],
+        later_pick=17,
+        current_pick=8,
+    )
+
+    assert by_name(suggestions)["Tee Higgins"].open_pair_bonus == 0

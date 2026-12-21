@@ -18,6 +18,7 @@ from fantasy_api.best_ball.suggestions import (
     COMPLETE_BONUS,
     IDEAL_BONUS,
     NEW_TEAM_DISCOUNT,
+    OPEN_PAIR_BONUS,
     OPEN_PAIR_DISCOUNT,
     OPEN_PAIR_QB_ODDS,
     TEAMMATE_DISCOUNT,
@@ -169,6 +170,12 @@ class SuggestionsRequest(BaseModel):
         le=1,
         description="How likely one of an open pair's starting QBs must be to be there at "
         "the later pick for the pair to count.",
+    )
+    open_pair_bonus: float = Field(
+        default=OPEN_PAIR_BONUS,
+        ge=0,
+        le=5,
+        description="Added for starting an open pair, divided by 1 + rosters that already have it.",
     )
     combo_floor: float = Field(
         default=COMBO_FLOOR,
@@ -367,6 +374,7 @@ def score_weights(body: SuggestionsRequest) -> ScoreWeights:
         new_team_factor=body.new_team_factor,
         open_pair_factor=body.open_pair_factor,
         open_pair_qb_odds=body.open_pair_qb_odds,
+        open_pair_bonus=body.open_pair_bonus,
         combo_floor=body.combo_floor,
     )
 
