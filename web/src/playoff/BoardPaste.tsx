@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type ClipboardEvent, type FormEvent } from 'react'
 import { ApiError, readBoard } from './api'
 import type { BoardResponse, SheetFill } from './types'
 
@@ -82,11 +82,10 @@ function BoardPaste({ onLoad }: BoardPasteProps) {
     saveSettings(updated)
   }
 
-  async function read(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function read(boardText: string) {
     setResult({ status: 'loading' })
     try {
-      const board = await readBoard({ text, draftLink, ...settings })
+      const board = await readBoard({ text: boardText, draftLink, ...settings })
       setResult({ status: 'loaded', board })
       onLoad(board, settings)
     } catch (error) {
@@ -95,8 +94,21 @@ function BoardPaste({ onLoad }: BoardPasteProps) {
     }
   }
 
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void read(text)
+  }
+
+  function pasteBoard(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const pasted = event.clipboardData.getData('text')
+    if (pasted.trim() === '' || result.status === 'loading') return
+    event.preventDefault()
+    setText(pasted)
+    void read(pasted)
+  }
+
   return (
-    <form className="board-paste" aria-label="Paste an Underdog board" onSubmit={read}>
+    <form className="board-paste" aria-label="Paste an Underdog board" onSubmit={submit}>
       <label>
         Underdog draft board
         <textarea
@@ -104,6 +116,7 @@ function BoardPaste({ onLoad }: BoardPasteProps) {
           placeholder="On the draft page, press Ctrl+A, copy, and paste here"
           value={text}
           onChange={(event) => setText(event.target.value)}
+          onPaste={pasteBoard}
         />
       </label>
       <label>
