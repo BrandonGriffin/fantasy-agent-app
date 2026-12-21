@@ -536,6 +536,47 @@ describe('DraftHelper', () => {
     })
   })
 
+  it('suggests nothing for a board with all your picks in', async () => {
+    const board = {
+      teams: 6,
+      picks: [
+        {
+          overall: 2,
+          round: 1,
+          seat: 2,
+          name: 'Jahmyr Gibbs',
+          position: 'RB',
+          nfl_team: 'DET',
+          matched: true,
+          mine: true,
+        },
+      ],
+      next_pick: 61,
+      my_upcoming_picks: [],
+      unmatched: [],
+      draft_id: null,
+      saved: false,
+      sheet: null,
+    }
+    const fetch = vi.fn(async (_input: string, _init?: RequestInit) => Response.json(board))
+    vi.stubGlobal('fetch', fetch)
+
+    render(<DraftHelper excluded={[]} />)
+    fireEvent.change(screen.getByLabelText('Underdog draft board'), {
+      target: { value: 'pasted board' },
+    })
+    fireEvent.change(screen.getByLabelText('My seat'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Read board' }))
+
+    expect(
+      await screen.findByText(
+        'All your picks are in on this board, so there’s nothing to suggest.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('My picks (one per line)')).toHaveValue('Jahmyr Gibbs')
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/best-ball/playoff/board'])
+  })
+
   it('shows your roster’s pod win chance now for a loaded draft', async () => {
     stubSuggestions(async () =>
       Response.json({ ...RESPONSE, simulation_runs: 2000, pod_opponents: 5, pod_win: 0.176 }),
