@@ -11,6 +11,7 @@ from fantasy_api.best_ball.suggestions import (
     BYE_OVER_CAP_DISCOUNT,
     CAN_WAIT_DISCOUNT,
     COMPLETE_BONUS,
+    COVERAGE_TARGET,
     DEFAULT_WEIGHTS,
     IDEAL_BONUS,
     NEW_TEAM_DISCOUNT,
@@ -945,3 +946,53 @@ def test_no_open_pair_bonus_when_neither_starting_qb_should_last() -> None:
     )
 
     assert by_name(suggestions)["Tee Higgins"].open_pair_bonus == 0
+
+
+def test_held_coverage_replaces_the_roster_count() -> None:
+    [smith] = suggest_picks(
+        Platform.DRAFTKINGS, ONE_AWAY, [SMITH], held_coverage={("KC", "PHI"): 0.3}
+    )
+
+    share = 1 - 0.3 / COVERAGE_TARGET
+    assert smith.combo == pytest.approx(((1 - 1 / 2) + COMPLETE_BONUS) * share)
+    assert smith.impacts[0].coverage == 0.3
+
+
+def test_a_combo_covered_to_the_target_adds_nothing() -> None:
+    [smith] = suggest_picks(
+        Platform.DRAFTKINGS,
+        ONE_AWAY,
+        [SMITH],
+        held_coverage={("KC", "PHI"): COVERAGE_TARGET},
+    )
+
+    assert smith.combo == 0
+    assert smith.impacts == []
+
+
+def test_a_combo_held_only_by_rosters_with_no_chance_is_fully_open() -> None:
+    [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH], held_coverage={})
+
+    assert smith.combo == pytest.approx((1 - 1 / 2) + COMPLETE_BONUS)
+
+
+def test_viability_scales_combo_credit_but_not_value() -> None:
+    weak = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH], viability=0.5)
+
+    assert weak[0].score == pytest.approx(0.5)
+
+
+def test_viability_scales_the_open_pair_bonus() -> None:
+    suggestions = suggest_picks(
+        Platform.UNDERDOG,
+        [ST_BROWN],
+        [HIGGINS, GOFF, BURROW],
+        later_pick=17,
+        current_pick=8,
+        held_coverage={},
+        viability=0.5,
+    )
+
+    assert by_name(suggestions)["Tee Higgins"].open_pair_bonus == pytest.approx(
+        OPEN_PAIR_BONUS * 0.5
+    )

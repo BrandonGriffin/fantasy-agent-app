@@ -39,6 +39,7 @@ from fantasy_api.best_ball.routes import (
     sheet_filler,
 )
 from fantasy_api.best_ball.seeding import SeasonOdds
+from fantasy_api.best_ball.suggestions import COVERAGE_TARGET
 from fantasy_api.cache import RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.main import create_app
@@ -188,7 +189,19 @@ def test_combos_returns_counts_gaps_and_rosters() -> None:
         response = client.get("/best-ball/playoff/combos", params={"exclude": excluded})
 
     assert response.status_code == 200
-    assert response.json() == {
+    body = response.json()
+    health = body.pop("health")
+    by_pair = {(h["main"], h["secondary"]): h for h in health}
+    assert {pair: h["rosters"] for pair, h in by_pair.items()} == {
+        ("DET", "KC"): 0,
+        ("KC", "DET"): 0,
+        ("PHI", "KC"): 1,
+        ("KC", "PHI"): 2,
+    }
+    assert by_pair["PHI", "KC"]["coverage"] == pytest.approx(1 / 6)
+    assert by_pair["KC", "PHI"]["coverage"] == pytest.approx(1 - (5 / 6) ** 2)
+    assert [h["thin"] for h in health] == sorted((h["thin"] for h in health), reverse=True)
+    assert body == {
         "fetched_at": "2026-12-01T18:00:00Z",
         "excluded": excluded,
         "combos": [
@@ -369,19 +382,22 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
                 "value": 1.5,
                 "super_bowl_odds": None,
                 "open": False,
+                "coverage": 0.0,
             }
         ],
     }
 
 
-def test_suggestions_value_pairs_existing_rosters_already_have_less() -> None:
+def test_suggestions_value_pairs_by_how_open_your_rosters_leave_them() -> None:
     with client_with_sheet(FakeSheet([roster(KC_PHI, "1")])) as client:
         body = client.post(
             "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": ONE_AWAY}
         ).json()
 
     [smith] = [s for s in body["suggestions"] if s["name"] == "DeVonta Smith"]
-    assert smith["combo"] == 0.75
+    open_share = 1 - (1 / 6) / COVERAGE_TARGET
+    assert smith["combo"] == pytest.approx(1.5 * open_share)
+    assert smith["impacts"][0]["coverage"] == pytest.approx(1 / 6)
     assert smith["impacts"][0]["rosters"] == 1
 
 
@@ -1643,3 +1659,14 @@ def test_prices_compare_each_player_on_both_sites_with_your_exposure() -> None:
     assert kelce["ud_exposure"] == 0
     assert kelce["capped"] is False
     assert {team["nfl_team"] for team in body["teams"]} == {"KC", "PHI"}
+
+
+def test_a_roster_below_an_even_share_of_its_pod_gets_less_combo_credit() -> None:
+    with client_with_sheet(FakeSheet([])) as client:
+        body = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "DraftKings", "picks": ONE_AWAY, "pod_win": 1 / 12},
+        ).json()
+
+    [smith] = [s for s in body["suggestions"] if s["name"] == "DeVonta Smith"]
+    assert smith["score"] == pytest.approx(0.5)

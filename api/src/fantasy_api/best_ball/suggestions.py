@@ -9,7 +9,14 @@ Only combos between teams on the roster (counting the player being scored) count
 only those whose main QB is on the roster or is the player being scored: a roster builds
 one or two stacks, not one for every team the player's team could meet. Each combo's value
 is divided by 1 + the number of existing rosters that already have it (for the ideal bonus,
-rosters that already have it with both QBs), so gaps in the portfolio count most.
+rosters that already have it with both QBs), so gaps in the portfolio count most. When the
+coverage of held combos is given (see combo_health), a combo's value and complete bonus are
+instead multiplied by its open share, 1 - coverage / coverage_target, floored at 0: a combo
+held by rosters likely to advance counts as done, one held only by long shots stays open.
+
+A roster's viability, its chance to advance relative to an even share of its pod (at most
+1), multiplies its combo score and open-pair bonus: completing combos on a roster that's
+unlikely to advance adds little.
 
 A combo between two rostered teams with neither team's QB on the roster yet is an open pair.
 A non-QB from one of them gets the pair's better direction, multiplied by the open-pair
@@ -92,6 +99,7 @@ BYE_OVER_CAP_DISCOUNT = 0.8
 OPEN_PAIR_DISCOUNT = 0.5
 OPEN_PAIR_QB_ODDS = 0.5
 OPEN_PAIR_BONUS = 0.3
+COVERAGE_TARGET = 0.6
 COMBO_FLOOR = 0.05
 
 _STARTERS = frozenset({"QB", "RB", "WR", "TE", RECEIVER})
@@ -113,6 +121,7 @@ class PairImpact:
     value: float
     super_bowl_odds: float | None = None  # odds the two teams meet in the Super Bowl
     open: bool = False  # neither team's QB is on the roster yet; valued at the open-pair factor
+    coverage: float | None = None  # chance a roster that has it advances; None when not given
 
 
 @dataclass(frozen=True)
@@ -165,6 +174,7 @@ class ScoreWeights:
     open_pair_qb_odds: float = OPEN_PAIR_QB_ODDS
     open_pair_bonus: float = OPEN_PAIR_BONUS
     combo_floor: float = COMBO_FLOOR
+    coverage_target: float = COVERAGE_TARGET
 
 
 DEFAULT_WEIGHTS = ScoreWeights()
@@ -341,6 +351,8 @@ def suggest_picks(
     current_pick: int = 1,
     spread: AdpSpread = DEFAULT_SPREAD,
     taken: Iterable[PlayerInfo] = (),
+    held_coverage: Mapping[tuple[str, str], float] | None = None,
+    viability: float = 1.0,
 ) -> list[Suggestion]:
     """Score each available player who can start for a non-excluded team, best first.
 
@@ -378,7 +390,15 @@ def suggest_picks(
         for main, secondary in _touched_pairs(candidate, positions, playable, held):
             impact = _weighted(
                 _impact(
-                    candidate, main, secondary, slots, positions, with_candidate, counts, weights
+                    candidate,
+                    main,
+                    secondary,
+                    slots,
+                    positions,
+                    with_candidate,
+                    counts,
+                    weights,
+                    held_coverage,
                 ),
                 super_bowl_odds,
                 matchup_weights,
@@ -398,6 +418,7 @@ def suggest_picks(
                             with_candidate,
                             counts,
                             weights,
+                            held_coverage,
                         ),
                         super_bowl_odds,
                         matchup_weights,
@@ -422,10 +443,10 @@ def suggest_picks(
             if later_pick is not None
             else None
         )
-        open_rosters = [impact.rosters for impact in impacts if impact.open]
-        open_bonus = weights.open_pair_bonus / (1 + min(open_rosters)) if open_rosters else 0.0
-        score = (combo / best_combo if best_combo > 0 else 0.0) + value_weight * value
-        score += open_bonus
+        open_shares = [_open_share(impact, weights) for impact in impacts if impact.open]
+        open_bonus = weights.open_pair_bonus * max(open_shares) * viability if open_shares else 0.0
+        combo_score = (combo / best_combo if best_combo > 0 else 0.0) * viability
+        score = combo_score + value_weight * value + open_bonus
         with_wild_card = wild_card_lineup(platform, [*roster, candidate], byes, excluded)
         wild_card_gain = with_wild_card.filled - wild_card.filled
         on_bye = candidate.nfl_team in byes
@@ -627,16 +648,19 @@ def _impact(
     after: dict[str, Counter[str]],
     counts: dict[tuple[str, str], ComboCount],
     weights: ScoreWeights,
+    held_coverage: Mapping[tuple[str, str], float] | None = None,
 ) -> PairImpact:
     need_before = unfilled_slots(slots, pair_positions(before, main, secondary))
     need_after = unfilled_slots(slots, pair_positions(after, main, secondary))
     existing = counts.get((main, secondary))
     rosters = existing.rosters if existing else 0
     ideal_rosters = existing.ideal if existing else 0
+    covered = held_coverage.get((main, secondary), 0.0) if held_coverage is not None else None
+    share = _share(covered, weights.coverage_target) if covered is not None else 1 / (1 + rosters)
 
-    value = (_closeness(need_after) - _closeness(need_before)) / (1 + rosters)
+    value = (_closeness(need_after) - _closeness(need_before)) * share
     if need_after == 0 and need_before > 0:
-        value += weights.complete_bonus / (1 + rosters)
+        value += weights.complete_bonus * share
 
     ideal = (
         candidate.position == "QB"
@@ -655,7 +679,19 @@ def _impact(
         need_after=need_after,
         ideal=ideal,
         value=value,
+        coverage=covered,
     )
+
+
+def _share(covered: float, target: float) -> float:
+    """How open a held combo still is: 1 with no coverage, 0 at the target or above."""
+    return max(0.0, 1 - covered / target) if target > 0 else float(covered == 0)
+
+
+def _open_share(impact: PairImpact, weights: ScoreWeights) -> float:
+    if impact.coverage is not None:
+        return _share(impact.coverage, weights.coverage_target)
+    return 1 / (1 + impact.rosters)
 
 
 def _closeness(need: int) -> float:

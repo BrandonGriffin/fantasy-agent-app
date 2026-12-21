@@ -139,6 +139,44 @@ describe('PlayoffDrafts', () => {
     expect(screen.getByLabelText('PHI QB with KC: 1 roster')).not.toHaveTextContent('★')
   })
 
+  it('lists the thinnest combos with their coverage', async () => {
+    stubApi(
+      combosApi({
+        ...COMBOS,
+        health: [
+          {
+            main: 'KC',
+            secondary: 'DET',
+            rosters: 0,
+            best: null,
+            coverage: 0,
+            super_bowl_odds: 0.05,
+            thin: 2,
+          },
+          {
+            main: 'KC',
+            secondary: 'PHI',
+            rosters: 2,
+            best: 0.3,
+            coverage: 0.51,
+            super_bowl_odds: 0.08,
+            thin: 1.5,
+          },
+        ],
+      }),
+    )
+
+    render(<PlayoffDrafts />)
+
+    const table = await screen.findByRole('table', { name: 'Thinnest combos' })
+    const [, first, second] = within(table).getAllByRole('row')
+    expect(first).toHaveTextContent('KC QB + DET')
+    expect(first).toHaveTextContent('–')
+    expect(second).toHaveTextContent('KC QB + PHI')
+    expect(second).toHaveTextContent('30%')
+    expect(second).toHaveTextContent('51%')
+  })
+
   it('marks combos no roster has as gaps', async () => {
     stubApi(combosApi())
 

@@ -9,7 +9,7 @@ import PositionLimits from './PositionLimits'
 import PlayoffOdds, { type Adjustments, type OddsToggles, type TeamStatus } from './PlayoffOdds'
 import { stackTeams } from './roster'
 import { AFC, NFC } from './teams'
-import type { PlayoffCombos, PlayoffOdds as Odds } from './types'
+import type { ComboHealth, PlayoffCombos, PlayoffOdds as Odds } from './types'
 import './PlayoffDrafts.css'
 
 const EXCLUDED_KEY = 'playoff-excluded-teams'
@@ -127,6 +127,47 @@ function BiggestGaps({ gaps }: BiggestGapsProps) {
         </ol>
       )}
     </aside>
+  )
+}
+
+const HEALTH_SHOWN = 12
+
+interface ComboHealthTableProps {
+  health: readonly ComboHealth[]
+}
+
+function ComboHealthTable({ health }: ComboHealthTableProps) {
+  const thinnest = health.slice(0, HEALTH_SHOWN)
+  return (
+    <section className="combo-health">
+      <h4 id="combo-health-heading">Thinnest combos</h4>
+      <p className="playoff-muted">
+        Likely Super Bowls least sure to survive Wild Card week: coverage is the chance at least one
+        of your rosters with the combo advances from its pod.
+      </p>
+      <table aria-labelledby="combo-health-heading">
+        <thead>
+          <tr>
+            <th scope="col">Combo</th>
+            <th scope="col">SB odds</th>
+            <th scope="col">Rosters</th>
+            <th scope="col">Best</th>
+            <th scope="col">Coverage</th>
+          </tr>
+        </thead>
+        <tbody>
+          {thinnest.map((combo) => (
+            <tr key={`${combo.main}-${combo.secondary}`}>
+              <th scope="row">{`${combo.main} QB + ${combo.secondary}`}</th>
+              <td>{combo.super_bowl_odds == null ? '–' : oddsPercent(combo.super_bowl_odds)}</td>
+              <td>{combo.rosters}</td>
+              <td>{combo.best == null ? '–' : `${Math.round(combo.best * 100)}%`}</td>
+              <td>{`${Math.round(combo.coverage * 100)}%`}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   )
 }
 
@@ -341,6 +382,9 @@ function PlayoffDrafts() {
                 />
                 {odds && <BiggestGaps gaps={gaps} />}
               </div>
+              {load.data.health && load.data.health.length > 0 && (
+                <ComboHealthTable health={load.data.health} />
+              )}
               <p className="playoff-muted">
                 {[
                   'Green is rosters you have, darker for more. Red is a gap',
