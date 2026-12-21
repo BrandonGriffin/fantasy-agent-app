@@ -11,10 +11,17 @@ one or two stacks, not one for every team the player's team could meet. Each com
 is divided by 1 + the number of existing rosters that already have it (for the ideal bonus,
 rosters that already have it with both QBs), so gaps in the portfolio count most.
 
+A combo between two rostered teams with neither team's QB on the roster yet is an open pair.
+A non-QB from one of them gets the pair's better direction, multiplied by the open-pair
+factor, but only when one of the two teams' starting QBs (the lowest-ADP QB) is still
+available and at least open_pair_qb_odds likely to be there at your later pick: a pair whose
+QBs you won't get isn't worth building toward.
+
 A player's combo total is his best COMBOS_COUNTED combos, and his combo score is that total
-relative to the best total of any available player, from 0 to 1. On top of it, his ADP
-value (relative to the best available player) counts value_weight times, so strong players
-at their price rank well without a combo.
+relative to the best total of any available player, or to COMBO_FLOOR if that is larger, so
+the small steps every combo starts with don't count as a full combo early in a draft. On top
+of it, his ADP value (relative to the best available player) counts value_weight times, so
+strong players at their price rank well without a combo.
 
 Past FULL_TEAMMATES players from one team, each more from it has his score multiplied by
 the teammate factor once for every teammate over, so a stack doesn't grow without end.
@@ -80,6 +87,9 @@ CAN_WAIT_DISCOUNT = 0.5
 WILD_CARD_BONUS = 0.25
 BYE_CAP = 3
 BYE_OVER_CAP_DISCOUNT = 0.8
+OPEN_PAIR_DISCOUNT = 0.5
+OPEN_PAIR_QB_ODDS = 0.5
+COMBO_FLOOR = 0.05
 
 _STARTERS = frozenset({"QB", "RB", "WR", "TE", RECEIVER})
 FREE_AGENT = "FA"
@@ -99,6 +109,7 @@ class PairImpact:
     ideal: bool  # the player is the secondary QB for this complete combo
     value: float
     super_bowl_odds: float | None = None  # odds the two teams meet in the Super Bowl
+    open: bool = False  # neither team's QB is on the roster yet; valued at the open-pair factor
 
 
 @dataclass(frozen=True)
@@ -146,6 +157,9 @@ class ScoreWeights:
     bye_over_cap_factor: float = BYE_OVER_CAP_DISCOUNT
     teammate_factor: float = TEAMMATE_DISCOUNT
     new_team_factor: float = NEW_TEAM_DISCOUNT
+    open_pair_factor: float = OPEN_PAIR_DISCOUNT
+    open_pair_qb_odds: float = OPEN_PAIR_QB_ODDS
+    combo_floor: float = COMBO_FLOOR
 
 
 DEFAULT_WEIGHTS = ScoreWeights()
@@ -321,6 +335,7 @@ def suggest_picks(
     weights: ScoreWeights = DEFAULT_WEIGHTS,
     current_pick: int = 1,
     spread: AdpSpread = DEFAULT_SPREAD,
+    taken: Iterable[PlayerInfo] = (),
 ) -> list[Suggestion]:
     """Score each available player who can start for a non-excluded team, best first.
 
@@ -347,29 +362,53 @@ def suggest_picks(
     picks_left = draft_rounds(platform) - len(roster)
     held = Counter(player.nfl_team for player in roster)
     teams = len(held.keys() & (AFC | NFC))
+    gettable = _gettable_qb_teams(
+        roster, candidates, taken, later_pick, current_pick, spread, weights.open_pair_qb_odds
+    )
 
     scored = []
     for candidate in candidates:
         with_candidate = positions_by_team([*roster, candidate])
         impacts = []
         for main, secondary in _touched_pairs(candidate, positions, playable, held):
-            impact = _impact(
-                candidate, main, secondary, slots, positions, with_candidate, counts, weights
+            impact = _weighted(
+                _impact(
+                    candidate, main, secondary, slots, positions, with_candidate, counts, weights
+                ),
+                super_bowl_odds,
+                matchup_weights,
             )
-            if super_bowl_odds is not None:
-                matchup = _matchup(main, secondary)
-                impact = replace(
-                    impact,
-                    value=impact.value * matchup_weights.get(matchup, 1.0),
-                    super_bowl_odds=super_bowl_odds.get(matchup, 0.0),
-                )
+            if impact.value > 0:
+                impacts.append(impact)
+        for team, other in _open_pairs(candidate, positions, playable, held, gettable):
+            impact = max(
+                (
+                    _weighted(
+                        _impact(
+                            candidate,
+                            main,
+                            secondary,
+                            slots,
+                            positions,
+                            with_candidate,
+                            counts,
+                            weights,
+                        ),
+                        super_bowl_odds,
+                        matchup_weights,
+                    )
+                    for main, secondary in ((team, other), (other, team))
+                ),
+                key=lambda impact: impact.value,
+            )
+            impact = replace(impact, value=impact.value * weights.open_pair_factor, open=True)
             if impact.value > 0:
                 impacts.append(impact)
         impacts.sort(key=lambda impact: impact.value, reverse=True)
         combo = sum(impact.value for impact in impacts[:COMBOS_COUNTED])
         scored.append((candidate, impacts, combo))
 
-    best_combo = max((combo for _, _, combo in scored), default=0.0)
+    best_combo = max(max((combo for _, _, combo in scored), default=0.0), weights.combo_floor)
     suggestions = []
     for candidate, impacts, combo in scored:
         value = (candidate.value or 0.0) / best_value if best_value > 0 else 0.0
@@ -471,6 +510,72 @@ def with_overlap(
         )
     scored.sort(key=_rank)
     return scored
+
+
+def _weighted(
+    impact: PairImpact,
+    super_bowl_odds: Mapping[tuple[str, str], float] | None,
+    matchup_weights: Mapping[tuple[str, str], float],
+) -> PairImpact:
+    if super_bowl_odds is None:
+        return impact
+    matchup = _matchup(impact.main, impact.secondary)
+    return replace(
+        impact,
+        value=impact.value * matchup_weights.get(matchup, 1.0),
+        super_bowl_odds=super_bowl_odds.get(matchup, 0.0),
+    )
+
+
+def _gettable_qb_teams(
+    roster: Iterable[PlayerInfo],
+    available: Iterable[PlayerInfo],
+    taken: Iterable[PlayerInfo],
+    later_pick: int | None,
+    current_pick: int,
+    spread: AdpSpread,
+    min_odds: float,
+) -> frozenset[str]:
+    """Teams whose starting QB, the lowest-ADP QB on the roster, available or taken, is
+    available and at least min_odds likely to be there at the later pick."""
+    if later_pick is None:
+        return frozenset()
+    available = list(available)
+    still_open = {player.name for player in available}
+    starters: dict[str, PlayerInfo] = {}
+    for player in [*roster, *available, *taken]:
+        if player.position != "QB" or player.adp is None:
+            continue
+        current = starters.get(player.nfl_team)
+        if current is None or player.adp < (current.adp or 0.0):
+            starters[player.nfl_team] = player
+    return frozenset(
+        team
+        for team, starter in starters.items()
+        if starter.name in still_open
+        and availability(starter.adp, current_pick, later_pick, spread) >= min_odds
+    )
+
+
+def _open_pairs(
+    candidate: PlayerInfo,
+    positions: dict[str, Counter[str]],
+    playable: frozenset[str],
+    held: Counter[str],
+    gettable: Collection[str],
+) -> Iterable[tuple[str, str]]:
+    """Pairs of the candidate's team and a rostered team with no QB from either yet, where
+    one of their starting QBs is likely there at the later pick. Only for non-QBs."""
+    if candidate.position == "QB":
+        return
+    team = candidate.nfl_team
+    if positions[team]["QB"] > 0:
+        return
+    for other in sorted(opponents(team) & playable):
+        if held[other] == 0 or positions[other]["QB"] > 0:
+            continue
+        if team in gettable or other in gettable:
+            yield team, other
 
 
 def _matchup(main: str, secondary: str) -> tuple[str, str]:

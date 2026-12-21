@@ -367,6 +367,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
                 "ideal": False,
                 "value": 1.5,
                 "super_bowl_odds": None,
+                "open": False,
             }
         ],
     }
