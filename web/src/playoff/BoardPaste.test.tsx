@@ -160,4 +160,36 @@ describe('BoardPaste', () => {
     expect(screen.getByText('Saved for draft history')).toBeInTheDocument()
     expect(onLoad).toHaveBeenCalled()
   })
+
+  it('reads the board as soon as you paste it, replacing what was in the box', async () => {
+    const fetch = stubFetch(async () => Response.json(BOARD))
+    const onLoad = vi.fn()
+
+    render(<BoardPaste onLoad={onLoad} />)
+    paste('an older board')
+    fireEvent.paste(screen.getByLabelText('Underdog draft board'), {
+      clipboardData: { getData: () => 'the new board' },
+    })
+
+    expect(
+      await screen.findByText('2 picks read from 6 teams · next pick 3 · all matched'),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Underdog draft board')).toHaveValue('the new board')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({
+      text: 'the new board',
+    })
+    expect(onLoad).toHaveBeenCalledWith(BOARD, { seat: 1, advancing: 1 })
+  })
+
+  it('leaves a blank paste alone', () => {
+    const fetch = stubFetch(async () => Response.json(BOARD))
+
+    render(<BoardPaste onLoad={vi.fn()} />)
+    fireEvent.paste(screen.getByLabelText('Underdog draft board'), {
+      clipboardData: { getData: () => '  ' },
+    })
+
+    expect(fetch).not.toHaveBeenCalled()
+  })
 })
