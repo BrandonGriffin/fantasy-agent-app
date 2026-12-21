@@ -1,4 +1,5 @@
 import type {
+  BoardResponse,
   DraftHistory,
   DraftSpeed,
   DraftsResponse,
@@ -83,6 +84,15 @@ export async function fetchSuggestions(body: SuggestionsRequest): Promise<Sugges
     body: JSON.stringify(body),
   })
   return (await response.json()) as SuggestionsResponse
+}
+
+export async function readBoard(text: string, seat: number): Promise<BoardResponse> {
+  const response = await request('/best-ball/playoff/board', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, seat }),
+  })
+  return (await response.json()) as BoardResponse
 }
 
 export async function fetchMyDrafts(): Promise<DraftsResponse> {

@@ -38,9 +38,10 @@ Each candidate also gets his tail points: how much he raises the average of the 
 best TAIL_SHARE of playoff totals, the runs that win tournaments. A player whose big weeks
 land when the roster's do adds more there than on average; a steady one adds about the same.
 
-With the other rosters in your pod (pod), each candidate also gets his pod win chance: the
-share of runs in which his finished roster's Wild Card week lineup outscores every other
-roster's in the same run, ties split. Players on bye teams score nothing that week.
+With the other rosters in your pod (pod), each candidate also gets his pod chance: the
+share of runs in which his finished roster's Wild Card week lineup is among the pod's
+advancing top scorers in the same run, ties split. With one advancing, as in DraftKings'
+pods, that's the chance to win the pod. Players on bye teams score nothing that week.
 
 Every candidate is scored against the same runs and the same point draws (common random
 numbers), so the gap between two candidates comes from the players rather than luck in
@@ -136,8 +137,8 @@ class PlayerSim:
     recent: RecentForm | None = None  # his last few games; None for ADP alone
     ruled_out: bool = False  # counted out of the playoffs for his injury
     future: tuple[FuturePick, ...] = ()  # the later picks simulated with him
-    pod_win: float | None = None  # chance his roster wins the pod in Wild Card week
-    pod_shares: tuple[float, ...] = ()  # each other pod roster's chance to win it, in pod order
+    pod_win: float | None = None  # chance his roster advances from the pod in Wild Card week
+    pod_shares: tuple[float, ...] = ()  # each other pod roster's chance to, in pod order
     tail_points: float = 0.0  # what he adds to the roster's best TAIL_SHARE of playoff totals
 
 
@@ -295,12 +296,14 @@ def simulate_picks(
     fills: Sequence[Fill] | None = None,
     base_fills: Sequence[Fill] | None = None,
     pods: Sequence[Pod] | None = None,
+    advancing: int = 1,
 ) -> list[PlayerSim]:
     """What each candidate would add to the roster's best-ball lineups, in candidate order.
 
     With fills, each candidate's roster is finished with his fill and compared with the
     roster finished with his base fill, the later picks made without him. With pods, the
-    other rosters each candidate's finished roster would face in Wild Card week.
+    other rosters each candidate's finished roster would face in Wild Card week, with
+    `advancing` of the pod going through.
     """
     fills = fills if fills is not None else [()] * len(candidates)
     base_fills = base_fills if base_fills is not None else [()] * len(candidates)
@@ -362,7 +365,7 @@ def simulate_picks(
         counted = used[:, :, -1] & plays[:, :, column] & scored[column]
         shares: tuple[float, ...] = ()
         if pods is not None and pods[offset]:
-            shares = _win_shares([totals[:, 0], *map(wild_card_week, pods[offset])])
+            shares = _win_shares([totals[:, 0], *map(wild_card_week, pods[offset])], advancing)
         results.append(
             PlayerSim(
                 points=float((playoff - baseline).mean()),
@@ -383,11 +386,14 @@ def simulate_picks(
     return results
 
 
-def _win_shares(weeks: Sequence[npt.NDArray[np.float64]]) -> tuple[float, ...]:
-    """Each roster's chance to score the most in a run, ties split among the tied."""
+def _win_shares(weeks: Sequence[npt.NDArray[np.float64]], advancing: int = 1) -> tuple[float, ...]:
+    """Each roster's chance to finish in the top `advancing` in a run, spots at the cut
+    split among the tied."""
     scores = np.vstack(weeks)
-    winners = scores == scores.max(axis=0)
-    return tuple(float(share) for share in (winners / winners.sum(axis=0)).mean(axis=1))
+    ahead = (scores[None, :, :] > scores[:, None, :]).sum(axis=1)
+    tied = (scores[None, :, :] == scores[:, None, :]).sum(axis=1)
+    shares = np.clip((advancing - ahead) / tied, 0.0, 1.0)
+    return tuple(float(share) for share in shares.mean(axis=1))
 
 
 def _tail_mean(totals: npt.NDArray[np.float64]) -> float:

@@ -468,6 +468,74 @@ describe('DraftHelper', () => {
     )
   })
 
+  it('fills an Underdog draft from a pasted board and simulates its pod', async () => {
+    const board = {
+      teams: 6,
+      picks: [
+        {
+          overall: 1,
+          round: 1,
+          seat: 1,
+          name: 'Christian McCaffrey',
+          position: 'RB',
+          nfl_team: 'SF',
+          matched: true,
+          mine: false,
+        },
+        {
+          overall: 2,
+          round: 1,
+          seat: 2,
+          name: 'Jahmyr Gibbs',
+          position: 'RB',
+          nfl_team: 'DET',
+          matched: true,
+          mine: true,
+        },
+      ],
+      next_pick: 11,
+      my_upcoming_picks: [11, 14, 23],
+      unmatched: [],
+    }
+    const fetch = vi.fn(async (input: string, _init?: RequestInit) =>
+      input === '/best-ball/playoff/board'
+        ? Response.json(board)
+        : Response.json({ ...RESPONSE, simulation_runs: 2000, pod_opponents: 5, pod_win: 0.42 }),
+    )
+    vi.stubGlobal('fetch', fetch)
+
+    render(<DraftHelper excluded={[]} />)
+    fireEvent.change(screen.getByLabelText('Site'), { target: { value: 'Underdog' } })
+    fireEvent.change(screen.getByLabelText('Underdog draft board'), {
+      target: { value: 'pasted board' },
+    })
+    fireEvent.change(screen.getByLabelText('My seat'), { target: { value: '2' } })
+    fireEvent.change(screen.getByLabelText('Teams advancing'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Read board' }))
+
+    expect(
+      await screen.findByText(
+        'Your pod top-2 chance now: 42.0%, with your later picks as simulated (an even share is 33.3%)',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Picks filled from the Underdog board/)).toBeInTheDocument()
+    expect(screen.getByLabelText('My picks (one per line)')).toHaveValue('Jahmyr Gibbs')
+    const [, init] = fetch.mock.calls[1]
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      platform: 'Underdog',
+      picks: ['Jahmyr Gibbs'],
+      taken: ['Christian McCaffrey'],
+      later_pick: 14,
+      upcoming_picks: [14, 23],
+      board: [
+        { overall: 1, name: 'Christian McCaffrey', mine: false },
+        { overall: 2, name: 'Jahmyr Gibbs', mine: true },
+      ],
+      pod_size: 6,
+      advancing: 2,
+    })
+  })
+
   it('shows your roster’s pod win chance now for a loaded draft', async () => {
     stubSuggestions(async () =>
       Response.json({ ...RESPONSE, simulation_runs: 2000, pod_opponents: 5, pod_win: 0.176 }),

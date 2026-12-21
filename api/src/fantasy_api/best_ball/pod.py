@@ -2,10 +2,12 @@
 
 A DraftKings playoff contest drafts in pods of POD_SIZE, in snake order. Only Wild Card week
 scores the pod, and its top roster advances; later rounds are against other pods' winners.
+Underdog's pods can be other sizes and can advance more than one roster.
 
-Each opponent's picks so far come from the last load of the draft, and each pick's slot from
-its overall number. The rest of their picks, in snake order, go to the earliest ADP still on
-the board that keeps them within the position limits, which is about how the field drafts.
+Each opponent's picks so far come from the last load of a DraftKings draft or a pasted
+Underdog board, and each pick's slot from its overall number. The rest of their picks, in
+snake order, go to the earliest ADP still on the board that keeps them within the position
+limits, which is about how the field drafts.
 """
 
 from collections import Counter

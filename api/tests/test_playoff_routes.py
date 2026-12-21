@@ -1326,3 +1326,121 @@ def test_draft_history_shows_every_roster_in_the_pod() -> None:
     assert second["picks"][0]["name"] == "Jalen Hurts"
     assert pod[2]["drafter"] is None
     assert sum(roster["pod_win"] for roster in pod) == pytest.approx(1.0)
+
+
+UNDERDOG = {
+    normalize.player_name(name): PlayerInfo(name=name, position=position, nfl_team=team, adp=adp)
+    for name, position, team, adp in [
+        ("Christian McCaffrey", "RB", "SF", 1.0),
+        ("Jahmyr Gibbs", "RB", "DET", 2.0),
+        ("Patrick Mahomes", "QB", "KC", 3.0),
+        ("Travis Kelce", "W/T", "KC", 4.0),
+        ("Xavier Worthy", "W/T", "KC", 5.0),
+        ("Saquon Barkley", "RB", "PHI", 6.0),
+        ("A.J. Brown", "W/T", "PHI", 7.0),
+        ("DeVonta Smith", "W/T", "PHI", 8.0),
+        ("Jalen Hurts", "QB", "PHI", 9.0),
+    ]
+}
+
+
+def underdog_block(shown: str, overall: int, position: str, team: str, pick: str) -> str:
+    return f"{shown}\n\n{overall}\n\n{position} - {team}\n\n{shown}\n{pick}"
+
+
+def underdog_sheet() -> FakeSheet:
+    sheet = FakeSheet([])
+    sheet.underdog = UNDERDOG
+    return sheet
+
+
+def test_a_pasted_board_comes_back_in_order_with_your_picks() -> None:
+    text = (FIXTURES / "underdog_board.txt").read_text()
+
+    with client_with_sheet(underdog_sheet()) as client:
+        body = client.post("/best-ball/playoff/board", json={"text": text, "seat": 2}).json()
+
+    assert body["teams"] == 6
+    assert body["next_pick"] == 49
+    assert [pick["overall"] for pick in body["picks"]] == list(range(1, 49))
+    assert body["picks"][0] == {
+        "overall": 1,
+        "round": 1,
+        "seat": 1,
+        "name": "Christian McCaffrey",
+        "position": "RB",
+        "nfl_team": "SF",
+        "matched": True,
+        "mine": False,
+    }
+    mine = [pick["overall"] for pick in body["picks"] if pick["mine"]]
+    assert mine == [snake_pick(number, 2) for number in range(1, 9)]
+    assert body["picks"][1]["name"] == "Jahmyr Gibbs"
+    assert body["my_upcoming_picks"] == [50, 59]
+    assert "G. Kittle" in body["unmatched"]
+    assert "C. McCaffrey" not in body["unmatched"]
+
+
+def test_a_board_without_a_seat_has_no_picks_of_yours() -> None:
+    text = underdog_block("C. McCaffrey", 1, "RB", "SF", "1.1")
+
+    with client_with_sheet(underdog_sheet()) as client:
+        body = client.post("/best-ball/playoff/board", json={"text": text}).json()
+
+    assert body["teams"] == 6
+    assert body["next_pick"] == 2
+    assert not body["picks"][0]["mine"]
+    assert body["my_upcoming_picks"] == []
+
+
+def test_a_paste_with_no_board_is_rejected() -> None:
+    with client_with_sheet(underdog_sheet()) as client:
+        response = client.post("/best-ball/playoff/board", json={"text": "QB\nRB\nW/T"})
+
+    assert response.status_code == 422
+    assert "No picks found" in response.json()["detail"]
+
+
+def test_a_seat_past_the_teams_on_the_board_is_rejected() -> None:
+    text = (FIXTURES / "underdog_board.txt").read_text()
+
+    with client_with_sheet(underdog_sheet()) as client:
+        response = client.post("/best-ball/playoff/board", json={"text": text, "seat": 7})
+
+    assert response.status_code == 422
+
+
+def test_an_underdog_board_simulates_the_pod_with_its_advancing_spots() -> None:
+    board = [
+        {"overall": 1, "name": "Patrick Mahomes", "mine": True},
+        {"overall": 2, "name": "Jalen Hurts", "mine": False},
+        {"overall": 3, "name": "Christian McCaffrey", "mine": False},
+    ]
+    request = {
+        "platform": "Underdog",
+        "picks": ["Patrick Mahomes"],
+        "taken": ["Jalen Hurts", "Christian McCaffrey"],
+        "simulation_weight": 1,
+        "board": board,
+        "pod_size": 6,
+    }
+
+    with client_with_sheet(underdog_sheet(), odds=kc_phi_favored) as client:
+        one = client.post("/best-ball/playoff/suggestions", json=request).json()
+        two = client.post("/best-ball/playoff/suggestions", json={**request, "advancing": 2}).json()
+        typed = client.post("/best-ball/playoff/suggestions", json={**request, "board": []}).json()
+
+    assert one["pod_opponents"] == 5
+    assert typed["pod_opponents"] == 0
+    assert typed["pod_win"] is None
+    assert 0 <= one["pod_win"] <= two["pod_win"] <= 1
+
+
+def test_advancing_has_to_be_fewer_than_the_pod() -> None:
+    with client_with_sheet(underdog_sheet()) as client:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={"platform": "Underdog", "picks": [], "pod_size": 6, "advancing": 6},
+        )
+
+    assert response.status_code == 422

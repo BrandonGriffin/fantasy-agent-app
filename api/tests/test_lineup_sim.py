@@ -458,3 +458,35 @@ def test_a_tie_is_split_among_the_rosters_tied_for_the_most() -> None:
 
     assert result.pod_win == pytest.approx(1 / 3)
     assert result.pod_shares == pytest.approx((1 / 3, 1 / 3))
+
+
+def test_with_two_advancing_second_place_goes_through_too() -> None:
+    samples = playoff_samples([run(*FOUR_ROUNDS)] * 20)
+    mine, best, worst = player("Mine", "RB"), player("Best", "RB"), player("Worst", "RB")
+    means = {mine: pts(20.0), best: pts(80.0), worst: pts(0.0)}
+    pods = [[[best], [worst]]]
+
+    [one] = simulate_picks(Platform.UNDERDOG, [], [mine], means, samples, 1, pods=pods)
+    [two] = simulate_picks(Platform.UNDERDOG, [], [mine], means, samples, 1, pods=pods, advancing=2)
+
+    assert one.pod_win is not None and one.pod_win < 0.5
+    assert two.pod_win == 1.0
+    assert two.pod_shares[1] == 0.0
+    assert two.pod_win + sum(two.pod_shares) == pytest.approx(2.0)
+
+
+def test_a_tie_at_the_cut_splits_the_spots_left() -> None:
+    samples = playoff_samples([run(*FOUR_ROUNDS)] * 10)
+    mine, tied, top = (
+        player("Benched", "WR", team=""),
+        player("Also Benched", "WR", team=""),
+        player("Starter", "RB"),
+    )
+    means = {mine: pts(10.0), tied: pts(10.0), top: pts(15.0)}
+
+    [result] = simulate_picks(
+        Platform.UNDERDOG, [], [mine], means, samples, 1, pods=[[[tied], [top]]], advancing=2
+    )
+
+    assert result.pod_win == pytest.approx(0.5)
+    assert result.pod_shares == pytest.approx((0.5, 1.0))
