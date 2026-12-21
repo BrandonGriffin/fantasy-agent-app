@@ -19,6 +19,14 @@ export interface SkippedBlock {
   reason: string
 }
 
+export interface ComboHealth extends Pair {
+  rosters: number
+  best: number | null
+  coverage: number
+  super_bowl_odds: number | null
+  thin: number
+}
+
 export interface PlayoffCombos {
   fetched_at: string
   excluded: string[]
@@ -26,6 +34,7 @@ export interface PlayoffCombos {
   gaps: Pair[]
   rosters: RosterCombos[]
   skipped: SkippedBlock[]
+  health?: ComboHealth[]
 }
 
 export type Platform = 'DraftKings' | 'Underdog'
@@ -133,6 +142,7 @@ export interface SuggestionsRequest {
   board?: BoardEntry[]
   pod_size?: number
   advancing?: number
+  pod_win?: number
 }
 
 export interface BoardEntry {
