@@ -1,4 +1,4 @@
-import { Fragment, useState, type FormEvent } from 'react'
+import { Fragment, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, fetchSuggestions } from './api'
 import BoardPaste, { type BoardSettings } from './BoardPaste'
 import { BONUS_SLIDERS, type Bonuses, bonusText, DEFAULT_BONUSES, loadBonuses } from './bonuses'
@@ -364,6 +364,46 @@ interface DraftHelperProps {
 
 const IGNORE = () => {}
 
+type SortKey = 'score' | 'adp' | 'lineup' | 'points' | 'pod' | 'own' | 'field' | 'mine'
+
+interface Sort {
+  key: SortKey
+  descending: boolean
+}
+
+const DEFAULT_SORT: Sort = { key: 'score', descending: true }
+
+function sortValue(suggestion: Suggestion, key: SortKey): number | null {
+  switch (key) {
+    case 'score':
+      return suggestion.score
+    case 'adp':
+      return suggestion.adp
+    case 'lineup':
+      return suggestion.simulation?.counted ?? null
+    case 'points':
+      return suggestion.simulation?.points ?? null
+    case 'pod':
+      return suggestion.simulation?.pod_win ?? null
+    case 'own':
+      return suggestion.ownership
+    case 'field':
+      return suggestion.field_ownership
+    case 'mine':
+      return suggestion.exposure
+  }
+}
+
+function sortSuggestions(suggestions: readonly Suggestion[], { key, descending }: Sort) {
+  if (key === DEFAULT_SORT.key && descending) return [...suggestions]
+  return [...suggestions].sort((one, other) => {
+    const a = sortValue(one, key)
+    const b = sortValue(other, key)
+    if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1
+    return descending ? b - a : a - b
+  })
+}
+
 function DraftHelper({
   excluded,
   byes = [],
@@ -373,6 +413,7 @@ function DraftHelper({
 }: DraftHelperProps) {
   const [draft, setDraft] = useState<Draft>(loadDraft)
   const [result, setResult] = useState<Result>({ status: 'idle' })
+  const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
   const [position, setPosition] = useState('All')
   const [open, setOpen] = useState<string | null>(null)
 
@@ -521,11 +562,32 @@ function DraftHelper({
   }
 
   const filter = FILTERS[draft.platform].includes(position) ? position : 'All'
-  const shown =
+  const filtered =
     result.status === 'loaded'
       ? result.data.suggestions.filter((suggestion) => matches(suggestion.position, filter))
       : []
-  const top = shown.find((suggestion) => suggestion.capped === null) ?? shown[0]
+  const top = filtered.find((suggestion) => suggestion.capped === null) ?? filtered[0]
+  const shown = sortSuggestions(filtered, sort)
+
+  function sortBy(key: SortKey) {
+    setSort((current) =>
+      current.key === key
+        ? { key, descending: !current.descending }
+        : { key, descending: key !== 'adp' },
+    )
+  }
+
+  function header(key: SortKey, label: ReactNode) {
+    const active = sort.key === key
+    return (
+      <th scope="col" aria-sort={active ? (sort.descending ? 'descending' : 'ascending') : 'none'}>
+        <button type="button" className="suggestion-sort" onClick={() => sortBy(key)}>
+          {label}
+          {active && (sort.descending ? ' ▼' : ' ▲')}
+        </button>
+      </th>
+    )
+  }
   const simulated = result.status === 'loaded' && result.data.simulation_runs !== null
   const podded = simulated && (result.data.pod_opponents ?? 0) > 0
   const columns = 7 + (simulated ? 2 : 0) + (podded ? 1 : 0)
@@ -802,22 +864,25 @@ function DraftHelper({
                     <tr>
                       <th scope="col">Player</th>
                       <th scope="col">Slot</th>
-                      <th scope="col">ADP</th>
-                      <th scope="col">Score</th>
+                      {header('adp', 'ADP')}
+                      {header('score', 'Score')}
                       {simulated && (
                         <>
-                          <th scope="col">
+                          {header(
+                            'lineup',
                             <abbr title="Share of playoff weeks he'd be in your lineup">
                               Lineup
-                            </abbr>
-                          </th>
-                          <th scope="col">
-                            <abbr title="Best-ball points he'd add over the playoffs">+Pts</abbr>
-                          </th>
+                            </abbr>,
+                          )}
+                          {header(
+                            'points',
+                            <abbr title="Best-ball points he'd add over the playoffs">+Pts</abbr>,
+                          )}
                         </>
                       )}
-                      {podded && (
-                        <th scope="col">
+                      {podded &&
+                        header(
+                          'pod',
                           <abbr
                             title={
                               advancingNow > 1
@@ -826,12 +891,11 @@ function DraftHelper({
                             }
                           >
                             Pod
-                          </abbr>
-                        </th>
-                      )}
-                      <th scope="col">DK own</th>
-                      <th scope="col">Field</th>
-                      <th scope="col">Mine</th>
+                          </abbr>,
+                        )}
+                      {header('own', 'DK own')}
+                      {header('field', 'Field')}
+                      {header('mine', 'Mine')}
                     </tr>
                   </thead>
                   <tbody>
