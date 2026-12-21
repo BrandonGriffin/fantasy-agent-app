@@ -246,6 +246,45 @@ class SuggestionsRequest(BaseModel):
         return self
 
 
+class PlayerPriceRow(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    name: str
+    position: str  # DraftKings', which tells WR from TE
+    nfl_team: str
+    dk_adp: float
+    ud_adp: float
+    dk_share: float  # the ADP's share of the draft, 0 to 1
+    ud_share: float
+    edge: float  # how much later than his position he goes on Underdog, as a share of the
+    # draft: positive is cheaper on Underdog, negative cheaper on DraftKings
+    dk_exposure: float  # your DraftKings rosters with him, 0 to 1
+    ud_exposure: float
+    capped: bool  # his ADP is in a draft's last round, where he's often not drafted at all,
+    # so his gap isn't a fair price
+
+
+class TeamPriceRow(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    nfl_team: str
+    players: int  # uncapped, with an ADP on both sites
+    edge: float  # the mean of its uncapped players' edges
+    dk_per_roster: float  # its players on your average DraftKings roster
+    ud_per_roster: float
+
+
+class SitePricesResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    fetched_at: datetime
+    players: list[PlayerPriceRow]  # cheapest on Underdog first
+    teams: list[TeamPriceRow]
+    position_gaps: dict[str, float]  # each position's median gap, Underdog less DraftKings
+    dk_rosters: int
+    ud_rosters: int
+
+
 class BoardRequest(BaseModel):
     text: str = Field(max_length=200_000, description="The draft board, copied from the page.")
     seat: int | None = Field(

@@ -70,13 +70,16 @@ from fantasy_api.best_ball.playoff import (
     BoardResponse,
     DraftHistoryEntry,
     DraftHistoryResponse,
+    PlayerPriceRow,
     PlayoffCombosResponse,
     PlayoffSheet,
     PlayoffSheetStatus,
     PodPick,
     PodRoster,
+    SitePricesResponse,
     SuggestionsRequest,
     SuggestionsResponse,
+    TeamPriceRow,
     score_weights,
 )
 from fantasy_api.best_ball.pod import (
@@ -88,6 +91,7 @@ from fantasy_api.best_ball.pod import (
     snake_slot,
 )
 from fantasy_api.best_ball.roster_fill import RosterFiller
+from fantasy_api.best_ball.site_prices import site_prices
 from fantasy_api.best_ball.suggestions import (
     PositionLimit,
     Suggestion,
@@ -532,6 +536,34 @@ async def playoff_board(
         draft_id=found_id,
         saved=saved,
         sheet=fill,
+    )
+
+
+@router.get("/playoff/prices")
+async def playoff_prices(
+    cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
+) -> SitePricesResponse:
+    """Each player with an ADP on both sites, and each team, priced on Underdog against
+    DraftKings beside your exposure on each. A player's edge is how much later he goes on
+    Underdog than his position does, as a share of the draft: positive is cheaper there,
+    negative cheaper on DraftKings."""
+    cached = await _read_playoff_sheet(cache.get)
+    sheet = cached.value
+    prices = site_prices(
+        sheet.players.get(Platform.DRAFTKINGS, {}),
+        sheet.players.get(Platform.UNDERDOG, {}),
+        sheet.rosters.teams,
+        sheet.player_key,
+        dk_picks=POD_SIZE * draft_rounds(Platform.DRAFTKINGS),
+        ud_picks=POD_SIZE * draft_rounds(Platform.UNDERDOG),
+    )
+    return SitePricesResponse(
+        fetched_at=cached.fetched_at,
+        players=[PlayerPriceRow(**vars(price)) for price in prices.players],
+        teams=[TeamPriceRow(**vars(price)) for price in prices.teams],
+        position_gaps=prices.position_gaps,
+        dk_rosters=prices.dk_rosters,
+        ud_rosters=prices.ud_rosters,
     )
 
 

@@ -327,3 +327,34 @@ export interface PlayoffOdds {
   teams: TeamOdds[]
   super_bowls: MatchupOdds[]
 }
+
+export interface PlayerPrice {
+  name: string
+  position: string
+  nfl_team: string
+  dk_adp: number
+  ud_adp: number
+  dk_share: number
+  ud_share: number
+  edge: number
+  dk_exposure: number
+  ud_exposure: number
+  capped: boolean
+}
+
+export interface TeamPrice {
+  nfl_team: string
+  players: number
+  edge: number
+  dk_per_roster: number
+  ud_per_roster: number
+}
+
+export interface SitePrices {
+  fetched_at: string
+  players: PlayerPrice[]
+  teams: TeamPrice[]
+  position_gaps: Record<string, number>
+  dk_rosters: number
+  ud_rosters: number
+}
