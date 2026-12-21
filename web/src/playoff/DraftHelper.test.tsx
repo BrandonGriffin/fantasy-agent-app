@@ -577,6 +577,49 @@ describe('DraftHelper', () => {
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/best-ball/playoff/board'])
   })
 
+  it('sorts the suggestions by a column and back, keeping the top pick marked', async () => {
+    const [smith, hurts] = RESPONSE.suggestions
+    const simulation = {
+      points: 12.34,
+      counted: 0.62,
+      games: 2.4,
+      per_game: 14.26,
+      season_games: 11,
+      injury_status: null,
+    }
+    stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        simulation_runs: 2000,
+        pod_opponents: 5,
+        suggestions: [
+          { ...smith, simulation: { ...simulation, pod_win: 0.31 } },
+          { ...hurts, simulation: { ...simulation, pod_win: 0.4 } },
+        ],
+      }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const names = () =>
+      within(table)
+        .getAllByRole('rowheader')
+        .map((cell) => within(cell).getAllByRole('button')[0].textContent)
+
+    expect(names()).toEqual(['DeVonta Smith', 'Jalen Hurts'])
+    fireEvent.click(within(table).getByRole('button', { name: /^Pod/ }))
+    expect(names()).toEqual(['Jalen Hurts', 'DeVonta Smith'])
+    expect(within(table).getByRole('columnheader', { name: /^Pod/ })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    )
+    fireEvent.click(within(table).getByRole('button', { name: /^Pod/ }))
+    expect(names()).toEqual(['DeVonta Smith', 'Jalen Hurts'])
+    expect(table.querySelector('.suggestion-top')).toHaveTextContent('DeVonta Smith')
+  })
+
   it('shows your roster’s pod win chance now for a loaded draft', async () => {
     stubSuggestions(async () =>
       Response.json({ ...RESPONSE, simulation_runs: 2000, pod_opponents: 5, pod_win: 0.176 }),
