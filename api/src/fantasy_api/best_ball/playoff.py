@@ -10,6 +10,7 @@ from fantasy_api import normalize
 from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
 from fantasy_api.best_ball.exposure import SuperBowlExposure
 from fantasy_api.best_ball.models import Platform
+from fantasy_api.best_ball.pod import POD_SIZE
 from fantasy_api.best_ball.suggestions import (
     BYE_OVER_CAP_DISCOUNT,
     CAN_WAIT_DISCOUNT,
@@ -76,6 +77,14 @@ class PositionLimitBody(BaseModel):
         if self.min > self.max:
             raise ValueError("min can't be more than max")
         return self
+
+
+class BoardEntry(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    overall: int = Field(ge=1)
+    name: str
+    mine: bool
 
 
 class SuggestionsRequest(BaseModel):
@@ -172,9 +181,10 @@ class SuggestionsRequest(BaseModel):
         default=1.0,
         ge=0,
         le=10,
-        description="How much the chance of winning your pod in Wild Card week counts, relative "
-        "to the best chance any simulated player gives, for a DraftKings draft loaded with its "
-        "contest_key. 0 leaves it out of the score.",
+        description="How much the chance of advancing from your pod in Wild Card week counts, "
+        "relative to the best chance any simulated player gives, for a DraftKings draft loaded "
+        "with its contest_key or an Underdog draft sent with its board. 0 leaves it out of the "
+        "score.",
     )
     ceiling_weight: float = Field(
         default=1.0,
@@ -209,6 +219,64 @@ class SuggestionsRequest(BaseModel):
         description="The DraftKings draft the picks were loaded from, saved with the "
         "suggestion log so it can be matched to the pick made.",
     )
+    board: list[BoardEntry] = Field(
+        default=[],
+        max_length=400,
+        description="Every pick made in an Underdog draft, from a pasted draft board; the "
+        "simulation finishes the other rosters in the pod from it for pod chances.",
+    )
+    pod_size: int = Field(
+        default=POD_SIZE,
+        ge=2,
+        le=20,
+        description="Rosters in the pod the board is from, yours included.",
+    )
+    advancing: int = Field(
+        default=1,
+        ge=1,
+        le=19,
+        description="Rosters that advance from the pod. The pod chance is the chance of "
+        "finishing in that many in Wild Card week, ties split.",
+    )
+
+    @model_validator(mode="after")
+    def advancing_under_pod_size(self) -> SuggestionsRequest:
+        if self.advancing >= self.pod_size:
+            raise ValueError("advancing must be fewer than the pod size")
+        return self
+
+
+class BoardRequest(BaseModel):
+    text: str = Field(max_length=200_000, description="The draft board, copied from the page.")
+    seat: int | None = Field(
+        default=None,
+        ge=1,
+        le=20,
+        description="Your draft slot, 1 for the first pick; picks from it are yours.",
+    )
+
+
+class BoardPick(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    overall: int
+    round: int
+    seat: int
+    name: str  # the ADP tab's name; as the board shows it when unmatched
+    position: str
+    nfl_team: str
+    matched: bool
+    mine: bool
+
+
+class BoardResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    teams: int  # rosters in the pod
+    picks: list[BoardPick]  # by overall number
+    next_pick: int  # the pick on the clock, or the one after the last pick read
+    my_upcoming_picks: list[int]  # yours from next_pick on; empty without a seat
+    unmatched: list[str]  # picks not found on the ADP tab, as the board shows them
 
 
 def score_weights(body: SuggestionsRequest) -> ScoreWeights:

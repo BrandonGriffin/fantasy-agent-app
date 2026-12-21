@@ -1,10 +1,13 @@
 import { Fragment, useState, type FormEvent } from 'react'
 import { ApiError, fetchSuggestions } from './api'
+import BoardPaste, { type BoardSettings } from './BoardPaste'
 import { BONUS_SLIDERS, type Bonuses, bonusText, DEFAULT_BONUSES, loadBonuses } from './bonuses'
 import { DEFAULT_LIMITS, type PlatformLimits, POSITIONS, RECEIVER } from './limits'
 import LiveDraftPicker from './LiveDraftPicker'
 import MyTeam from './MyTeam'
 import type {
+  BoardEntry,
+  BoardResponse,
   LiveDraftResponse,
   PairImpact,
   Platform,
@@ -39,6 +42,10 @@ interface Draft {
   picks: string
   taken: string
   fromDraftKings: boolean
+  fromBoard: boolean
+  board: BoardEntry[]
+  podSize: number
+  advancing: number
   contestKey: string
   upcomingPicks: number[]
   valueWeight: number
@@ -56,6 +63,10 @@ const EMPTY_DRAFT: Draft = {
   picks: '',
   taken: '',
   fromDraftKings: false,
+  fromBoard: false,
+  board: [],
+  podSize: 6,
+  advancing: 1,
   contestKey: '',
   upcomingPicks: [],
   valueWeight: DEFAULT_VALUE_WEIGHT,
@@ -92,6 +103,10 @@ function loadDraft(): Draft {
       picks,
       taken,
       fromDraftKings,
+      fromBoard,
+      board,
+      podSize,
+      advancing,
       contestKey,
       upcomingPicks,
       valueWeight,
@@ -109,6 +124,11 @@ function loadDraft(): Draft {
       picks: typeof picks === 'string' ? picks : '',
       taken: typeof taken === 'string' ? taken : '',
       fromDraftKings: fromDraftKings === true,
+      fromBoard: fromBoard === true,
+      board: Array.isArray(board) ? board.filter(isBoardEntry) : [],
+      podSize: Number.isInteger(podSize) && (podSize as number) >= 2 ? (podSize as number) : 6,
+      advancing:
+        Number.isInteger(advancing) && (advancing as number) >= 1 ? (advancing as number) : 1,
       contestKey: typeof contestKey === 'string' ? contestKey : '',
       upcomingPicks: Array.isArray(upcomingPicks)
         ? upcomingPicks.filter((pick): pick is number => Number.isInteger(pick) && pick > 0)
@@ -146,6 +166,12 @@ function loadDraft(): Draft {
   } catch {
     return EMPTY_DRAFT
   }
+}
+
+function isBoardEntry(entry: unknown): entry is BoardEntry {
+  if (typeof entry !== 'object' || entry === null) return false
+  const { overall, name, mine } = entry as Record<string, unknown>
+  return Number.isInteger(overall) && typeof name === 'string' && typeof mine === 'boolean'
 }
 
 function saveDraft(draft: Draft) {
@@ -233,9 +259,14 @@ function simulationReason(simulation: PlayerSim): string {
   ].join(' · ')
 }
 
-function podReason({ pod_win }: PlayerSim, opponents: number): string | null {
+function podReason({ pod_win }: PlayerSim, opponents: number, advancing: number): string | null {
   if (pod_win == null) return null
-  return `Wins your pod in ${percent(pod_win)} of Wild Card weeks against the other ${opponents} rosters`
+  const finish = advancing > 1 ? `Finishes top ${advancing} in your pod` : 'Wins your pod'
+  return `${finish} in ${percent(pod_win)} of Wild Card weeks against the other ${opponents} rosters`
+}
+
+function podChance(advancing: number): string {
+  return advancing > 1 ? `top-${advancing} chance` : 'win chance'
 }
 
 function ceilingReason({ points, tail_points }: PlayerSim): string | null {
@@ -379,8 +410,11 @@ function DraftHelper({
         ...(current.fromDraftKings && current.contestKey
           ? { contest_key: current.contestKey }
           : {}),
-        ...(current.fromDraftKings && current.upcomingPicks.length > 0
+        ...((current.fromDraftKings || current.fromBoard) && current.upcomingPicks.length > 0
           ? { upcoming_picks: current.upcomingPicks }
+          : {}),
+        ...(current.fromBoard && current.board.length > 0
+          ? { board: current.board, pod_size: current.podSize, advancing: current.advancing }
           : {}),
       })
       setResult({ status: 'loaded', data })
@@ -410,9 +444,39 @@ function DraftHelper({
       picks: names(true),
       taken: names(false),
       fromDraftKings: true,
+      fromBoard: false,
+      board: [],
       contestKey: contest_key,
       upcomingPicks: live.my_upcoming_picks.slice(1),
       laterPick: later === undefined ? '' : String(later),
+    }
+    setDraft(next)
+    saveDraft(next)
+    void runSuggestions(next)
+  }
+
+  function loadFromBoard(board: BoardResponse, { advancing }: BoardSettings) {
+    const names = (mine: boolean) =>
+      board.picks
+        .filter((pick) => pick.mine === mine)
+        .map((pick) => pick.name)
+        .join('\n')
+    const upcoming = board.my_upcoming_picks
+    const onTheClock = upcoming[0] === board.next_pick
+    const later = onTheClock ? upcoming.slice(1) : upcoming
+    const next: Draft = {
+      ...draft,
+      platform: 'Underdog',
+      picks: names(true),
+      taken: names(false),
+      fromDraftKings: false,
+      fromBoard: true,
+      board: board.picks.map(({ overall, name, mine }) => ({ overall, name, mine })),
+      podSize: board.teams,
+      advancing,
+      contestKey: '',
+      upcomingPicks: later,
+      laterPick: later[0] === undefined ? '' : String(later[0]),
     }
     setDraft(next)
     saveDraft(next)
@@ -428,7 +492,9 @@ function DraftHelper({
     const otherDrafts = result.status === 'loaded' ? (result.data.other_drafts ?? 0) : 0
     const overlap = overlapReason(suggestion, otherDrafts, draft.bonuses.overlapFactor)
     const opponents = result.status === 'loaded' ? (result.data.pod_opponents ?? 0) : 0
-    const pod = suggestion.simulation ? podReason(suggestion.simulation, opponents) : null
+    const pod = suggestion.simulation
+      ? podReason(suggestion.simulation, opponents, advancingNow)
+      : null
     const ceiling = suggestion.simulation ? ceilingReason(suggestion.simulation) : null
     return [
       ...(suggestion.capped ? [suggestion.capped] : []),
@@ -457,6 +523,7 @@ function DraftHelper({
   const simulated = result.status === 'loaded' && result.data.simulation_runs !== null
   const podded = simulated && (result.data.pod_opponents ?? 0) > 0
   const columns = 7 + (simulated ? 2 : 0) + (podded ? 1 : 0)
+  const advancingNow = draft.fromBoard ? draft.advancing : 1
 
   return (
     <section className="draft-helper" aria-labelledby="draft-helper-heading">
@@ -466,6 +533,19 @@ function DraftHelper({
       <div className="draft-layout">
         <div className="draft-side">
           <LiveDraftPicker onLoad={loadFromDraftKings} />
+          {draft.platform === 'Underdog' && <BoardPaste onLoad={loadFromBoard} />}
+          {draft.fromBoard && (
+            <p className="draft-helper-source">
+              Picks filled from the Underdog board.{' '}
+              <button
+                type="button"
+                className="button-link"
+                onClick={() => update({ fromBoard: false, board: [] })}
+              >
+                Edit by hand
+              </button>
+            </p>
+          )}
           {draft.fromDraftKings && (
             <p className="draft-helper-source">
               Picks filled from DraftKings.{' '}
@@ -479,12 +559,15 @@ function DraftHelper({
             </p>
           )}
           <form id={FORM_ID} className="draft-helper-form" onSubmit={suggest}>
-            <details className="draft-helper-section" open={!draft.fromDraftKings}>
+            <details
+              className="draft-helper-section"
+              open={!draft.fromDraftKings && !draft.fromBoard}
+            >
               <summary>Picks</summary>
               <label>
                 Site
                 <select
-                  disabled={draft.fromDraftKings}
+                  disabled={draft.fromDraftKings || draft.fromBoard}
                   value={draft.platform}
                   onChange={(event) => update({ platform: event.target.value as Platform })}
                 >
@@ -496,7 +579,7 @@ function DraftHelper({
                 My picks (one per line)
                 <textarea
                   rows={6}
-                  readOnly={draft.fromDraftKings}
+                  readOnly={draft.fromDraftKings || draft.fromBoard}
                   value={draft.picks}
                   onChange={(event) => update({ picks: event.target.value })}
                 />
@@ -505,7 +588,7 @@ function DraftHelper({
                 Taken by others (optional)
                 <textarea
                   rows={4}
-                  readOnly={draft.fromDraftKings}
+                  readOnly={draft.fromDraftKings || draft.fromBoard}
                   value={draft.taken}
                   onChange={(event) => update({ taken: event.target.value })}
                 />
@@ -683,7 +766,7 @@ function DraftHelper({
               )}
               {result.data.pod_win != null && (
                 <p className="draft-helper-pod">
-                  {`Your pod win chance now: ${(result.data.pod_win * 100).toFixed(1)}%, with your later picks as simulated (an even share is ${(100 / ((result.data.pod_opponents ?? 0) + 1)).toFixed(1)}%)`}
+                  {`Your pod ${podChance(advancingNow)} now: ${(result.data.pod_win * 100).toFixed(1)}%, with your later picks as simulated (an even share is ${((100 * advancingNow) / ((result.data.pod_opponents ?? 0) + 1)).toFixed(1)}%)`}
                 </p>
               )}
               {(result.data.other_drafts ?? 0) > 0 && result.data.super_bowl_exposure && (
@@ -724,7 +807,13 @@ function DraftHelper({
                       )}
                       {podded && (
                         <th scope="col">
-                          <abbr title="Chance your finished roster wins your pod in Wild Card week">
+                          <abbr
+                            title={
+                              advancingNow > 1
+                                ? `Chance your finished roster finishes top ${advancingNow} in your pod in Wild Card week`
+                                : 'Chance your finished roster wins your pod in Wild Card week'
+                            }
+                          >
                             Pod
                           </abbr>
                         </th>
@@ -831,7 +920,7 @@ function DraftHelper({
                       : 'Playoff odds unavailable, so lineups were not simulated.'
                     : null,
                   podded
-                    ? `Pod is how often your finished roster outscores the other ${result.data.pod_opponents} rosters in your draft in Wild Card week, their remaining picks filled by ADP; bye-team players score nothing that week.`
+                    ? `Pod is how often your finished roster ${advancingNow > 1 ? `finishes in the top ${advancingNow} of` : 'outscores the other'} ${advancingNow > 1 ? `the ${(result.data.pod_opponents ?? 0) + 1}` : result.data.pod_opponents} rosters in your draft in Wild Card week, their remaining picks filled by ADP; bye-team players score nothing that week.`
                     : null,
                   shown.some((suggestion) => suggestion.availability != null)
                     ? availabilitySource(result.data.availability_picks)

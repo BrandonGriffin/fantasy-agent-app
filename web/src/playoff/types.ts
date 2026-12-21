@@ -130,6 +130,34 @@ export interface SuggestionsRequest {
   ceiling_weight?: number
   overlap_factor?: number
   contest_key?: string
+  board?: BoardEntry[]
+  pod_size?: number
+  advancing?: number
+}
+
+export interface BoardEntry {
+  overall: number
+  name: string
+  mine: boolean
+}
+
+export interface BoardPick {
+  overall: number
+  round: number
+  seat: number
+  name: string
+  position: string
+  nfl_team: string
+  matched: boolean
+  mine: boolean
+}
+
+export interface BoardResponse {
+  teams: number
+  picks: BoardPick[]
+  next_pick: number
+  my_upcoming_picks: number[]
+  unmatched: string[]
 }
 
 export interface SuggestionsResponse {

@@ -1,0 +1,551 @@
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+
+userAvatar
+team1
+
+QB
+2
+RB
+2
+W/T
+4
+
+C. McCaffrey
+
+1
+
+RB - SF
+
+C. McCaffrey
+1.1
+
+G. Kittle
+
+12
+
+W/T - SF
+
+G. Kittle
+2.6
+
+M. Evans
+
+13
+
+W/T - SF
+
+M. Evans
+3.1
+
+J. Coleman
+
+24
+
+RB - DEN
+
+J. Coleman
+4.6
+
+Z. Charbonnet
+
+25
+
+RB - SEA
+
+Z. Charbonnet
+5.1
+
+B. Nix
+
+36
+
+QB - DEN
+
+B. Nix
+6.6
+
+J. Waddle
+
+37
+
+W/T - DEN
+
+J. Waddle
+7.1
+
+S. Darnold
+
+48
+
+QB - SEA
+
+S. Darnold
+8.6
+
+On the clock
+00:12
+
+9.1
+
+60
+
+10.6
+
+userAvatar
+team2
+
+QB
+2
+RB
+2
+W/T
+4
+
+J. Gibbs
+
+2
+
+RB - DET
+
+J. Gibbs
+1.2
+
+J. Smith-Njigba
+
+11
+
+W/T - SEA
+
+J. Smith-Njigba
+2.5
+
+J. Jefferson
+
+14
+
+W/T - MIN
+
+J. Jefferson
+3.2
+
+T. Hockenson
+
+23
+
+W/T - MIN
+
+T. Hockenson
+4.5
+
+B. Young
+
+26
+
+QB - CAR
+
+B. Young
+5.2
+
+T. Lawrence
+
+35
+
+QB - JAX
+
+T. Lawrence
+6.5
+
+J. Downs
+
+38
+
+W/T - KC
+
+J. Downs
+7.2
+
+J. Meyers
+
+47
+
+W/T - JAX
+
+J. Meyers
+8.5
+
+50
+
+9.2
+
+59
+
+10.5
+
+userAvatar
+team3
+
+QB
+2
+RB
+2
+W/T
+4
+
+K. Walker III
+
+3
+
+RB - KC
+
+K. Walker III
+1.3
+
+P. Mahomes
+
+10
+
+QB - KC
+
+P. Mahomes
+2.4
+
+C. Hubbard
+
+15
+
+RB - CAR
+
+C. Hubbard
+3.3
+
+T. Kelce
+
+22
+
+W/T - KC
+
+T. Kelce
+4.4
+
+T. McMillan
+
+27
+
+W/T - CAR
+
+T. McMillan
+5.3
+
+J. Goff
+
+34
+
+QB - DET
+
+J. Goff
+6.4
+
+R. Rice
+
+39
+
+W/T - KC
+
+R. Rice
+7.3
+
+A. Jones
+
+46
+
+RB - MIN
+
+A. Jones
+8.4
+
+51
+
+9.3
+
+58
+
+10.4
+
+userAvatar
+team4
+
+QB
+2
+RB
+2
+W/T
+4
+
+J. Allen
+
+4
+
+QB - BUF
+
+J. Allen
+1.4
+
+A. St. Brown
+
+9
+
+W/T - DET
+
+A. St. Brown
+2.3
+
+C. Williams
+
+16
+
+QB - CHI
+
+C. Williams
+3.4
+
+D. Moore
+
+21
+
+W/T - BUF
+
+D. Moore
+4.3
+
+C. Brown
+
+28
+
+RB - CIN
+
+C. Brown
+5.4
+
+P. Bryant
+
+33
+
+W/T - DEN
+
+P. Bryant
+6.3
+
+K. Monangai
+
+40
+
+RB - CHI
+
+K. Monangai
+7.4
+
+K. Allen
+
+45
+
+W/T - SF
+
+K. Allen
+8.3
+
+52
+
+9.4
+
+57
+
+10.3
+
+userAvatar
+team5
+
+QB
+2
+RB
+2
+W/T
+4
+
+J. Chase
+
+5
+
+W/T - CIN
+
+J. Chase
+1.5
+
+T. Higgins
+
+8
+
+W/T - CIN
+
+T. Higgins
+2.2
+
+J. Burrow
+
+17
+
+QB - CIN
+
+J. Burrow
+3.5
+
+D. Swift
+
+20
+
+RB - CHI
+
+D. Swift
+4.2
+
+R. Odunze
+
+29
+
+W/T - CHI
+
+R. Odunze
+5.5
+
+J. Williams
+
+32
+
+W/T - DET
+
+J. Williams
+6.2
+
+C. Loveland
+
+41
+
+W/T - CHI
+
+C. Loveland
+7.5
+
+M. Nabers
+
+44
+
+W/T - NYG
+
+M. Nabers
+8.2
+
+53
+
+9.5
+
+56
+
+10.2
+
+userAvatar
+team6
+
+QB
+2
+RB
+2
+W/T
+4
+
+J. Cook
+
+6
+
+RB - BUF
+
+J. Cook
+1.6
+
+B. Purdy
+
+7
+
+QB - SF
+
+B. Purdy
+2.1
+
+B. Tuten
+
+18
+
+RB - JAX
+
+B. Tuten
+3.6
+
+P. Washington
+
+19
+
+W/T - JAX
+
+P. Washington
+4.1
+
+L. Burden
+
+30
+
+W/T - CHI
+
+L. Burden
+5.6
+
+D. Samuel
+
+31
+
+W/T - SF
+
+D. Samuel
+6.1
+
+K. Cousins
+
+42
+
+QB - MIN
+
+K. Cousins
+7.6
+
+K. Shakir
+
+43
+
+W/T - BUF
+
+K. Shakir
+8.1
+
+54
+
+9.6
+
+55
+
+10.1

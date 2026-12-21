@@ -11,6 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Qu
 
 from fantasy_api.best_ball import combos
 from fantasy_api.best_ball.availability import DEFAULT_SPREAD, AdpSpread, fit_spread
+from fantasy_api.best_ball.board_paste import parse_board
 from fantasy_api.best_ball.draft_store import (
     DraftLoad,
     DraftStore,
@@ -63,6 +64,9 @@ from fantasy_api.best_ball.player_stats import (
     status_for,
 )
 from fantasy_api.best_ball.playoff import (
+    BoardPick,
+    BoardRequest,
+    BoardResponse,
     DraftHistoryEntry,
     DraftHistoryResponse,
     PlayoffCombosResponse,
@@ -421,6 +425,53 @@ async def refresh_playoff_sheet(
     )
 
 
+@router.post("/playoff/board")
+async def playoff_board(
+    body: BoardRequest,
+    cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
+) -> BoardResponse:
+    """The picks on a pasted Underdog draft board, in order and matched to the Underdog ADP
+    tab, with your picks to come when your seat is sent."""
+    sheet = (await _read_playoff_sheet(cache.get)).value
+    board = parse_board(body.text, sheet.players.get(Platform.UNDERDOG, {}).values())
+    if not board.picks:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "No picks found: copy the whole draft board from Underdog's draft page",
+        )
+    teams = board.teams or max(POD_SIZE, max(pick.overall for pick in board.picks))
+    if body.seat is not None and body.seat > teams:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"Seat {body.seat} is past the {teams} teams"
+        )
+    next_pick = board.on_the_clock or board.picks[-1].overall + 1
+    rounds = draft_rounds(Platform.UNDERDOG)
+    return BoardResponse(
+        teams=teams,
+        picks=[
+            BoardPick(
+                overall=pick.overall,
+                round=pick.round,
+                seat=snake_slot(pick.overall, teams),
+                name=pick.player.name if pick.player else pick.shown,
+                position=pick.position,
+                nfl_team=pick.nfl_team,
+                matched=pick.player is not None,
+                mine=snake_slot(pick.overall, teams) == body.seat,
+            )
+            for pick in board.picks
+        ],
+        next_pick=next_pick,
+        my_upcoming_picks=sorted(
+            overall
+            for round_number in range(1, rounds + 1)
+            if body.seat is not None
+            and (overall := snake_pick(round_number, body.seat, teams)) >= next_pick
+        ),
+        unmatched=[pick.shown for pick in board.picks if pick.player is None],
+    )
+
+
 @router.post("/playoff/suggestions")
 async def playoff_suggestions(
     body: SuggestionsRequest,
@@ -524,6 +575,7 @@ async def playoff_suggestions(
                 limits=limits,
             ),
             opponents,
+            advancing=body.advancing,
         )
         pod_win = pod.win if pod else None
         ranked = with_simulation(
@@ -626,6 +678,7 @@ def _simulate(
     opponents: list[Opponent],
     *,
     on_the_clock: bool = True,
+    advancing: int = 1,
 ) -> tuple[dict[str, PlayerSim], PodOutcome | None]:
     guesses = adp_points(pool)
     forms = (
@@ -669,6 +722,7 @@ def _simulate(
         fills,
         base_fills,
         pods,
+        advancing,
     )
     if on_the_clock:
         now = replace(plan, picks=[plan.current_pick, *plan.picks])
@@ -680,7 +734,14 @@ def _simulate(
         pool = [info for info in available if info not in finished]
         pod = fill_pod(platform, opponents, pool, plan.limits, draft_rounds(platform))
         [as_is] = simulate_picks(
-            platform, rest, [last], per_game, playoffs, roster_seed(roster), pods=[pod]
+            platform,
+            rest,
+            [last],
+            per_game,
+            playoffs,
+            roster_seed(roster),
+            pods=[pod],
+            advancing=advancing,
         )
         outcome = PodOutcome(
             win=as_is.pod_win,
@@ -699,10 +760,26 @@ def _pod(
     store: DraftStore,
     current_pick: int,
 ) -> list[Opponent]:
-    """The other rosters in a loaded DraftKings draft's pod; none for any other draft."""
-    if body.platform != Platform.DRAFTKINGS or body.contest_key is None:
+    """The other rosters in the pod: a loaded DraftKings draft's, or a pasted Underdog
+    board's; none for any other draft."""
+    if body.platform == Platform.UNDERDOG and body.board:
+        picks = [
+            LivePick(
+                overall=entry.overall,
+                round=0,
+                name=entry.name,
+                nfl_team="",
+                drafter="",
+                mine=entry.mine,
+            )
+            for entry in body.board
+        ]
+        size = body.pod_size
+    elif body.platform == Platform.DRAFTKINGS and body.contest_key is not None:
+        picks = store.contest_picks(body.contest_key)
+        size = POD_SIZE
+    else:
         return []
-    picks = store.contest_picks(body.contest_key)
     if not picks:
         return []
     return pod_opponents(
@@ -710,6 +787,7 @@ def _pod(
         lambda name: players.get(sheet.player_key(name)),
         current_pick,
         draft_rounds(body.platform),
+        size,
     )
 
 
