@@ -35,7 +35,7 @@ from fantasy_api.best_ball.suggestions import (
     with_overlap,
     with_simulation,
 )
-from fantasy_api.sources.google_sheet import PlayerInfo
+from fantasy_api.sources.google_sheet import PlayerInfo, parse_players
 
 
 def player(name: str, position: str, team: str, adp: float | None = None) -> PlayerInfo:
@@ -946,6 +946,38 @@ def test_no_open_pair_bonus_when_neither_starting_qb_should_last() -> None:
     )
 
     assert by_name(suggestions)["Tee Higgins"].open_pair_bonus == 0
+
+
+def test_a_player_listed_with_an_adp_of_zero_does_not_outrank_the_drafted() -> None:
+    players = parse_players(
+        [
+            ["Player", "Pos", "Team", "ADP", "Value"],
+            ["Drew Sample", "W/T", "CIN", "0", "98.5"],
+            ["Khalil Shakir", "W/T", "BUF", "36.3", "45.8"],
+        ]
+    )
+
+    result = suggest_picks(Platform.UNDERDOG, [], players.values(), value_weight=1.0)
+
+    assert [s.name for s in result] == ["Khalil Shakir", "Drew Sample"]
+    assert [s.value for s in result] == [1.0, 0.0]
+
+
+def test_a_backup_qb_listed_with_an_adp_of_zero_is_not_the_starter() -> None:
+    [backup] = parse_players(
+        [["Player", "Pos", "Team", "ADP", "Value"], ["Jake Browning", "QB", "CIN", "0", "98.5"]]
+    ).values()
+    goff, burrow = replace(GOFF, adp=9.0), replace(BURROW, adp=9.0)
+
+    suggestions = suggest_picks(
+        Platform.UNDERDOG,
+        [ST_BROWN],
+        [HIGGINS, goff, burrow, backup],
+        later_pick=17,
+        current_pick=8,
+    )
+
+    assert by_name(suggestions)["Tee Higgins"].impacts == []
 
 
 def test_held_coverage_replaces_the_roster_count() -> None:

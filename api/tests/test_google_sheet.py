@@ -591,3 +591,25 @@ def test_parse_players_reads_the_value_column_when_there_is_one() -> None:
 
     assert players["pukanacua"].value == 81.2
     assert players["drakemaye"].value is None
+
+
+@pytest.mark.parametrize("adp", ["0", "0.0", "-", ""])
+def test_parse_players_gives_a_player_without_an_adp_no_value(adp: str) -> None:
+    rows = [
+        ["Player", "Pos", "Team", "ADP", "Value"],
+        ["Drew Sample", "W/T", "CIN", adp, "98.5"],
+        ["Khalil Shakir", "W/T", "BUF", "36.3", "45.8"],
+    ]
+
+    players = google_sheet.parse_players(rows)
+
+    assert players["drewsample"].adp is None
+    assert players["drewsample"].value is None
+    assert players["khalilshakir"].adp == 36.3
+    assert players["khalilshakir"].value == 45.8
+
+
+def test_parse_players_keeps_values_on_a_tab_without_an_adp_column() -> None:
+    rows = [["Player", "Pos", "Team", "Value"], ["Khalil Shakir", "W/T", "BUF", "45.8"]]
+
+    assert google_sheet.parse_players(rows)["khalilshakir"].value == 45.8
