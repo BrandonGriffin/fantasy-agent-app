@@ -238,6 +238,8 @@ def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
 
     Rows with a blank name are skipped. When two players share a name, the first row wins.
     ADP and Value are optional: None when the tab lacks the column or the cell isn't a number.
+    An ADP of 0 means the site has none for him. The Value formula rates those players the
+    most valuable of all, so on a tab with an ADP column a player without one has no value.
     """
     header, *body = rows
     positions = {name: position for position, name in enumerate(header) if name}
@@ -259,14 +261,16 @@ def parse_players(rows: Sequence[Sequence[str]]) -> dict[str, PlayerInfo]:
     for row in body:
         player = row[name].strip()
         if player:
+            player_adp = _parse_adp(row, adp)
+            unpriced = adp is not None and player_adp is None
             players.setdefault(
                 normalize.player_name(player),
                 PlayerInfo(
                     name=player,
                     position=row[position],
                     nfl_team=normalize.nfl_team(row[team]),
-                    adp=_parse_number(row, adp),
-                    value=_parse_number(row, value),
+                    adp=player_adp,
+                    value=None if unpriced else _parse_number(row, value),
                 ),
             )
     return players
@@ -299,6 +303,11 @@ def _parse_number(row: Sequence[str], column: int | None) -> float | None:
         return float(row[column])
     except ValueError:
         return None
+
+
+def _parse_adp(row: Sequence[str], column: int | None) -> float | None:
+    adp = _parse_number(row, column)
+    return adp if adp is not None and adp > 0 else None
 
 
 def _blocks(rows: Sequence[Sequence[str]]) -> Iterator[tuple[Sequence[str], ...]]:
