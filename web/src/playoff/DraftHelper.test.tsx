@@ -1066,3 +1066,61 @@ describe('DraftHelper', () => {
     ).toBeTruthy()
   })
 })
+
+describe('reasons under the top suggestions', () => {
+  const parts = {
+    value: 0.5,
+    combo: 0,
+    open_pair: 0,
+    wild_card: 0,
+    points: 0,
+    pod: 0,
+    upside: 0,
+    bye_factor: 1,
+    wait_factor: 1,
+    overlap_factor: 1,
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it('explains the top three by score, skipping capped players, in any sort order', async () => {
+    const [smith] = RESPONSE.suggestions
+    const named = (name: string, adp: number, capped: string | null = null) => ({
+      ...smith,
+      name,
+      adp,
+      capped,
+      availability: 0.3,
+      parts,
+    })
+    stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        suggestions: [
+          named('Capped', 1, 'Already 2 WR (max 2)'),
+          named('First', 40),
+          named('Second', 30),
+          named('Third', 20),
+          named('Fourth', 10),
+        ],
+      }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    const explained = () => {
+      const rows = within(table).getAllByRole('row')
+      return rows
+        .filter((row) => row.classList.contains('suggestion-summary'))
+        .map((row) => rows[rows.indexOf(row) - 1].querySelector('.suggestion-name')?.textContent)
+    }
+    expect(explained()).toEqual(['First', 'Second', 'Third'])
+    fireEvent.click(within(table).getByRole('button', { name: 'ADP' }))
+    expect(explained()).toEqual(['Third', 'Second', 'First'])
+  })
+})

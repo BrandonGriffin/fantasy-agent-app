@@ -370,6 +370,18 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "teams": 2,
         "team_factor": 1.0,
         "super_bowl_overlap": None,
+        "parts": {
+            "value": 0.0,
+            "combo": 1.0,
+            "open_pair": 0.0,
+            "wild_card": 0.0,
+            "points": 0.0,
+            "pod": 0.0,
+            "upside": 0.0,
+            "bye_factor": 1.0,
+            "wait_factor": 1.0,
+            "overlap_factor": 1.0,
+        },
         "score": 1.0,
         "impacts": [
             {

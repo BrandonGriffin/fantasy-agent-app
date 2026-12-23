@@ -1028,3 +1028,49 @@ def test_viability_scales_the_open_pair_bonus() -> None:
     assert by_name(suggestions)["Tee Higgins"].open_pair_bonus == pytest.approx(
         OPEN_PAIR_BONUS * 0.5
     )
+
+
+def test_the_parts_and_factors_make_up_the_score() -> None:
+    [pacheco] = suggest_picks(
+        Platform.DRAFTKINGS,
+        FOUR_KC,
+        [valued(PACHECO, 10.0)],
+        value_weight=0.8,
+        later_pick=60,
+        current_pick=50,
+        byes={"KC"},
+    )
+    simulations = {PACHECO.name: replace(sim(6.0), pod_win=0.3, tail_points=9.0)}
+    [pacheco] = with_simulation([pacheco], simulations, 1.5, pod_weight=2.0, ceiling_weight=0.5)
+    [pacheco] = with_overlap([pacheco], {"KC": 0.6}, 0.5)
+
+    parts = pacheco.parts
+    assert parts.value == pytest.approx(0.8)
+    assert parts.points == pytest.approx(1.5)
+    assert parts.pod == pytest.approx(2.0)
+    assert parts.upside == pytest.approx(0.5 * 3.0 / 6.0)
+    assert parts.bye_factor < 1
+    assert parts.wait_factor < 1
+    assert parts.overlap_factor == pytest.approx(0.7)
+    before_simulation = parts.value + parts.combo + parts.open_pair + parts.wild_card
+    simulated = parts.points + parts.pod + parts.upside
+    assert pacheco.score == pytest.approx(
+        (before_simulation * parts.bye_factor + simulated)
+        * parts.wait_factor
+        * pacheco.stack_factor
+        * pacheco.team_factor
+        * parts.overlap_factor
+    )
+
+
+def test_stack_parts_are_what_combos_and_open_pairs_added() -> None:
+    [smith] = suggest_picks(Platform.DRAFTKINGS, ONE_AWAY, [SMITH])
+    higgins = by_name(
+        suggest_picks(
+            Platform.UNDERDOG, [ST_BROWN], [HIGGINS, GOFF, BURROW], later_pick=17, current_pick=8
+        )
+    )["Tee Higgins"]
+
+    assert smith.parts.combo == pytest.approx(smith.score)
+    assert smith.parts.open_pair == 0.0
+    assert higgins.parts.open_pair == higgins.open_pair_bonus > 0

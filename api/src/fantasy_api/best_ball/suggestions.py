@@ -61,6 +61,9 @@ count that many times, discounted like the rest of his score by his availability
 teammates. So does his pod win chance, relative to the best any of them has, pod_weight
 times, and his upside, ceiling_weight times: how much more he adds to the roster's best
 playoffs than he adds on average, relative to the most points any of them would add.
+
+Each suggestion carries its ScoreParts, what every term added, so the app can say what a
+player ranks high for.
 """
 
 from collections import Counter
@@ -125,6 +128,24 @@ class PairImpact:
 
 
 @dataclass(frozen=True)
+class ScoreParts:
+    """What went into a score: the terms added up, with their weights, then what was done
+    to them. The bye factor applies to the terms known before the simulation; the wait and
+    overlap factors, and the suggestion's stack and team factors, apply to every term."""
+
+    value: float = 0.0
+    combo: float = 0.0
+    open_pair: float = 0.0
+    wild_card: float = 0.0
+    points: float = 0.0
+    pod: float = 0.0
+    upside: float = 0.0
+    bye_factor: float = 1.0
+    wait_factor: float = 1.0
+    overlap_factor: float = 1.0
+
+
+@dataclass(frozen=True)
 class Suggestion:
     name: str
     position: str
@@ -151,6 +172,7 @@ class Suggestion:
     team_factor: float = 1.0  # what his score is multiplied by for adding a team past the cap
     super_bowl_overlap: float | None = None  # share of your other drafts live in his team's
     # Super Bowls; None without other drafts or odds
+    parts: ScoreParts = ScoreParts()
 
 
 def wait_discount(availability: float | None, can_wait_factor: float) -> float:
@@ -450,14 +472,16 @@ def suggest_picks(
         with_wild_card = wild_card_lineup(platform, [*roster, candidate], byes, excluded)
         wild_card_gain = with_wild_card.filled - wild_card.filled
         on_bye = candidate.nfl_team in byes
-        if byes:
-            score += weights.wild_card_bonus * wild_card_gain
-        if on_bye and with_wild_card.bye_players > BYE_CAP:
-            score *= weights.bye_over_cap_factor
+        wild_card_bonus = weights.wild_card_bonus * wild_card_gain if byes else 0.0
+        score += wild_card_bonus
+        over_bye_cap = on_bye and with_wild_card.bye_players > BYE_CAP
+        bye_factor = weights.bye_over_cap_factor if over_bye_cap else 1.0
+        score *= bye_factor
         teammates = held[candidate.nfl_team]
         stack = stack_factor(teammates, weights.teammate_factor)
         extra = team_factor(teams, teammates == 0, weights.new_team_factor)
         score *= stack * extra
+        wait = wait_discount(odds, weights.can_wait_factor)
         suggestions.append(
             Suggestion(
                 name=candidate.name,
@@ -469,7 +493,7 @@ def suggest_picks(
                 open_pair_bonus=open_bonus,
                 can_wait=odds is not None and odds >= 0.5,
                 availability=odds,
-                score=score * wait_discount(odds, weights.can_wait_factor),
+                score=score * wait,
                 impacts=impacts,
                 on_bye=on_bye,
                 wild_card_gain=wild_card_gain,
@@ -485,6 +509,14 @@ def suggest_picks(
                 )
                 if limits
                 else None,
+                parts=ScoreParts(
+                    value=value_weight * value,
+                    combo=combo_score,
+                    open_pair=open_bonus,
+                    wild_card=wild_card_bonus,
+                    bye_factor=bye_factor,
+                    wait_factor=wait,
+                ),
             )
         )
 
@@ -513,15 +545,21 @@ def with_simulation(
         if simulation is None:
             scored.append(suggestion)
             continue
-        bonus = weight * max(simulation.points, 0.0) / best if best > 0 else 0.0
-        if best_pod > 0:
-            bonus += pod_weight * (simulation.pod_win or 0.0) / best_pod
-        if best > 0:
-            upside = max(simulation.tail_points - simulation.points, 0.0)
-            bonus += ceiling_weight * upside / best
+        points = weight * max(simulation.points, 0.0) / best if best > 0 else 0.0
+        pod = pod_weight * (simulation.pod_win or 0.0) / best_pod if best_pod > 0 else 0.0
+        spike = max(simulation.tail_points - simulation.points, 0.0)
+        upside = ceiling_weight * spike / best if best > 0 else 0.0
+        bonus = points + pod + upside
         bonus *= wait_discount(suggestion.availability, can_wait_factor)
         bonus *= suggestion.stack_factor * suggestion.team_factor
-        scored.append(replace(suggestion, score=suggestion.score + bonus, simulation=simulation))
+        scored.append(
+            replace(
+                suggestion,
+                score=suggestion.score + bonus,
+                simulation=simulation,
+                parts=replace(suggestion.parts, points=points, pod=pod, upside=upside),
+            )
+        )
     scored.sort(key=_rank)
     return scored
 
@@ -536,7 +574,12 @@ def with_overlap(
         overlap = overlaps.get(suggestion.nfl_team)
         discount = overlap_discount(overlap, factor)
         scored.append(
-            replace(suggestion, score=suggestion.score * discount, super_bowl_overlap=overlap)
+            replace(
+                suggestion,
+                score=suggestion.score * discount,
+                super_bowl_overlap=overlap,
+                parts=replace(suggestion.parts, overlap_factor=discount),
+            )
         )
     scored.sort(key=_rank)
     return scored
