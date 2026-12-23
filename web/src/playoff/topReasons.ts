@@ -85,6 +85,11 @@ function clashText({ nfl_team, clashes = [] }: Suggestion): string {
   return `${nfl_team} is ${percent(likeliest.wild_card)} likely to play your ${likeliest.team} in round 1`
 }
 
+function secondByeText({ nfl_team, second_bye }: Suggestion): string {
+  if (!second_bye) return `${nfl_team} could be your second bye team`
+  return `${nfl_team} and your ${second_bye.team} are ${percent(second_bye.odds)} likely to both have a bye`
+}
+
 function minusText(suggestion: Suggestion, { laterPick }: ReasonContext): string | null {
   const { parts, availability, nfl_team, teammates = 0, teams = 0 } = suggestion
   if (!parts) return null
@@ -95,6 +100,7 @@ function minusText(suggestion: Suggestion, { laterPick }: ReasonContext): string
     [suggestion.stack_factor ?? 1, `you already have ${teammates} ${nfl_team} players`],
     [suggestion.team_factor ?? 1, `${nfl_team} would be your team number ${teams + 1}`],
     [parts.clash_factor ?? 1, clashText(suggestion)],
+    [parts.second_bye_factor ?? 1, secondByeText(suggestion)],
     [parts.overlap_factor, `your other drafts already lean on ${nfl_team}`],
   ]
   const [factor, text] = minuses.reduce((worst, minus) => (minus[0] < worst[0] ? minus : worst))

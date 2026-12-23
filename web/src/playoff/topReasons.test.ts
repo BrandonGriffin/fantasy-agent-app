@@ -150,6 +150,17 @@ describe('topReason', () => {
     )
   })
 
+  it('names the bye team his would sit out round 1 with', () => {
+    const player = suggestion(
+      { pod: 1, second_bye_factor: 0.4 },
+      { second_bye: { team: 'SF', odds: 0.8 } },
+    )
+
+    expect(reasonFor(player)).toBe(
+      'Best pod win chance (70%). Held back because KC and your SF are 80% likely to both have a bye.',
+    )
+  })
+
   it('says when he probably will not last', () => {
     expect(reasonFor(suggestion({ pod: 1 }, { availability: 0.03 }))).toBe(
       'Best pod win chance (70%). Probably gone by your next pick (3% likely to be there).',

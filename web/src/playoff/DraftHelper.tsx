@@ -295,6 +295,15 @@ function clashReasons({ nfl_team, clashes = [], parts }: Suggestion): string[] {
   ]
 }
 
+function secondByeReasons({ nfl_team, second_bye, parts }: Suggestion): string[] {
+  if (!second_bye || second_bye.odds < CLASH_SHOWN) return []
+  const factor = parts?.second_bye_factor ?? 1
+  const discount = factor < 1 ? `: score × ${factor.toFixed(2)}` : ''
+  return [
+    `${nfl_team} and your ${second_bye.team} both have a bye in ${percent(second_bye.odds)} of playoffs, and neither scores in round 1${discount}`,
+  ]
+}
+
 function overlapReason(
   { nfl_team, super_bowl_overlap }: Suggestion,
   otherDrafts: number,
@@ -477,6 +486,7 @@ function DraftHelper({
         new_team_factor: current.bonuses.newTeamFactor,
         overlap_factor: current.bonuses.overlapFactor,
         clash_factor: current.bonuses.clashFactor,
+        second_bye_factor: current.bonuses.secondByeFactor,
         ...(current.fromDraftKings && current.contestKey
           ? { contest_key: current.contestKey }
           : {}),
@@ -579,6 +589,7 @@ function DraftHelper({
       ...(team ? [team] : []),
       ...(overlap ? [overlap] : []),
       ...clashReasons(suggestion),
+      ...secondByeReasons(suggestion),
       ...(suggestion.simulation ? [simulationReason(suggestion.simulation)] : []),
       ...(pod ? [pod] : []),
       ...(ceiling ? [ceiling] : []),

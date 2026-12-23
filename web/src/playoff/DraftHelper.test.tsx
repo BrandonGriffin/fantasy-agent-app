@@ -169,6 +169,7 @@ describe('DraftHelper', () => {
       new_team_factor: 0.5,
       overlap_factor: 0.5,
       clash_factor: 0.25,
+      second_bye_factor: 0.25,
     })
   })
 
@@ -1139,6 +1140,7 @@ describe('teams that could meet early', () => {
         suggestions: [
           {
             ...smith,
+            second_bye: { team: 'BUF', odds: 0.08 },
             clashes: [
               { team: 'GB', wild_card: 0.4, divisional: 0.02 },
               { team: 'SEA', wild_card: 0.01, divisional: 0.22 },
@@ -1154,6 +1156,7 @@ describe('teams that could meet early', () => {
               bye_factor: 1,
               wait_factor: 1,
               clash_factor: 0.7,
+              second_bye_factor: 0.94,
               overlap_factor: 1,
             },
           },
@@ -1171,6 +1174,9 @@ describe('teams that could meet early', () => {
       'PHI could play your GB 40% in round 1, and one goes home: score × 0.70',
     )
     expect(why).toHaveTextContent('PHI could play your SEA 22% in round 2')
+    expect(why).toHaveTextContent(
+      'PHI and your BUF both have a bye in 8% of playoffs, and neither scores in round 1: score × 0.94',
+    )
     expect(
       screen.getByText(/Held back because PHI is 40% likely to play your GB in round 1/),
     ).toBeInTheDocument()

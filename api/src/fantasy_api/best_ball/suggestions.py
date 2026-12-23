@@ -59,6 +59,10 @@ With simulated playoffs, a player from a new team that could meet one of the ros
 Wild Card round has his score discounted toward the clash factor by the odds they do (see clashes),
 since one of the two is sure to go home.
 
+A player from a new team that could have the bye in the same playoffs as one of the roster's
+has his score discounted toward the second bye factor by the odds of it (see second_bye),
+since neither would score in the Wild Card round.
+
 With a simulation weight, the top suggestions also get a lineup simulation (see
 lineup_sim), and the points a player would add, relative to the most any of them would,
 count that many times, discounted like the rest of his score by his availability and his
@@ -91,6 +95,7 @@ from fantasy_api.best_ball.combos import (
 from fantasy_api.best_ball.exposure import overlap_discount
 from fantasy_api.best_ball.lineup_sim import PlayerSim
 from fantasy_api.best_ball.models import Platform
+from fantasy_api.best_ball.second_bye import SecondBye, second_bye_discount
 from fantasy_api.sources.google_sheet import PlayerInfo
 
 COMPLETE_BONUS = 1.0
@@ -110,6 +115,7 @@ OPEN_PAIR_BONUS = 0.3
 COVERAGE_TARGET = 0.6
 COMBO_FLOOR = 0.05
 CLASH_DISCOUNT = 0.25
+SECOND_BYE_DISCOUNT = 0.25
 
 _STARTERS = frozenset({"QB", "RB", "WR", "TE", RECEIVER})
 FREE_AGENT = "FA"
@@ -136,8 +142,9 @@ class PairImpact:
 @dataclass(frozen=True)
 class ScoreParts:
     """What went into a score: the terms added up, with their weights, then what was done
-    to them. The bye factor applies to the terms known before the simulation; the wait, clash
-    and overlap factors, and the suggestion's stack and team factors, apply to every term."""
+    to them. The bye factor applies to the terms known before the simulation; the wait, clash,
+    second bye and overlap factors, and the suggestion's stack and team factors, apply to
+    every term."""
 
     value: float = 0.0
     combo: float = 0.0
@@ -149,6 +156,7 @@ class ScoreParts:
     bye_factor: float = 1.0
     wait_factor: float = 1.0
     clash_factor: float = 1.0
+    second_bye_factor: float = 1.0
     overlap_factor: float = 1.0
 
 
@@ -180,6 +188,7 @@ class Suggestion:
     super_bowl_overlap: float | None = None  # share of your other drafts live in his team's
     # Super Bowls; None without other drafts or odds
     clashes: tuple[Clash, ...] = ()  # roster teams his could meet in the first two rounds
+    second_bye: SecondBye | None = None  # a roster team his could share the bye week with
     parts: ScoreParts = ScoreParts()
 
 
@@ -560,7 +569,7 @@ def with_simulation(
         bonus = points + pod + upside
         bonus *= wait_discount(suggestion.availability, can_wait_factor)
         bonus *= suggestion.stack_factor * suggestion.team_factor
-        bonus *= suggestion.parts.clash_factor
+        bonus *= suggestion.parts.clash_factor * suggestion.parts.second_bye_factor
         scored.append(
             replace(
                 suggestion,
@@ -590,6 +599,29 @@ def with_clashes(
                 score=suggestion.score * discount,
                 clashes=his,
                 parts=replace(suggestion.parts, clash_factor=discount),
+            )
+        )
+    scored.sort(key=_rank)
+    return scored
+
+
+def with_second_byes(
+    ranked: Iterable[Suggestion], found: Mapping[str, SecondBye], factor: float
+) -> list[Suggestion]:
+    """The suggestions re-ranked with each score discounted by the odds his team, the key,
+    has the bye along with one of the roster's. A player whose team is already on the roster
+    isn't discounted; the bye cap covers him. Run it before with_simulation, which discounts
+    what it adds the same way."""
+    scored = []
+    for suggestion in ranked:
+        his = found.get(suggestion.nfl_team)
+        discount = second_bye_discount(his, factor) if suggestion.teammates == 0 else 1.0
+        scored.append(
+            replace(
+                suggestion,
+                score=suggestion.score * discount,
+                second_bye=his,
+                parts=replace(suggestion.parts, second_bye_factor=discount),
             )
         )
     scored.sort(key=_rank)
