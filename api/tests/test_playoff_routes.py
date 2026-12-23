@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fantasy_api import normalize
+from fantasy_api.best_ball.combos import AFC
 from fantasy_api.best_ball.draft_store import (
     DraftLoad,
     MemoryDraftStore,
@@ -370,6 +371,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "teams": 2,
         "team_factor": 1.0,
         "super_bowl_overlap": None,
+        "clashes": [],
         "parts": {
             "value": 0.0,
             "combo": 1.0,
@@ -380,6 +382,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
             "upside": 0.0,
             "bye_factor": 1.0,
             "wait_factor": 1.0,
+            "clash_factor": 1.0,
             "overlap_factor": 1.0,
         },
         "score": 1.0,
@@ -1682,3 +1685,33 @@ def test_a_roster_below_an_even_share_of_its_pod_gets_less_combo_credit() -> Non
 
     [smith] = [s for s in body["suggestions"] if s["name"] == "DeVonta Smith"]
     assert smith["score"] == pytest.approx(0.5)
+
+
+def test_suggestions_discount_teams_that_could_meet_yours_in_the_wild_card_round() -> None:
+    def suggestions(factor: float) -> dict[str, dict[str, Any]]:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={
+                "platform": "DraftKings",
+                "picks": ["Patrick Mahomes"],
+                "odds_weight": 1,
+                "value_weight": 1,
+                "clash_factor": factor,
+                "limit": 30,
+            },
+        )
+        return {s["name"]: s for s in response.json()["suggestions"]}
+
+    sheet = FakeSheet([])
+    rivals = [PlayerInfo(f"{team} Back", "RB", team, value=50.0) for team in sorted(AFC - {"KC"})]
+    sheet.draftkings = PLAYERS | {normalize.player_name(info.name): info for info in rivals}
+
+    with client_with_sheet(sheet, odds=kc_phi_favored) as client:
+        off, on = suggestions(1), suggestions(0)
+
+    clashing = [name for name, s in on.items() if any(c["wild_card"] > 0 for c in s["clashes"])]
+    assert clashing
+    for name in clashing:
+        odds = sum(clash["wild_card"] for clash in on[name]["clashes"])
+        assert {clash["team"] for clash in on[name]["clashes"]} == {"KC"}
+        assert on[name]["score"] == pytest.approx(off[name]["score"] * (1 - odds))

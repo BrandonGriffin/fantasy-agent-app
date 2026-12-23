@@ -139,6 +139,17 @@ describe('topReason', () => {
     )
   })
 
+  it('names the team his would probably play in round 1', () => {
+    const player = suggestion(
+      { pod: 1, clash_factor: 0.4 },
+      { clashes: [{ team: 'BUF', wild_card: 0.8, divisional: 0 }] },
+    )
+
+    expect(reasonFor(player)).toBe(
+      'Best pod win chance (70%). Held back because KC is 80% likely to play your BUF in round 1.',
+    )
+  })
+
   it('says when he probably will not last', () => {
     expect(reasonFor(suggestion({ pod: 1 }, { availability: 0.03 }))).toBe(
       'Best pod win chance (70%). Probably gone by your next pick (3% likely to be there).',

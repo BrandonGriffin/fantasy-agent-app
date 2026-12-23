@@ -12,6 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Qu
 from fantasy_api.best_ball import combo_health, combos
 from fantasy_api.best_ball.availability import DEFAULT_SPREAD, AdpSpread, fit_spread
 from fantasy_api.best_ball.board_paste import draft_id, parse_board
+from fantasy_api.best_ball.clashes import clashes
 from fantasy_api.best_ball.draft_store import (
     DraftLoad,
     DraftStore,
@@ -99,6 +100,7 @@ from fantasy_api.best_ball.suggestions import (
     roster_grid,
     suggest_picks,
     wild_card_lineup,
+    with_clashes,
     with_overlap,
     with_simulation,
 )
@@ -665,8 +667,11 @@ async def playoff_suggestions(
     stats_through_week = None
     pod_win = None
     opponents = _pod(body, sheet, players, store, current_pick)
-    if body.simulation_weight > 0 and forecast_odds is not None:
-        playoffs = await samples.get(forecast_odds)
+    playoffs = await samples.get(forecast_odds) if forecast_odds is not None else None
+    if playoffs is not None:
+        met = clashes(playoffs, [info.nfl_team for info in roster])
+        ranked = with_clashes(ranked, met, body.clash_factor)
+    if body.simulation_weight > 0 and playoffs is not None:
         season = await _season_stats(stats)
         window = [players[sheet.player_key(s.name)] for s in _top(ranked, SIMULATED)]
         returning = {sheet.player_key(name) for name in _named(body.returning)}

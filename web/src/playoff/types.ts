@@ -85,6 +85,12 @@ export interface PlayerSim {
   tail_points?: number
 }
 
+export interface Clash {
+  team: string
+  wild_card: number
+  divisional: number
+}
+
 export interface ScoreParts {
   value: number
   combo: number
@@ -95,6 +101,7 @@ export interface ScoreParts {
   upside: number
   bye_factor: number
   wait_factor: number
+  clash_factor?: number
   overlap_factor: number
 }
 
@@ -119,6 +126,7 @@ export interface Suggestion {
   teams?: number
   team_factor?: number
   super_bowl_overlap?: number | null
+  clashes?: Clash[]
   parts?: ScoreParts
   score: number
   impacts: PairImpact[]
@@ -153,6 +161,7 @@ export interface SuggestionsRequest {
   pod_weight?: number
   ceiling_weight?: number
   overlap_factor?: number
+  clash_factor?: number
   contest_key?: string
   board?: BoardEntry[]
   pod_size?: number

@@ -168,6 +168,7 @@ describe('DraftHelper', () => {
       teammate_factor: 0.75,
       new_team_factor: 0.5,
       overlap_factor: 0.5,
+      clash_factor: 0.25,
     })
   })
 
@@ -1122,5 +1123,56 @@ describe('reasons under the top suggestions', () => {
     expect(explained()).toEqual(['First', 'Second', 'Third'])
     fireEvent.click(within(table).getByRole('button', { name: 'ADP' }))
     expect(explained()).toEqual(['Third', 'Second', 'First'])
+  })
+})
+
+describe('teams that could meet early', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it('shows the round 1 and round 2 odds against your teams, leaving out unlikely ones', async () => {
+    const [smith, hurts] = RESPONSE.suggestions
+    stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        suggestions: [
+          {
+            ...smith,
+            clashes: [
+              { team: 'GB', wild_card: 0.4, divisional: 0.02 },
+              { team: 'SEA', wild_card: 0.01, divisional: 0.22 },
+            ],
+            parts: {
+              value: 0.5,
+              combo: 0,
+              open_pair: 0,
+              wild_card: 0,
+              points: 0,
+              pod: 0,
+              upside: 0,
+              bye_factor: 1,
+              wait_factor: 1,
+              clash_factor: 0.7,
+              overlap_factor: 1,
+            },
+          },
+          hurts,
+        ],
+      }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const why = await screen.findByText(/in round 1, and one goes home/)
+    expect(why).toHaveTextContent(
+      'PHI could play your GB 40% in round 1, and one goes home: score × 0.70',
+    )
+    expect(why).toHaveTextContent('PHI could play your SEA 22% in round 2')
+    expect(
+      screen.getByText(/Held back because PHI is 40% likely to play your GB in round 1/),
+    ).toBeInTheDocument()
   })
 })

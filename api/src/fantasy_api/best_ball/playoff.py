@@ -15,6 +15,7 @@ from fantasy_api.best_ball.pod import POD_SIZE
 from fantasy_api.best_ball.suggestions import (
     BYE_OVER_CAP_DISCOUNT,
     CAN_WAIT_DISCOUNT,
+    CLASH_DISCOUNT,
     COMBO_FLOOR,
     COMPLETE_BONUS,
     COVERAGE_TARGET,
@@ -249,6 +250,14 @@ class SuggestionsRequest(BaseModel):
         description="Multiplies the score of a player whose team's Super Bowls every one of "
         "your other DraftKings drafts is already live in, and in proportion for fewer. 1 "
         "leaves your other drafts out of the score.",
+    )
+    clash_factor: float = Field(
+        default=CLASH_DISCOUNT,
+        ge=0,
+        le=1,
+        description="Multiplies the score of a player from a team you don't have yet that is "
+        "sure to play one of your roster's teams in the Wild Card round, and in proportion for "
+        "less likely meetings. 1 leaves them out of the score. Needs the playoff odds.",
     )
     upcoming_picks: list[int] = Field(
         default=[],

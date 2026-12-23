@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 from fantasy_api.best_ball.availability import availability
+from fantasy_api.best_ball.clashes import Clash
 from fantasy_api.best_ball.combos import ComboCount
 from fantasy_api.best_ball.lineup_sim import PlayerSim
 from fantasy_api.best_ball.models import Platform
@@ -32,6 +33,7 @@ from fantasy_api.best_ball.suggestions import (
     roster_grid,
     suggest_picks,
     wild_card_lineup,
+    with_clashes,
     with_overlap,
     with_simulation,
 )
@@ -770,6 +772,45 @@ def test_a_zero_ceiling_weight_leaves_the_upside_out_of_the_score() -> None:
     )
 
     assert player.score == pytest.approx(1.0)
+
+
+def test_a_likely_wild_card_meeting_discounts_the_score_and_reranks() -> None:
+    clashing = ranked("Clashing", 1.0)
+    clear = replace(ranked("Clear", 0.6), nfl_team="DET")
+    met = {"KC": (Clash("BUF", 0.5, 0.0), Clash("DEN", 0.3, 0.1))}
+
+    result = with_clashes([clashing, clear], met, 0.25)
+
+    assert [s.name for s in result] == ["Clear", "Clashing"]
+    scores = by_name(result)
+    assert scores["Clashing"].score == pytest.approx(1 - 0.8 * 0.75)
+    assert scores["Clashing"].clashes == met["KC"]
+    assert scores["Clear"].score == 0.6
+    assert scores["Clear"].clashes == ()
+
+
+def test_a_wild_card_meeting_discounts_the_simulation_bonus_too() -> None:
+    clashing = with_clashes([ranked("Clashing", 1.0)], {"KC": (Clash("BUF", 1.0, 0.0),)}, 0.25)
+
+    [player] = with_simulation(clashing, {"Clashing": sim(5.0)}, 2.0)
+
+    assert player.score == pytest.approx((1.0 + 2.0) * 0.25)
+
+
+def test_a_player_from_a_team_already_on_the_roster_adds_no_clash() -> None:
+    teammate = replace(ranked("Teammate", 1.0), teammates=1)
+
+    [player] = with_clashes([teammate], {"KC": (Clash("BUF", 0.8, 0.0),)}, 0.25)
+
+    assert player.score == 1.0
+    assert player.clashes == (Clash("BUF", 0.8, 0.0),)
+
+
+def test_a_divisional_meeting_is_shown_but_not_discounted() -> None:
+    [player] = with_clashes([ranked("Later", 1.0)], {"KC": (Clash("BUF", 0.0, 0.4),)}, 0.25)
+
+    assert player.score == 1.0
+    assert player.clashes == (Clash("BUF", 0.0, 0.4),)
 
 
 def test_overlap_with_your_other_drafts_discounts_the_score_and_reranks() -> None:
