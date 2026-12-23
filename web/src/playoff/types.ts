@@ -40,6 +40,7 @@ export interface PlayoffCombos {
 export type Platform = 'DraftKings' | 'Underdog'
 
 export interface PairImpact extends Pair {
+  open?: boolean
   rosters: number
   need_before: number
   need_after: number
@@ -84,6 +85,19 @@ export interface PlayerSim {
   tail_points?: number
 }
 
+export interface ScoreParts {
+  value: number
+  combo: number
+  open_pair: number
+  wild_card: number
+  points: number
+  pod: number
+  upside: number
+  bye_factor: number
+  wait_factor: number
+  overlap_factor: number
+}
+
 export interface Suggestion {
   name: string
   position: string
@@ -105,6 +119,7 @@ export interface Suggestion {
   teams?: number
   team_factor?: number
   super_bowl_overlap?: number | null
+  parts?: ScoreParts
   score: number
   impacts: PairImpact[]
 }

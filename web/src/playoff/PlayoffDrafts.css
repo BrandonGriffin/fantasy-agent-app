@@ -283,6 +283,23 @@
   font-weight: 600;
 }
 
+.suggestions-scroll {
+  container-type: inline-size;
+}
+
+.suggestion-summary td {
+  padding-top: 0;
+  font-size: 0.85rem;
+  text-align: left;
+  white-space: normal;
+}
+
+.suggestion-summary td > div {
+  position: sticky;
+  left: 0.5rem;
+  max-width: calc(100cqw - 1rem);
+}
+
 .suggestion-why td {
   padding-top: 0;
   font-size: 0.82rem;

@@ -5,6 +5,7 @@ import { BONUS_SLIDERS, type Bonuses, bonusText, DEFAULT_BONUSES, loadBonuses } 
 import { DEFAULT_LIMITS, type PlatformLimits, POSITIONS, RECEIVER } from './limits'
 import LiveDraftPicker from './LiveDraftPicker'
 import MyTeam from './MyTeam'
+import { topReason } from './topReasons'
 import type {
   BoardEntry,
   BoardResponse,
@@ -20,6 +21,7 @@ import type {
 
 const DRAFT_KEY = 'playoff-draft-in-progress'
 const REASONS_SHOWN = 3
+const TOP_REASONS = 3
 const FUTURE_SHOWN = 4
 const DEFAULT_VALUE_WEIGHT = 1
 const MAX_VALUE_WEIGHT = 3
@@ -576,6 +578,9 @@ function DraftHelper({
       ? result.data.suggestions.filter((suggestion) => matches(suggestion.position, filter))
       : []
   const top = filtered.find((suggestion) => suggestion.capped === null) ?? filtered[0]
+  const explained = new Set(
+    filtered.filter((suggestion) => suggestion.capped === null).slice(0, TOP_REASONS),
+  )
   const shown = sortSuggestions(filtered, sort)
 
   function sortBy(key: SortKey) {
@@ -867,7 +872,7 @@ function DraftHelper({
                     {`${players(result.data.wild_card.bye_players)} on bye teams (cap ${result.data.wild_card.bye_cap}): make sure you can fill a Wild Card lineup`}
                   </p>
                 )}
-              <div className="combo-grid-scroll">
+              <div className="combo-grid-scroll suggestions-scroll">
                 <table className="suggestions" aria-label="Suggested picks">
                   <thead>
                     <tr>
@@ -911,6 +916,12 @@ function DraftHelper({
                     {shown.map((suggestion) => {
                       const key = suggestionKey(suggestion)
                       const isOpen = open === null ? suggestion === top : open === key
+                      const summary = explained.has(suggestion)
+                        ? topReason(suggestion, result.data.suggestions, {
+                            laterPick: draft.laterPick,
+                            advancing: advancingNow,
+                          })
+                        : null
                       const rowClass = [
                         suggestion === top && 'suggestion-top',
                         suggestion.capped && 'suggestion-capped',
@@ -976,6 +987,13 @@ function DraftHelper({
                             </td>
                             <td>{percent(suggestion.exposure)}</td>
                           </tr>
+                          {summary && (
+                            <tr className="suggestion-summary">
+                              <td colSpan={columns}>
+                                <div>{summary}</div>
+                              </td>
+                            </tr>
+                          )}
                           {isOpen && (
                             <tr className="suggestion-why">
                               <td colSpan={columns}>{reasons(suggestion).join('; ')}</td>
