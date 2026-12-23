@@ -8,6 +8,7 @@ export interface Bonuses {
   newTeamFactor: number
   overlapFactor: number
   clashFactor: number
+  secondByeFactor: number
 }
 
 export const DEFAULT_BONUSES: Bonuses = {
@@ -20,6 +21,7 @@ export const DEFAULT_BONUSES: Bonuses = {
   newTeamFactor: 0.5,
   overlapFactor: 0.5,
   clashFactor: 0.25,
+  secondByeFactor: 0.25,
 }
 
 interface BonusSlider {
@@ -78,6 +80,13 @@ export const BONUS_SLIDERS: BonusSlider[] = [
   {
     key: 'clashFactor',
     label: 'New team sure to play one of yours in round 1',
+    max: 1,
+    step: 0.05,
+    factor: true,
+  },
+  {
+    key: 'secondByeFactor',
+    label: 'New team sure to have a bye along with yours',
     max: 1,
     step: 0.05,
     factor: true,

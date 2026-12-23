@@ -372,6 +372,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "team_factor": 1.0,
         "super_bowl_overlap": None,
         "clashes": [],
+        "second_bye": None,
         "parts": {
             "value": 0.0,
             "combo": 1.0,
@@ -383,6 +384,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
             "bye_factor": 1.0,
             "wait_factor": 1.0,
             "clash_factor": 1.0,
+            "second_bye_factor": 1.0,
             "overlap_factor": 1.0,
         },
         "score": 1.0,
@@ -1715,3 +1717,25 @@ def test_suggestions_discount_teams_that_could_meet_yours_in_the_wild_card_round
         odds = sum(clash["wild_card"] for clash in on[name]["clashes"])
         assert {clash["team"] for clash in on[name]["clashes"]} == {"KC"}
         assert on[name]["score"] == pytest.approx(off[name]["score"] * (1 - odds))
+
+
+def test_suggestions_discount_a_second_bye_team() -> None:
+    def suggestions(byes: list[str]) -> dict[str, dict[str, Any]]:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={
+                "platform": "DraftKings",
+                "picks": ["Patrick Mahomes"],
+                "byes": byes,
+                "wild_card_bonus": 0,
+            },
+        )
+        return {s["name"]: s for s in response.json()["suggestions"]}
+
+    with client_with_sheet(FakeSheet([])) as client:
+        one, both = suggestions(["KC"]), suggestions(["KC", "PHI"])
+
+    assert one["Jalen Hurts"]["second_bye"] is None
+    assert both["Jalen Hurts"]["second_bye"] == {"team": "KC", "odds": 1.0}
+    assert both["Jalen Hurts"]["score"] == pytest.approx(one["Jalen Hurts"]["score"] * 0.25)
+    assert both["Travis Kelce"]["score"] == pytest.approx(one["Travis Kelce"]["score"])

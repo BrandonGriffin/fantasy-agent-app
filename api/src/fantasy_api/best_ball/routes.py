@@ -92,6 +92,7 @@ from fantasy_api.best_ball.pod import (
     snake_slot,
 )
 from fantasy_api.best_ball.roster_fill import RosterFiller
+from fantasy_api.best_ball.second_bye import second_byes
 from fantasy_api.best_ball.site_prices import site_prices
 from fantasy_api.best_ball.suggestions import (
     PositionLimit,
@@ -102,6 +103,7 @@ from fantasy_api.best_ball.suggestions import (
     wild_card_lineup,
     with_clashes,
     with_overlap,
+    with_second_byes,
     with_simulation,
 )
 from fantasy_api.cache import Cached, RefreshableCache
@@ -671,6 +673,8 @@ async def playoff_suggestions(
     if playoffs is not None:
         met = clashes(playoffs, [info.nfl_team for info in roster])
         ranked = with_clashes(ranked, met, body.clash_factor)
+    shared_byes = second_byes(playoffs, [info.nfl_team for info in roster], byes)
+    ranked = with_second_byes(ranked, shared_byes, body.second_bye_factor)
     if body.simulation_weight > 0 and playoffs is not None:
         season = await _season_stats(stats)
         window = [players[sheet.player_key(s.name)] for s in _top(ranked, SIMULATED)]

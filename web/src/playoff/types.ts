@@ -102,6 +102,7 @@ export interface ScoreParts {
   bye_factor: number
   wait_factor: number
   clash_factor?: number
+  second_bye_factor?: number
   overlap_factor: number
 }
 
@@ -127,6 +128,7 @@ export interface Suggestion {
   team_factor?: number
   super_bowl_overlap?: number | null
   clashes?: Clash[]
+  second_bye?: { team: string; odds: number } | null
   parts?: ScoreParts
   score: number
   impacts: PairImpact[]
@@ -162,6 +164,7 @@ export interface SuggestionsRequest {
   ceiling_weight?: number
   overlap_factor?: number
   clash_factor?: number
+  second_bye_factor?: number
   contest_key?: string
   board?: BoardEntry[]
   pod_size?: number

@@ -7,6 +7,7 @@ from fantasy_api.best_ball.clashes import Clash
 from fantasy_api.best_ball.combos import ComboCount
 from fantasy_api.best_ball.lineup_sim import PlayerSim
 from fantasy_api.best_ball.models import Platform
+from fantasy_api.best_ball.second_bye import SecondBye
 from fantasy_api.best_ball.suggestions import (
     BYE_CAP,
     BYE_OVER_CAP_DISCOUNT,
@@ -35,6 +36,7 @@ from fantasy_api.best_ball.suggestions import (
     wild_card_lineup,
     with_clashes,
     with_overlap,
+    with_second_byes,
     with_simulation,
 )
 from fantasy_api.sources.google_sheet import PlayerInfo, parse_players
@@ -811,6 +813,24 @@ def test_a_divisional_meeting_is_shown_but_not_discounted() -> None:
 
     assert player.score == 1.0
     assert player.clashes == (Clash("BUF", 0.0, 0.4),)
+
+
+def test_a_second_bye_team_discounts_the_score_and_the_simulation_bonus() -> None:
+    shared = {"KC": SecondBye("SF", 0.8)}
+    new = with_second_byes([ranked("New", 1.0)], shared, 0.25)
+
+    [player] = with_simulation(new, {"New": sim(5.0)}, 2.0)
+
+    assert player.score == pytest.approx((1.0 + 2.0) * 0.4)
+    assert player.second_bye == shared["KC"]
+
+
+def test_a_teammate_on_a_second_bye_team_is_not_discounted() -> None:
+    teammate = replace(ranked("Teammate", 1.0), teammates=1)
+
+    [player] = with_second_byes([teammate], {"KC": SecondBye("SF", 0.8)}, 0.25)
+
+    assert player.score == 1.0
 
 
 def test_overlap_with_your_other_drafts_discounts_the_score_and_reranks() -> None:

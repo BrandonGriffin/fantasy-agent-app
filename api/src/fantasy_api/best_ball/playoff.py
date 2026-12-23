@@ -24,6 +24,7 @@ from fantasy_api.best_ball.suggestions import (
     OPEN_PAIR_BONUS,
     OPEN_PAIR_DISCOUNT,
     OPEN_PAIR_QB_ODDS,
+    SECOND_BYE_DISCOUNT,
     TEAMMATE_DISCOUNT,
     WILD_CARD_BONUS,
     RosterGrid,
@@ -258,6 +259,14 @@ class SuggestionsRequest(BaseModel):
         description="Multiplies the score of a player from a team you don't have yet that is "
         "sure to play one of your roster's teams in the Wild Card round, and in proportion for "
         "less likely meetings. 1 leaves them out of the score. Needs the playoff odds.",
+    )
+    second_bye_factor: float = Field(
+        default=SECOND_BYE_DISCOUNT,
+        ge=0,
+        le=1,
+        description="Multiplies the score of a player from a team you don't have yet that is "
+        "sure to have the bye along with one of your roster's teams, and in proportion for less "
+        "likely pairs. Two teams in byes are sure to; the rest needs the playoff odds.",
     )
     upcoming_picks: list[int] = Field(
         default=[],
