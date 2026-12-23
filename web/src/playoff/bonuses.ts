@@ -7,6 +7,7 @@ export interface Bonuses {
   teammateFactor: number
   newTeamFactor: number
   overlapFactor: number
+  clashFactor: number
 }
 
 export const DEFAULT_BONUSES: Bonuses = {
@@ -18,6 +19,7 @@ export const DEFAULT_BONUSES: Bonuses = {
   teammateFactor: 0.75,
   newTeamFactor: 0.5,
   overlapFactor: 0.5,
+  clashFactor: 0.25,
 }
 
 interface BonusSlider {
@@ -69,6 +71,13 @@ export const BONUS_SLIDERS: BonusSlider[] = [
   {
     key: 'overlapFactor',
     label: 'Super Bowls your other drafts already cover',
+    max: 1,
+    step: 0.05,
+    factor: true,
+  },
+  {
+    key: 'clashFactor',
+    label: 'New team sure to play one of yours in round 1',
     max: 1,
     step: 0.05,
     factor: true,

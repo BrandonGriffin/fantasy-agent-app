@@ -55,6 +55,10 @@ enough to reach the other positions' mins. A draft is twice as many rounds as th
 starters. Underdog lists receivers as W/T, so its limits are on QB, RB and W/T, and a WR or TE
 (a player only DraftKings' tab has) counts as W/T there.
 
+With simulated playoffs, a player from a new team that could meet one of the roster's in the
+Wild Card round has his score discounted toward the clash factor by the odds they do (see clashes),
+since one of the two is sure to go home.
+
 With a simulation weight, the top suggestions also get a lineup simulation (see
 lineup_sim), and the points a player would add, relative to the most any of them would,
 count that many times, discounted like the rest of his score by his availability and his
@@ -71,6 +75,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from fantasy_api.best_ball.availability import DEFAULT_SPREAD, AdpSpread, availability
+from fantasy_api.best_ball.clashes import Clash, clash_discount
 from fantasy_api.best_ball.combos import (
     AFC,
     NFC,
@@ -104,6 +109,7 @@ OPEN_PAIR_QB_ODDS = 0.5
 OPEN_PAIR_BONUS = 0.3
 COVERAGE_TARGET = 0.6
 COMBO_FLOOR = 0.05
+CLASH_DISCOUNT = 0.25
 
 _STARTERS = frozenset({"QB", "RB", "WR", "TE", RECEIVER})
 FREE_AGENT = "FA"
@@ -130,8 +136,8 @@ class PairImpact:
 @dataclass(frozen=True)
 class ScoreParts:
     """What went into a score: the terms added up, with their weights, then what was done
-    to them. The bye factor applies to the terms known before the simulation; the wait and
-    overlap factors, and the suggestion's stack and team factors, apply to every term."""
+    to them. The bye factor applies to the terms known before the simulation; the wait, clash
+    and overlap factors, and the suggestion's stack and team factors, apply to every term."""
 
     value: float = 0.0
     combo: float = 0.0
@@ -142,6 +148,7 @@ class ScoreParts:
     upside: float = 0.0
     bye_factor: float = 1.0
     wait_factor: float = 1.0
+    clash_factor: float = 1.0
     overlap_factor: float = 1.0
 
 
@@ -172,6 +179,7 @@ class Suggestion:
     team_factor: float = 1.0  # what his score is multiplied by for adding a team past the cap
     super_bowl_overlap: float | None = None  # share of your other drafts live in his team's
     # Super Bowls; None without other drafts or odds
+    clashes: tuple[Clash, ...] = ()  # roster teams his could meet in the first two rounds
     parts: ScoreParts = ScoreParts()
 
 
@@ -552,12 +560,36 @@ def with_simulation(
         bonus = points + pod + upside
         bonus *= wait_discount(suggestion.availability, can_wait_factor)
         bonus *= suggestion.stack_factor * suggestion.team_factor
+        bonus *= suggestion.parts.clash_factor
         scored.append(
             replace(
                 suggestion,
                 score=suggestion.score + bonus,
                 simulation=simulation,
                 parts=replace(suggestion.parts, points=points, pod=pod, upside=upside),
+            )
+        )
+    scored.sort(key=_rank)
+    return scored
+
+
+def with_clashes(
+    ranked: Iterable[Suggestion], met: Mapping[str, tuple[Clash, ...]], factor: float
+) -> list[Suggestion]:
+    """The suggestions re-ranked with each score discounted by the odds his team, the key,
+    plays one of the roster's teams in the Wild Card round. A player whose team is already
+    on the roster isn't discounted, since taking him adds no new clash. Run it before
+    with_simulation, which discounts what it adds the same way."""
+    scored = []
+    for suggestion in ranked:
+        his = met.get(suggestion.nfl_team, ())
+        discount = clash_discount(his, factor) if suggestion.teammates == 0 else 1.0
+        scored.append(
+            replace(
+                suggestion,
+                score=suggestion.score * discount,
+                clashes=his,
+                parts=replace(suggestion.parts, clash_factor=discount),
             )
         )
     scored.sort(key=_rank)

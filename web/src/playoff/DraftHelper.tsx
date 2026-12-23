@@ -23,6 +23,7 @@ const DRAFT_KEY = 'playoff-draft-in-progress'
 const REASONS_SHOWN = 3
 const TOP_REASONS = 3
 const FUTURE_SHOWN = 4
+const CLASH_SHOWN = 0.05
 const DEFAULT_VALUE_WEIGHT = 1
 const MAX_VALUE_WEIGHT = 3
 const DEFAULT_ODDS_WEIGHT = 1
@@ -277,6 +278,23 @@ function ceilingReason({ points, tail_points }: PlayerSim): string | null {
   return `+${tail_points.toFixed(1)} pts in your best 10% of playoffs (+${points.toFixed(1)} on average)`
 }
 
+function clashReasons({ nfl_team, clashes = [], parts }: Suggestion): string[] {
+  const met = (round: 'wild_card' | 'divisional') =>
+    clashes
+      .filter((clash) => clash[round] >= CLASH_SHOWN)
+      .sort((a, b) => b[round] - a[round])
+      .map((clash) => `your ${clash.team} ${percent(clash[round])}`)
+      .join(', ')
+  const first = met('wild_card')
+  const second = met('divisional')
+  const factor = parts?.clash_factor ?? 1
+  const discount = factor < 1 ? `: score × ${factor.toFixed(2)}` : ''
+  return [
+    ...(first ? [`${nfl_team} could play ${first} in round 1, and one goes home${discount}`] : []),
+    ...(second ? [`${nfl_team} could play ${second} in round 2`] : []),
+  ]
+}
+
 function overlapReason(
   { nfl_team, super_bowl_overlap }: Suggestion,
   otherDrafts: number,
@@ -458,6 +476,7 @@ function DraftHelper({
         teammate_factor: current.bonuses.teammateFactor,
         new_team_factor: current.bonuses.newTeamFactor,
         overlap_factor: current.bonuses.overlapFactor,
+        clash_factor: current.bonuses.clashFactor,
         ...(current.fromDraftKings && current.contestKey
           ? { contest_key: current.contestKey }
           : {}),
@@ -559,6 +578,7 @@ function DraftHelper({
       ...(stack ? [stack] : []),
       ...(team ? [team] : []),
       ...(overlap ? [overlap] : []),
+      ...clashReasons(suggestion),
       ...(suggestion.simulation ? [simulationReason(suggestion.simulation)] : []),
       ...(pod ? [pod] : []),
       ...(ceiling ? [ceiling] : []),
