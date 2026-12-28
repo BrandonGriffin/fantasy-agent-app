@@ -101,6 +101,7 @@ function minusText(suggestion: Suggestion, { laterPick }: ReasonContext): string
     [suggestion.team_factor ?? 1, `${nfl_team} would be your team number ${teams + 1}`],
     [parts.clash_factor ?? 1, clashText(suggestion)],
     [parts.second_bye_factor ?? 1, secondByeText(suggestion)],
+    [parts.trend_factor ?? 1, 'his ADP has been falling'],
     [parts.overlap_factor, `your other drafts already lean on ${nfl_team}`],
   ]
   const [factor, text] = minuses.reduce((worst, minus) => (minus[0] < worst[0] ? minus : worst))

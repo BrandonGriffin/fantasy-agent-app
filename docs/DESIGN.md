@@ -34,3 +34,18 @@
 **Decision:** The DraftKings and Underdog adapters use my session credentials, are off by default, and tests and the demo use sanitized recorded fixtures.
 **Why:** Session-cookie auth can't be shared or used in CI, and fixtures must not contain other users' data.
 **Tradeoff:** Those adapters are only tested against recorded fixtures, which can drift from the live APIs.
+
+## ADP history in the draft database
+Each time the playoff sheet is read, a site's ADP list is saved to `DRAFT_DB` if it differs
+from the last one saved. Whole lists are stored rather than changes, so "ADP on this date" is a
+plain lookup and a player who drops off the list shows up. The cost is a few hundred to about
+1,400 rows per new list. Dates are when a list was first read here, not when the site changed it.
+
+Suggestions use the history two ways. The odds a player lasts to a later pick go by his ADP
+carried 20% further along its last move, which is what 274 picks in five finished drafts showed
+(0.23 ± 0.06). His score is also scaled by how far he moved over two weeks, with a small default
+weight, because the history is too short to show that a two-week trend predicts anything. Moves
+are measured no later than the draft's last pick, since ADPs past it are stand-ins.
+
+`uv run backfill-adp` recovers partial lists from the suggestion log. It only adds lists older
+than the first one saved, so it's safe to run again.

@@ -279,6 +279,10 @@
   font-weight: 700;
 }
 
+.suggestion-trend {
+  white-space: nowrap;
+}
+
 .suggestion-score {
   font-weight: 600;
 }
