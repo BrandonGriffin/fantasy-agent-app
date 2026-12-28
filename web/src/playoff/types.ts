@@ -103,7 +103,14 @@ export interface ScoreParts {
   wait_factor: number
   clash_factor?: number
   second_bye_factor?: number
+  trend_factor?: number
   overlap_factor: number
+}
+
+export interface AdpTrend {
+  rise: number
+  last_rise: number
+  history: { taken_at: string; adp: number }[]
 }
 
 export interface Suggestion {
@@ -129,6 +136,7 @@ export interface Suggestion {
   super_bowl_overlap?: number | null
   clashes?: Clash[]
   second_bye?: { team: string; odds: number } | null
+  adp_trend?: AdpTrend | null
   parts?: ScoreParts
   score: number
   impacts: PairImpact[]
@@ -165,6 +173,7 @@ export interface SuggestionsRequest {
   overlap_factor?: number
   clash_factor?: number
   second_bye_factor?: number
+  trend_weight?: number
   contest_key?: string
   board?: BoardEntry[]
   pod_size?: number

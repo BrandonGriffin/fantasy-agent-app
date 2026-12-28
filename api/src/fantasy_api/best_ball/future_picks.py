@@ -68,7 +68,7 @@ def fill_picks(
                 continue
             if capped_reason(position, counts, plan.limits, rounds - size) is not None:
                 continue
-            if availability(info.adp, plan.current_pick, pick, plan.spread) < LASTS:
+            if availability(info.goes_at, plan.current_pick, pick, plan.spread) < LASTS:
                 continue
             best, best_value = info, needed
         if best is None:

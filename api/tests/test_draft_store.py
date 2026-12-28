@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from fantasy_api.best_ball.adp_history import AdpList, AdpPrice
 from fantasy_api.best_ball.draft_store import (
     DraftLoad,
     DraftStore,
@@ -368,3 +369,19 @@ def test_underdog_boards_stay_out_of_the_draftkings_numbers(tmp_path: Path) -> N
     assert list(reopened.underdog_boards()) == ["0a1b2c3d-0000-4000-8000-00000000abcd"]
     assert reopened.my_picks() == {}
     assert reopened.draft_states() == {}
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_adp_lists_come_back_by_site_oldest_first(new_store: StoreFactory, tmp_path: Path) -> None:
+    store = new_store(tmp_path)
+    prices = {"patrickmahomes": AdpPrice("Patrick Mahomes", "QB", "KC", 12.5)}
+    late = AdpList("DraftKings", LATER, prices)
+    early = AdpList("DraftKings", EARLY, prices, complete=False)
+    other = AdpList("Underdog", EARLY, prices)
+
+    for saved in (late, early, other, AdpList("DraftKings", LATER, {})):
+        store.save_adp_list(saved)
+
+    assert store.adp_lists("DraftKings") == [early, late]
+    assert store.adp_lists("DraftKings", since=LATER) == [late]
+    assert store.adp_lists("Underdog") == [other]

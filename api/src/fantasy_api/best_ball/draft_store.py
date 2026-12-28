@@ -11,6 +11,8 @@ Each request for suggestions is logged with what came back, so a decision can la
 matched to the pick actually made and replayed with other settings once the playoffs
 are played.
 
+Each new list of ADPs read from the sheet is kept too (see adp_history).
+
 The SQLite store opens a connection per call. Calls are sub-millisecond local writes, so
 they run on the event loop rather than in a thread, and a fresh connection sidesteps
 sqlite3's rule that a connection stays on the thread that opened it.
@@ -21,10 +23,11 @@ import sqlite3
 from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
+from fantasy_api.best_ball.adp_history import AdpList, AdpPrice
 from fantasy_api.best_ball.models import LiveDraft, LivePick
 from fantasy_api.best_ball.ownership import OwnershipSnapshot
 from fantasy_api.best_ball.pod import snake_slot
@@ -32,7 +35,7 @@ from fantasy_api.config import Settings
 
 logger = logging.getLogger(__name__)
 
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 FINISHED = "Completed"  # DraftKings' draftLifecycleState for a draft with every pick made
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS draft_loads (
@@ -87,6 +90,22 @@ CREATE TABLE IF NOT EXISTS underdog_board_picks (
     player TEXT NOT NULL,
     nfl_team TEXT NOT NULL,
     PRIMARY KEY (draft_id, overall)
+);
+CREATE TABLE IF NOT EXISTS adp_lists (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    taken_at TEXT NOT NULL,
+    complete INTEGER NOT NULL,
+    UNIQUE (source, taken_at)
+);
+CREATE TABLE IF NOT EXISTS adp_prices (
+    list_id INTEGER NOT NULL REFERENCES adp_lists (id),
+    player_key TEXT NOT NULL,
+    player TEXT NOT NULL,
+    position TEXT NOT NULL,
+    nfl_team TEXT NOT NULL,
+    adp REAL NOT NULL,
+    PRIMARY KEY (list_id, player_key)
 );
 """
 
@@ -186,6 +205,14 @@ class DraftStore(Protocol):
 
     def underdog_boards(self) -> dict[str, UnderdogBoard]: ...
 
+    def save_adp_list(self, adp_list: AdpList) -> None:
+        """Keeps the first list saved for a site and time; a repeat is ignored."""
+        ...
+
+    def adp_lists(self, source: str, since: datetime | None = None) -> list[AdpList]:
+        """A site's saved ADP lists, oldest first."""
+        ...
+
 
 class MemoryDraftStore:
     """Keeps only the latest ownership snapshot; lost when the API restarts."""
@@ -197,6 +224,7 @@ class MemoryDraftStore:
         self._logs: list[SuggestionLog] = []
         self._snapshots: dict[str, PodWinSnapshot] = {}
         self._underdog: dict[str, UnderdogBoard] = {}
+        self._adp: dict[tuple[str, datetime], AdpList] = {}
 
     def record_load(self, load: DraftLoad) -> None:
         names = frozenset(pick.name for pick in load.draft.picks)
@@ -255,6 +283,17 @@ class MemoryDraftStore:
 
     def underdog_boards(self) -> dict[str, UnderdogBoard]:
         return dict(self._underdog)
+
+    def save_adp_list(self, adp_list: AdpList) -> None:
+        self._adp.setdefault((adp_list.source, adp_list.taken_at), adp_list)
+
+    def adp_lists(self, source: str, since: datetime | None = None) -> list[AdpList]:
+        found = [
+            saved
+            for saved in self._adp.values()
+            if saved.source == source and (since is None or saved.taken_at >= since)
+        ]
+        return sorted(found, key=lambda saved: saved.taken_at)
 
 
 class SqliteDraftStore:
@@ -507,6 +546,54 @@ class SqliteDraftStore:
             )
             for draft_id, saved_at, teams, seat, advancing in boards
         }
+
+    def save_adp_list(self, adp_list: AdpList) -> None:
+        with closing(self._connect()) as db, db:
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO adp_lists (source, taken_at, complete) VALUES (?, ?, ?)",
+                (
+                    adp_list.source,
+                    adp_list.taken_at.astimezone(UTC).isoformat(),
+                    adp_list.complete,
+                ),
+            )
+            if cursor.rowcount == 0:
+                return
+            db.executemany(
+                "INSERT INTO adp_prices (list_id, player_key, player, position, nfl_team, adp)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (cursor.lastrowid, key, price.name, price.position, price.nfl_team, price.adp)
+                    for key, price in adp_list.prices.items()
+                ],
+            )
+
+    def adp_lists(self, source: str, since: datetime | None = None) -> list[AdpList]:
+        start = since.astimezone(UTC).isoformat() if since else ""
+        with closing(self._connect()) as db:
+            lists = db.execute(
+                "SELECT id, taken_at, complete FROM adp_lists"
+                " WHERE source = ? AND taken_at >= ? ORDER BY taken_at",
+                (source, start),
+            ).fetchall()
+            rows = db.execute(
+                "SELECT list_id, player_key, player, position, nfl_team, adp FROM adp_prices"
+                " WHERE list_id IN"
+                " (SELECT id FROM adp_lists WHERE source = ? AND taken_at >= ?)",
+                (source, start),
+            ).fetchall()
+        prices: dict[int, dict[str, AdpPrice]] = {}
+        for list_id, key, player, position, nfl_team, adp in rows:
+            prices.setdefault(list_id, {})[key] = AdpPrice(player, position, nfl_team, adp)
+        return [
+            AdpList(
+                source=source,
+                taken_at=datetime.fromisoformat(taken_at),
+                prices=prices.get(list_id, {}),
+                complete=bool(complete),
+            )
+            for list_id, taken_at, complete in lists
+        ]
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._path)

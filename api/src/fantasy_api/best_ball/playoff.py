@@ -7,6 +7,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from fantasy_api import normalize
+from fantasy_api.best_ball.adp_history import TREND_WEIGHT
 from fantasy_api.best_ball.combo_health import ComboHealth
 from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
 from fantasy_api.best_ball.exposure import SuperBowlExposure
@@ -267,6 +268,14 @@ class SuggestionsRequest(BaseModel):
         description="Multiplies the score of a player from a team you don't have yet that is "
         "sure to have the bye along with one of your roster's teams, and in proportion for less "
         "likely pairs. Two teams in byes are sure to; the rest needs the playoff odds.",
+    )
+    trend_weight: float = Field(
+        default=TREND_WEIGHT,
+        ge=0,
+        le=1,
+        description="How much a move in a player's ADP over the last two weeks scales his "
+        "score, by the share of his ADP he moved: up for a riser, down for a faller. 0 leaves "
+        "it out of the score.",
     )
     upcoming_picks: list[int] = Field(
         default=[],

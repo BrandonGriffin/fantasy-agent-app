@@ -124,6 +124,12 @@ class PlayerInfo:
     nfl_team: str
     adp: float | None = None
     value: float | None = None  # the ADP tab's Value column: higher is a more valuable pick
+    expected_pick: float | None = None  # where he's likely to go given how his ADP has moved;
+    # None to go by the ADP alone
+
+    @property
+    def goes_at(self) -> float | None:
+        return self.adp if self.expected_pick is None else self.expected_pick
 
 
 @dataclass(frozen=True)

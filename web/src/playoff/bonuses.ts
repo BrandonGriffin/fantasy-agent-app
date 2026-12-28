@@ -9,6 +9,7 @@ export interface Bonuses {
   overlapFactor: number
   clashFactor: number
   secondByeFactor: number
+  trendWeight: number
 }
 
 export const DEFAULT_BONUSES: Bonuses = {
@@ -22,6 +23,7 @@ export const DEFAULT_BONUSES: Bonuses = {
   overlapFactor: 0.5,
   clashFactor: 0.25,
   secondByeFactor: 0.25,
+  trendWeight: 0.25,
 }
 
 interface BonusSlider {
@@ -90,6 +92,13 @@ export const BONUS_SLIDERS: BonusSlider[] = [
     max: 1,
     step: 0.05,
     factor: true,
+  },
+  {
+    key: 'trendWeight',
+    label: 'ADP trend (risers up, fallers down)',
+    max: 1,
+    step: 0.05,
+    factor: false,
   },
 ]
 

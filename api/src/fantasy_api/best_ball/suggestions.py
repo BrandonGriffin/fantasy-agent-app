@@ -63,6 +63,9 @@ A player from a new team that could have the bye in the same playoffs as one of 
 has his score discounted toward the second bye factor by the odds of it (see second_bye),
 since neither would score in the Wild Card round.
 
+A player whose ADP has been rising has his score multiplied up, and one who's been falling
+down, by the share of his ADP he moved times the trend weight (see adp_history).
+
 With a simulation weight, the top suggestions also get a lineup simulation (see
 lineup_sim), and the points a player would add, relative to the most any of them would,
 count that many times, discounted like the rest of his score by his availability and his
@@ -78,6 +81,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
+from fantasy_api.best_ball.adp_history import AdpTrend, trend_factor
 from fantasy_api.best_ball.availability import DEFAULT_SPREAD, AdpSpread, availability
 from fantasy_api.best_ball.clashes import Clash, clash_discount
 from fantasy_api.best_ball.combos import (
@@ -143,7 +147,7 @@ class PairImpact:
 class ScoreParts:
     """What went into a score: the terms added up, with their weights, then what was done
     to them. The bye factor applies to the terms known before the simulation; the wait, clash,
-    second bye and overlap factors, and the suggestion's stack and team factors, apply to
+    second bye, trend and overlap factors, and the suggestion's stack and team factors, apply to
     every term."""
 
     value: float = 0.0
@@ -157,6 +161,7 @@ class ScoreParts:
     wait_factor: float = 1.0
     clash_factor: float = 1.0
     second_bye_factor: float = 1.0
+    trend_factor: float = 1.0
     overlap_factor: float = 1.0
 
 
@@ -189,6 +194,7 @@ class Suggestion:
     # Super Bowls; None without other drafts or odds
     clashes: tuple[Clash, ...] = ()  # roster teams his could meet in the first two rounds
     second_bye: SecondBye | None = None  # a roster team his could share the bye week with
+    adp_trend: AdpTrend | None = None  # None until an earlier ADP list has him
     parts: ScoreParts = ScoreParts()
 
 
@@ -478,7 +484,7 @@ def suggest_picks(
     for candidate, impacts, combo in scored:
         value = (candidate.value or 0.0) / best_value if best_value > 0 else 0.0
         odds = (
-            availability(candidate.adp, current_pick, later_pick, spread)
+            availability(candidate.goes_at, current_pick, later_pick, spread)
             if later_pick is not None
             else None
         )
@@ -570,6 +576,7 @@ def with_simulation(
         bonus *= wait_discount(suggestion.availability, can_wait_factor)
         bonus *= suggestion.stack_factor * suggestion.team_factor
         bonus *= suggestion.parts.clash_factor * suggestion.parts.second_bye_factor
+        bonus *= suggestion.parts.trend_factor
         scored.append(
             replace(
                 suggestion,
@@ -622,6 +629,27 @@ def with_second_byes(
                 score=suggestion.score * discount,
                 second_bye=his,
                 parts=replace(suggestion.parts, second_bye_factor=discount),
+            )
+        )
+    scored.sort(key=_rank)
+    return scored
+
+
+def with_trends(
+    ranked: Iterable[Suggestion], moved: Mapping[str, AdpTrend], weight: float
+) -> list[Suggestion]:
+    """The suggestions re-ranked with each score scaled by how the player's ADP, keyed by
+    name, has moved. Run it before with_simulation, which scales what it adds the same way."""
+    scored = []
+    for suggestion in ranked:
+        trend = moved.get(suggestion.name)
+        factor = trend_factor(trend, weight)
+        scored.append(
+            replace(
+                suggestion,
+                score=suggestion.score * factor,
+                adp_trend=trend,
+                parts=replace(suggestion.parts, trend_factor=factor),
             )
         )
     scored.sort(key=_rank)
@@ -690,7 +718,7 @@ def _gettable_qb_teams(
         team
         for team, starter in starters.items()
         if starter.name in still_open
-        and availability(starter.adp, current_pick, later_pick, spread) >= min_odds
+        and availability(starter.goes_at, current_pick, later_pick, spread) >= min_odds
     )
 
 

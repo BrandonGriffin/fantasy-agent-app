@@ -1,4 +1,6 @@
 import asyncio
+import logging
+import sqlite3
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable, Mapping
 from contextlib import suppress
@@ -10,6 +12,16 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request, status
 
 from fantasy_api.best_ball import combo_health, combos
+from fantasy_api.best_ball.adp_history import (
+    MAX_AGE,
+    AdpList,
+    AdpPrice,
+    AdpTrend,
+    expected_pick,
+    is_new,
+    last_complete,
+    trends,
+)
 from fantasy_api.best_ball.availability import DEFAULT_SPREAD, AdpSpread, fit_spread
 from fantasy_api.best_ball.board_paste import draft_id, parse_board
 from fantasy_api.best_ball.clashes import clashes
@@ -105,6 +117,7 @@ from fantasy_api.best_ball.suggestions import (
     with_overlap,
     with_second_byes,
     with_simulation,
+    with_trends,
 )
 from fantasy_api.cache import Cached, RefreshableCache
 from fantasy_api.config import Settings
@@ -114,6 +127,7 @@ from fantasy_api.sources.espn import EspnError
 from fantasy_api.sources.google_sheet import PlayerInfo, SheetError
 from fantasy_api.sources.sleeper import SeasonStats, SleeperError
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/best-ball", tags=["best-ball"])
 SIMULATED = 40
 HISTORY_LIMITS = {
@@ -128,6 +142,7 @@ UNDERDOG_HISTORY_LIMITS = {
     "W/T": PositionLimit(min=4, max=6),
 }  # and its Underdog ones
 STATS_MAX_AGE = timedelta(hours=12)
+DRAFT_START_SHEET_AGE = timedelta(minutes=5)
 UNDRAFTED_OWNERSHIP = 0.05  # a DK own % below this shows as 0.0%
 
 
@@ -439,10 +454,12 @@ async def playoff_combos(
 @router.post("/playoff/refresh")
 async def refresh_playoff_sheet(
     cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
+    store: Annotated[DraftStore, Depends(draft_store)],
 ) -> PlayoffSheetStatus:
-    """Read the playoff sheet again, e.g. after adding a roster."""
+    """Read the playoff sheet again, e.g. after adding a roster. New ADPs are saved."""
 
     cached = await _read_playoff_sheet(cache.refresh)
+    _record_adp(cached, store)
     return PlayoffSheetStatus(
         fetched_at=cached.fetched_at,
         rosters=len(cached.value.rosters.teams),
@@ -604,6 +621,8 @@ async def playoff_suggestions(
     Once a draft with DK own % has been loaded, a player with no ADP, an own % that shows as
     0.0% and no picks in your finished drafts isn't suggested, since the field doesn't draft
     him: a backup QB, say.
+    The sheet is read again at the start of a draft, and ADPs that changed are saved. How a
+    player's ADP has moved scales his score by trend_weight and shifts when he's likely to go.
     Every request is saved to the suggestion log with its response.
     """
 
@@ -617,8 +636,10 @@ async def playoff_suggestions(
     except ValueError as err:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
 
-    cached = await _read_playoff_sheet(cache.get)
-    sheet = cached.value
+    cached = await _sheet_for_draft(cache, starting=not _named(body.picks))
+    _record_adp(cached, store)
+    moved = _adp_trends(body.platform, cached, store)
+    sheet = _with_expected_picks(cached.value, body.platform, moved)
     players = sheet.players.get(body.platform, {})
     others = _other_drafts(body, sheet, players, store)
     forecast_odds = (
@@ -675,6 +696,11 @@ async def playoff_suggestions(
         ranked = with_clashes(ranked, met, body.clash_factor)
     shared_byes = second_byes(playoffs, [info.nfl_team for info in roster], byes)
     ranked = with_second_byes(ranked, shared_byes, body.second_bye_factor)
+    ranked = with_trends(
+        ranked,
+        {players[key].name: trend for key, trend in moved.items() if key in players},
+        body.trend_weight,
+    )
     if body.simulation_weight > 0 and playoffs is not None:
         season = await _season_stats(stats)
         window = [players[sheet.player_key(s.name)] for s in _top(ranked, SIMULATED)]
@@ -1070,6 +1096,57 @@ async def _read_playoff_sheet(
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, f"could not read the playoff sheet: {err}"
         ) from err
+
+
+async def _sheet_for_draft(
+    cache: RefreshableCache[PlayoffSheet], *, starting: bool
+) -> Cached[PlayoffSheet]:
+    """The cached sheet, read again at the start of a draft so new ADPs count from the first
+    pick; the copy already read if that fails."""
+    cached = await _read_playoff_sheet(cache.get)
+    if starting and datetime.now(UTC) - cached.fetched_at > DRAFT_START_SHEET_AGE:
+        with suppress(SheetError):
+            return await cache.refresh()
+    return cached
+
+
+def _record_adp(cached: Cached[PlayoffSheet], store: DraftStore) -> None:
+    """Saves each site's ADPs if they changed; a failed write never fails the request."""
+    try:
+        for platform, players in cached.value.players.items():
+            last = last_complete(store.adp_lists(platform, cached.fetched_at - MAX_AGE))
+            prices = {
+                key: AdpPrice(info.name, info.position, info.nfl_team, info.adp)
+                for key, info in players.items()
+                if info.adp
+            }
+            if is_new(prices, last):
+                store.save_adp_list(AdpList(platform, cached.fetched_at, prices))
+    except sqlite3.Error:
+        logger.warning("could not save the ADP lists", exc_info=True)
+
+
+def _adp_trends(
+    platform: Platform, cached: Cached[PlayoffSheet], store: DraftStore
+) -> dict[str, AdpTrend]:
+    try:
+        lists = store.adp_lists(platform, cached.fetched_at - 2 * MAX_AGE)
+        return trends(lists, POD_SIZE * draft_rounds(platform))
+    except sqlite3.Error:
+        logger.warning("could not read the ADP history", exc_info=True)
+        return {}
+
+
+def _with_expected_picks(
+    sheet: PlayoffSheet, platform: Platform, moved: Mapping[str, AdpTrend]
+) -> PlayoffSheet:
+    players = {
+        key: replace(info, expected_pick=expected_pick(info.adp, moved.get(key)))
+        if info.adp
+        else info
+        for key, info in sheet.players.get(platform, {}).items()
+    }
+    return replace(sheet, players={**sheet.players, platform: players})
 
 
 @router.get("/playoff/history")

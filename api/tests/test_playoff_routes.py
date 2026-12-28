@@ -1,12 +1,13 @@
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from fantasy_api import normalize
@@ -373,6 +374,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
         "super_bowl_overlap": None,
         "clashes": [],
         "second_bye": None,
+        "adp_trend": None,
         "parts": {
             "value": 0.0,
             "combo": 1.0,
@@ -385,6 +387,7 @@ def test_suggestions_rank_available_players_by_combo_value() -> None:
             "wait_factor": 1.0,
             "clash_factor": 1.0,
             "second_bye_factor": 1.0,
+            "trend_factor": 1.0,
             "overlap_factor": 1.0,
         },
         "score": 1.0,
@@ -1739,3 +1742,66 @@ def test_suggestions_discount_a_second_bye_team() -> None:
     assert both["Jalen Hurts"]["second_bye"] == {"team": "KC", "odds": 1.0}
     assert both["Jalen Hurts"]["score"] == pytest.approx(one["Jalen Hurts"]["score"] * 0.25)
     assert both["Travis Kelce"]["score"] == pytest.approx(one["Travis Kelce"]["score"])
+
+
+def priced(adps: dict[str, float]) -> dict[str, PlayerInfo]:
+    return {
+        key: replace(info, adp=adps.get(info.name, 50.0), value=10.0)
+        for key, info in PLAYERS.items()
+    }
+
+
+def test_new_adps_are_saved_and_scale_scores_and_the_odds_of_lasting() -> None:
+    def suggestions(weight: float) -> dict[str, dict[str, Any]]:
+        response = client.post(
+            "/best-ball/playoff/suggestions",
+            json={
+                "platform": "DraftKings",
+                "picks": ["Patrick Mahomes"],
+                "later_pick": 20,
+                "trend_weight": weight,
+            },
+        )
+        return {s["name"]: s for s in response.json()["suggestions"]}
+
+    store = MemoryDraftStore()
+    sheet = FakeSheet([])
+    sheet.draftkings = priced({"Travis Kelce": 40.0, "Saquon Barkley": 10.0})
+    reads = iter([FETCHED_AT, FETCHED_AT + timedelta(days=2), FETCHED_AT + timedelta(days=3)])
+    cache = RefreshableCache(sheet, clock=lambda: next(reads))
+
+    with client_with_sheet(sheet, store) as client:
+        app = cast(FastAPI, client.app)
+        app.dependency_overrides[playoff_sheet] = lambda: cache
+        before = suggestions(0.5)
+        sheet.draftkings = priced({"Travis Kelce": 20.0, "Saquon Barkley": 20.0})
+        client.post("/best-ball/playoff/refresh")
+        client.post("/best-ball/playoff/refresh")
+        off, on = suggestions(0), suggestions(0.5)
+
+    assert before["Travis Kelce"]["adp_trend"] is None
+    assert len(store.adp_lists(Platform.DRAFTKINGS)) == 2
+    assert store.adp_lists(Platform.UNDERDOG) == []
+    assert on["Travis Kelce"]["adp_trend"]["rise"] == 20.0
+    assert on["Saquon Barkley"]["adp_trend"]["rise"] == -10.0
+    assert on["Travis Kelce"]["score"] == pytest.approx(off["Travis Kelce"]["score"] * 1.25)
+    assert on["Saquon Barkley"]["score"] == pytest.approx(off["Saquon Barkley"]["score"] * 0.75)
+    assert on["Travis Kelce"]["availability"] < on["Saquon Barkley"]["availability"]
+
+
+def test_the_sheet_is_read_again_at_the_start_of_a_draft_only() -> None:
+    sheet = FakeSheet([])
+    with client_with_sheet(sheet) as client:
+
+        def suggest(picks: list[str]) -> int:
+            return client.post(
+                "/best-ball/playoff/suggestions", json={"platform": "DraftKings", "picks": picks}
+            ).status_code
+
+        suggest(["Patrick Mahomes"])
+        assert sheet.loads == 1
+        suggest([])
+        assert sheet.loads == 2
+        sheet.error = SheetLayoutError("ADP header is missing columns: ['Player']")
+        assert suggest([]) == 200
+        assert sheet.loads == 3

@@ -7,6 +7,7 @@ import LiveDraftPicker from './LiveDraftPicker'
 import MyTeam from './MyTeam'
 import { topReason } from './topReasons'
 import type {
+  AdpTrend,
   BoardEntry,
   BoardResponse,
   LiveDraftResponse,
@@ -304,6 +305,22 @@ function secondByeReasons({ nfl_team, second_bye, parts }: Suggestion): string[]
   ]
 }
 
+function trendText({ rise }: AdpTrend): string {
+  if (Math.abs(rise) < 0.05) return '–'
+  return `${rise > 0 ? '▲' : '▼'} ${Math.abs(rise).toFixed(1)}`
+}
+
+function trendReason({ adp_trend, parts }: Suggestion): string | null {
+  if (!adp_trend || Math.abs(adp_trend.rise) < 0.05) return null
+  const { rise, history } = adp_trend
+  const day = (iso: string) =>
+    new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' })
+  const points = history.map(({ taken_at, adp }) => `${adp.toFixed(1)} (${day(taken_at)})`)
+  const factor = parts?.trend_factor ?? 1
+  const scaled = factor === 1 ? '' : `: score × ${factor.toFixed(2)}`
+  return `ADP ${rise > 0 ? 'rising' : 'falling'}, ${points.join(' → ')}${scaled}`
+}
+
 function overlapReason(
   { nfl_team, super_bowl_overlap }: Suggestion,
   otherDrafts: number,
@@ -393,7 +410,7 @@ interface DraftHelperProps {
 
 const IGNORE = () => {}
 
-type SortKey = 'score' | 'adp' | 'lineup' | 'points' | 'pod' | 'own' | 'field' | 'mine'
+type SortKey = 'score' | 'adp' | 'trend' | 'lineup' | 'points' | 'pod' | 'own' | 'field' | 'mine'
 
 interface Sort {
   key: SortKey
@@ -408,6 +425,8 @@ function sortValue(suggestion: Suggestion, key: SortKey): number | null {
       return suggestion.score
     case 'adp':
       return suggestion.adp
+    case 'trend':
+      return suggestion.adp_trend?.rise ?? null
     case 'lineup':
       return suggestion.simulation?.counted ?? null
     case 'points':
@@ -487,6 +506,7 @@ function DraftHelper({
         overlap_factor: current.bonuses.overlapFactor,
         clash_factor: current.bonuses.clashFactor,
         second_bye_factor: current.bonuses.secondByeFactor,
+        trend_weight: current.bonuses.trendWeight,
         ...(current.fromDraftKings && current.contestKey
           ? { contest_key: current.contestKey }
           : {}),
@@ -574,6 +594,7 @@ function DraftHelper({
     const matchups = suggestion.simulation ? matchupReason(suggestion.simulation) : null
     const recent = suggestion.simulation ? recentReason(suggestion.simulation) : null
     const future = suggestion.simulation ? futureReason(suggestion.simulation) : null
+    const trend = trendReason(suggestion)
     const stack = stackReason(suggestion)
     const team = teamReason(suggestion)
     const otherDrafts = result.status === 'loaded' ? (result.data.other_drafts ?? 0) : 0
@@ -590,6 +611,7 @@ function DraftHelper({
       ...(overlap ? [overlap] : []),
       ...clashReasons(suggestion),
       ...secondByeReasons(suggestion),
+      ...(trend ? [trend] : []),
       ...(suggestion.simulation ? [simulationReason(suggestion.simulation)] : []),
       ...(pod ? [pod] : []),
       ...(ceiling ? [ceiling] : []),
@@ -635,7 +657,7 @@ function DraftHelper({
   }
   const simulated = result.status === 'loaded' && result.data.simulation_runs !== null
   const podded = simulated && (result.data.pod_opponents ?? 0) > 0
-  const columns = 7 + (simulated ? 2 : 0) + (podded ? 1 : 0)
+  const columns = 8 + (simulated ? 2 : 0) + (podded ? 1 : 0)
   const advancingNow = draft.fromBoard ? draft.advancing : 1
 
   return (
@@ -910,6 +932,12 @@ function DraftHelper({
                       <th scope="col">Player</th>
                       <th scope="col">Slot</th>
                       {header('adp', 'ADP')}
+                      {header(
+                        'trend',
+                        <abbr title="Picks his ADP moved over the last two weeks: ▲ going earlier, ▼ going later">
+                          Trend
+                        </abbr>,
+                      )}
                       {header('score', 'Score')}
                       {simulated && (
                         <>
@@ -988,6 +1016,9 @@ function DraftHelper({
                             </th>
                             <td>{slotFor(suggestion.position, result.data.roster.needs)}</td>
                             <td>{suggestion.adp?.toFixed(1) ?? '–'}</td>
+                            <td className="suggestion-trend">
+                              {suggestion.adp_trend ? trendText(suggestion.adp_trend) : '–'}
+                            </td>
                             <td className="suggestion-score">{suggestion.score.toFixed(2)}</td>
                             {simulated && (
                               <>

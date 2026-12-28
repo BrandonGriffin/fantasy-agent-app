@@ -202,6 +202,7 @@ describe('LiveDraftPicker', () => {
       overlap_factor: 0.5,
       clash_factor: 0.25,
       second_bye_factor: 0.25,
+      trend_weight: 0.25,
       contest_key: '100000102',
       upcoming_picks: [12],
     })

@@ -170,6 +170,7 @@ describe('DraftHelper', () => {
       overlap_factor: 0.5,
       clash_factor: 0.25,
       second_bye_factor: 0.25,
+      trend_weight: 0.25,
     })
   })
 
@@ -1180,5 +1181,48 @@ describe('teams that could meet early', () => {
     expect(
       screen.getByText(/Held back because PHI is 40% likely to play your GB in round 1/),
     ).toBeInTheDocument()
+  })
+})
+
+describe('ADP trend', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it('shows, explains and sorts by how far each ADP moved', async () => {
+    const [smith, hurts] = RESPONSE.suggestions
+    const trend = (from: number, to: number) => ({
+      rise: from - to,
+      last_rise: from - to,
+      history: [
+        { taken_at: '2026-12-15T18:00:00Z', adp: from },
+        { taken_at: '2026-12-28T18:00:00Z', adp: to },
+      ],
+    })
+    stubSuggestions(async () =>
+      Response.json({
+        ...RESPONSE,
+        suggestions: [
+          { ...smith, adp_trend: trend(27.3, 47) },
+          { ...hurts, adp_trend: trend(33, 11.5) },
+          { ...smith, name: 'New Player', adp_trend: null },
+        ],
+      }),
+    )
+
+    render(<DraftHelper excluded={[]} />)
+    fillDraft('Patrick Mahomes')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest picks' }))
+
+    const table = await screen.findByRole('table', { name: 'Suggested picks' })
+    expect(within(table).getByText('▼ 19.7')).toBeInTheDocument()
+    expect(within(table).getByText('▲ 21.5')).toBeInTheDocument()
+    expect(
+      within(table).getByText(/ADP falling, 27\.3 \(Dec 15\) → 47\.0 \(Dec 28\)/),
+    ).toBeVisible()
+
+    fireEvent.click(within(table).getByRole('button', { name: 'Trend' }))
+    const names = [...table.querySelectorAll('.suggestion-name')].map((name) => name.textContent)
+    expect(names).toEqual(['Jalen Hurts', 'DeVonta Smith', 'New Player'])
   })
 })
