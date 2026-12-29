@@ -466,8 +466,9 @@ class PodRoster(BaseModel):
     slot: int  # draft slot, 1 to the pod size
     drafter: str | None  # DraftKings username; None before their first pick
     mine: bool
-    pod_win: float | None  # chance this roster wins the pod in Wild Card week
-    wild_card_players: float  # expected to play in Wild Card week, simulated picks included
+    pod_win: float | None  # chance this roster finishes the round in the advancing spots
+    wild_card_players: float | None  # expected to play in Wild Card week, simulated picks
+    # included; None in a later round's pod
     picks: list[PodPick]  # made, then simulated, each in pick order
     points: float | None = None  # its best lineup's this round; None until it starts
     players_left: int | None = None  # with some of their game still to play
@@ -486,6 +487,32 @@ class RoundScore(BaseModel):
     margin: float | None  # points above the first roster out, or below the last one in;
     # None when the whole pod advances
     players_left: int
+
+
+class LaterRound(BaseModel):
+    """The new pod your roster joined after advancing."""
+
+    model_config = ConfigDict(frozen=True)
+
+    round: int  # 2 for the Divisional round to 4 for the Super Bowl
+    name: str
+    advancing: int
+    pod_size: int
+    pod_win: float | None  # None until every game in the round is set
+    score: RoundScore | None  # once the round starts
+    pod: list[PodRoster]  # yours first
+
+
+class RoundPodRequest(BaseModel):
+    round: int = Field(ge=2, le=4, description="2 Divisional, 3 Conference, 4 Super Bowl.")
+    advancing: int = Field(default=1, ge=1, description="Rosters that advance from the pod.")
+    text: str = Field(max_length=200_000, description="The pod's rosters, copied from the site.")
+
+
+class RoundPodResponse(BaseModel):
+    rosters: int  # in the pod, yours included
+    included_yours: bool  # your roster was found whole in the paste
+    unmatched: list[str]  # text that looks like a player's name but isn't one on the sheet
 
 
 class DraftHistoryEntry(BaseModel):
@@ -509,6 +536,7 @@ class DraftHistoryEntry(BaseModel):
     pod_wild_card_players: float | None  # the same, averaged over the other rosters
     pod: list[PodRoster]  # every roster in the pod by slot; empty without the pod simulated
     score: RoundScore | None = None  # once the round starts; pod_win then counts its points
+    later: list[LaterRound] = []  # rounds after the Wild Card whose pods you've pasted
 
 
 class DraftHistoryResponse(BaseModel):

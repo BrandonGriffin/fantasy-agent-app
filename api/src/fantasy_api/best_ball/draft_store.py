@@ -11,6 +11,8 @@ Each request for suggestions is logged with what came back, so a decision can la
 matched to the pick actually made and replayed with other settings once the playoffs
 are played.
 
+Your pods in later playoff rounds are kept by draft and round, without anyone's username.
+
 Each new list of ADPs read from the sheet is kept too (see adp_history).
 
 The SQLite store opens a connection per call. Calls are sub-millisecond local writes, so
@@ -31,11 +33,12 @@ from fantasy_api.best_ball.adp_history import AdpList, AdpPrice
 from fantasy_api.best_ball.models import LiveDraft, LivePick
 from fantasy_api.best_ball.ownership import OwnershipSnapshot
 from fantasy_api.best_ball.pod import snake_slot
+from fantasy_api.best_ball.round_pods import RoundPod
 from fantasy_api.config import Settings
 
 logger = logging.getLogger(__name__)
 
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 6
 FINISHED = "Completed"  # DraftKings' draftLifecycleState for a draft with every pick made
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS draft_loads (
@@ -90,6 +93,21 @@ CREATE TABLE IF NOT EXISTS underdog_board_picks (
     player TEXT NOT NULL,
     nfl_team TEXT NOT NULL,
     PRIMARY KEY (draft_id, overall)
+);
+CREATE TABLE IF NOT EXISTS round_pods (
+    contest_key TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    saved_at TEXT NOT NULL,
+    advancing INTEGER NOT NULL,
+    PRIMARY KEY (contest_key, round)
+);
+CREATE TABLE IF NOT EXISTS round_pod_players (
+    contest_key TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    roster INTEGER NOT NULL,
+    place INTEGER NOT NULL,
+    player TEXT NOT NULL,
+    PRIMARY KEY (contest_key, round, roster, place)
 );
 CREATE TABLE IF NOT EXISTS adp_lists (
     id INTEGER PRIMARY KEY,
@@ -205,6 +223,14 @@ class DraftStore(Protocol):
 
     def underdog_boards(self) -> dict[str, UnderdogBoard]: ...
 
+    def save_round_pod(self, pod: RoundPod) -> None:
+        """Replaces any pod saved for the draft and round."""
+        ...
+
+    def round_pods(self) -> dict[str, list[RoundPod]]:
+        """Each draft's later pods, by round."""
+        ...
+
     def save_adp_list(self, adp_list: AdpList) -> None:
         """Keeps the first list saved for a site and time; a repeat is ignored."""
         ...
@@ -224,6 +250,7 @@ class MemoryDraftStore:
         self._logs: list[SuggestionLog] = []
         self._snapshots: dict[str, PodWinSnapshot] = {}
         self._underdog: dict[str, UnderdogBoard] = {}
+        self._round_pods: dict[tuple[str, int], RoundPod] = {}
         self._adp: dict[tuple[str, datetime], AdpList] = {}
 
     def record_load(self, load: DraftLoad) -> None:
@@ -283,6 +310,15 @@ class MemoryDraftStore:
 
     def underdog_boards(self) -> dict[str, UnderdogBoard]:
         return dict(self._underdog)
+
+    def save_round_pod(self, pod: RoundPod) -> None:
+        self._round_pods[pod.contest_key, pod.round] = pod
+
+    def round_pods(self) -> dict[str, list[RoundPod]]:
+        by_draft: dict[str, list[RoundPod]] = {}
+        for _, pod in sorted(self._round_pods.items()):
+            by_draft.setdefault(pod.contest_key, []).append(pod)
+        return by_draft
 
     def save_adp_list(self, adp_list: AdpList) -> None:
         self._adp.setdefault((adp_list.source, adp_list.taken_at), adp_list)
@@ -546,6 +582,54 @@ class SqliteDraftStore:
             )
             for draft_id, saved_at, teams, seat, advancing in boards
         }
+
+    def save_round_pod(self, pod: RoundPod) -> None:
+        saved = (pod.contest_key, pod.round)
+        with closing(self._connect()) as db, db:
+            db.execute("DELETE FROM round_pod_players WHERE contest_key = ? AND round = ?", saved)
+            db.execute(
+                "INSERT INTO round_pods (contest_key, round, saved_at, advancing)"
+                " VALUES (?, ?, ?, ?)"
+                " ON CONFLICT (contest_key, round) DO UPDATE SET"
+                " saved_at = excluded.saved_at, advancing = excluded.advancing",
+                (*saved, pod.saved_at.isoformat(), pod.advancing),
+            )
+            db.executemany(
+                "INSERT INTO round_pod_players (contest_key, round, roster, place, player)"
+                " VALUES (?, ?, ?, ?, ?)",
+                [
+                    (*saved, number, place, player)
+                    for number, roster in enumerate(pod.rosters, start=1)
+                    for place, player in enumerate(roster, start=1)
+                ],
+            )
+
+    def round_pods(self) -> dict[str, list[RoundPod]]:
+        with closing(self._connect()) as db:
+            pods = db.execute(
+                "SELECT contest_key, round, saved_at, advancing FROM round_pods"
+                " ORDER BY contest_key, round"
+            ).fetchall()
+            players = db.execute(
+                "SELECT contest_key, round, roster, player FROM round_pod_players"
+                " ORDER BY contest_key, round, roster, place"
+            ).fetchall()
+        rosters: dict[tuple[str, int], dict[int, list[str]]] = {}
+        for contest_key, round_number, roster, player in players:
+            pod = rosters.setdefault((contest_key, round_number), {})
+            pod.setdefault(roster, []).append(player)
+        by_draft: dict[str, list[RoundPod]] = {}
+        for contest_key, round_number, saved_at, advancing in pods:
+            by_draft.setdefault(contest_key, []).append(
+                RoundPod(
+                    contest_key=contest_key,
+                    round=round_number,
+                    saved_at=datetime.fromisoformat(saved_at),
+                    advancing=advancing,
+                    rosters=list(rosters.get((contest_key, round_number), {}).values()),
+                )
+            )
+        return by_draft
 
     def save_adp_list(self, adp_list: AdpList) -> None:
         with closing(self._connect()) as db, db:

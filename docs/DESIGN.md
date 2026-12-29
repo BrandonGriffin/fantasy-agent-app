@@ -79,3 +79,17 @@ that's a sanity check rather than a proof.
 
 The chance at your last pick is never saved once a round is under way, because it would already
 include real points.
+
+## Later playoff rounds are read by player, not by layout
+After the Wild Card round, each roster that advances joins a new pod, and neither site had shown
+one when this was built. The reader takes every player it knows from the pasted text in order and
+starts a new roster each time one is full, so it doesn't depend on either page's layout. Your
+roster is already known, and finding it whole shows the split is right.
+
+The risk is a player who isn't on the ADP tab, since he'd shift the rosters after him. The paste
+is refused when the count isn't a multiple of the roster size or a roster has the same player
+twice, and unmatched names are always shown. The sheet's Aliases tab fixes a name that's only
+spelled differently.
+
+A later pod gets its odds once every game in the round is set, then uses the same scoring as
+the Wild Card round. Usernames in the paste are never stored.

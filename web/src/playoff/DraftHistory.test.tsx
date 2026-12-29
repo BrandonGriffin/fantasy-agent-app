@@ -20,6 +20,7 @@ const ENTRY: DraftHistoryEntry = {
   wild_card_players: 11.3,
   pod_wild_card_players: 8.1,
   score: null,
+  later: [],
   pod: [
     {
       slot: 1,
@@ -272,5 +273,67 @@ describe('DraftHistory', () => {
     const slot = screen.getByRole('region', { name: 'Slot 1' })
     expect(slot).toHaveTextContent('Advance 25.2% · 61.4 points, 3 left to play')
     expect(slot).toHaveTextContent('1.01 Josh Allen QB BUF 24.1')
+  })
+
+  it('saves the next pod of a team that advanced, then follows that round', async () => {
+    const score = {
+      round: 1,
+      name: 'Wild Card',
+      finished: true,
+      points: 120,
+      place: 1,
+      margin: 8,
+      players_left: 0,
+    }
+    const won: DraftHistoryEntry = { ...ENTRY, pod_win: 1, score }
+    const pod = ENTRY.pod.map((roster) => ({
+      ...roster,
+      drafter: null,
+      wild_card_players: null,
+      players_left: 7,
+    }))
+    const advanced: DraftHistoryEntry = {
+      ...won,
+      later: [
+        {
+          round: 2,
+          name: 'Divisional',
+          advancing: 1,
+          pod_size: 5,
+          pod_win: 0.31,
+          score: null,
+          pod,
+        },
+      ],
+    }
+    let saved = false
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        saved = true
+        return Response.json({ rosters: 5, included_yours: true, unmatched: [] })
+      }
+      return Response.json({ ...HISTORY, drafts: [saved ? advanced : won, HISTORY.drafts[1]] })
+    })
+    vi.stubGlobal('fetch', fetch)
+
+    render(<DraftHistory />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Play-Action' }))
+    const form = screen.getByRole('form', { name: "Add a later round's pod" })
+    fireEvent.change(within(form).getByRole('textbox'), { target: { value: 'Josh Allen' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Save pod' }))
+
+    const divisional = await screen.findByRole('region', { name: 'Divisional pod' })
+    expect(divisional).toHaveTextContent('Team 2: Opponent')
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Saved a pod of 5 rosters. Your roster matched.',
+    )
+    expect(divisional).toHaveTextContent('7 playing')
+    expect(screen.getByText('31.0%')).toHaveTextContent('31.0% Divisional')
+    expect(
+      screen.getByText(/Across 1 Divisional pod you're expected to advance 0\.31/),
+    ).toBeVisible()
+    const [url, init] = fetch.mock.calls[1]
+    expect(url).toBe('/best-ball/playoff/history/100000102/rounds')
+    expect(JSON.parse(String(init?.body))).toEqual({ round: 2, advancing: 1, text: 'Josh Allen' })
   })
 })

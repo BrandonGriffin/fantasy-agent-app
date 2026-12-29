@@ -57,7 +57,7 @@ def parse_board(text: str, players: Iterable[PlayerInfo]) -> Board:
         ),
         None,
     )
-    index = _index(players)
+    names = BoardNames(players)
     picks = [
         BoardPick(
             overall=overall,
@@ -65,7 +65,7 @@ def parse_board(text: str, players: Iterable[PlayerInfo]) -> Board:
             shown=match["name"],
             position=match["position"],
             nfl_team=normalize.nfl_team(match["team"]),
-            player=_find(index, match["name"], match["position"], match["team"]),
+            player=names.find(match["name"], match["position"], match["team"]),
         )
         for overall, match in sorted(found.items())
     ]
@@ -74,6 +74,16 @@ def parse_board(text: str, players: Iterable[PlayerInfo]) -> Board:
         (int(clock[1]) - 1) * teams + int(clock[2]) if clock and teams is not None else None
     )
     return Board(picks=picks, teams=teams, on_the_clock=on_the_clock)
+
+
+class BoardNames:
+    """Finds players by the shortened names Underdog shows."""
+
+    def __init__(self, players: Iterable[PlayerInfo]) -> None:
+        self._index = _index(players)
+
+    def find(self, shown: str, position: str, team: str) -> PlayerInfo | None:
+        return _find(self._index, shown, position, team)
 
 
 def short_name(name: str) -> tuple[str, str]:

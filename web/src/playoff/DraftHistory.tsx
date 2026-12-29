@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import { ApiError, fetchDraftHistory } from './api'
+import RoundPodPaste from './RoundPodPaste'
 
 import type { DraftHistory as History, DraftHistoryEntry, PodRoster, RoundScore } from './types'
 
@@ -27,7 +28,7 @@ const COLUMNS: Column[] = [
   { key: 'fee', label: 'Fee', value: (entry) => entry.entry_fee_cents },
   { key: 'picks', label: 'Picks', value: (entry) => entry.picks / entry.rounds },
   { key: 'atLastPick', label: 'Advance at your last pick', value: (entry) => entry.drafted },
-  { key: 'now', label: 'Advance now', value: (entry) => entry.pod_win },
+  { key: 'now', label: 'Advance now', value: (entry) => current(entry).pod_win },
   {
     key: 'wildCard',
     label: 'Wild Card players (you / pod)',
@@ -38,7 +39,20 @@ const COLUMNS: Column[] = [
 const SCORE_COLUMN: Column = {
   key: 'score',
   label: 'Score',
-  value: (entry) => entry.score?.points ?? null,
+  value: (entry) => current(entry).score?.points ?? null,
+}
+
+interface Standing {
+  round: string | null
+  pod_win: number | null
+  pod_size: number
+  advancing: number
+  score: RoundScore | null
+}
+
+function current(entry: DraftHistoryEntry): Standing {
+  const latest = entry.later.at(-1)
+  return latest ? { ...latest, round: latest.name } : { ...entry, round: null }
 }
 
 const DEFAULT_SORT: Sort = { key: 'drafted', descending: true }
@@ -71,15 +85,15 @@ function atLastPick({ drafted }: DraftHistoryEntry): string {
   return drafted === null ? '–' : percent(drafted)
 }
 
-function change({ drafted, pod_win }: DraftHistoryEntry): string | null {
-  if (drafted === null || pod_win === null) return null
+function change({ drafted, pod_win, later }: DraftHistoryEntry): string | null {
+  if (drafted === null || pod_win === null || later.length > 0) return null
   const points = (pod_win - drafted) * 100
   if (Math.abs(points) < 0.05) return '±0.0'
   return `${points > 0 ? '+' : '−'}${Math.abs(points).toFixed(1)}`
 }
 
 function columnsFor(drafts: DraftHistoryEntry[]): Column[] {
-  if (drafts.every((entry) => entry.score === null)) return COLUMNS
+  if (drafts.every((entry) => current(entry).score === null)) return COLUMNS
   const [wildCard, ...rest] = [...COLUMNS].reverse()
   return [...rest.reverse(), SCORE_COLUMN, wildCard]
 }
@@ -95,22 +109,27 @@ function standing({ place, margin, players_left, finished }: RoundScore): string
   return `${ordinal(place)}${cut}${left}`
 }
 
-function evenShare({ advancing, pod_size }: DraftHistoryEntry): number {
+function evenShare({ advancing, pod_size }: Standing): number {
   return advancing / pod_size
 }
 
-function winClass(entry: DraftHistoryEntry): string {
+function winClass(entry: Standing): string {
   if (entry.pod_win === null || entry.pod_size === 0) return 'odds-out'
   return entry.pod_win >= evenShare(entry) ? 'history-ahead' : 'history-behind'
 }
 
 function summary(drafts: DraftHistoryEntry[]): string | null {
-  const simulated = drafts.filter((entry) => entry.pod_win !== null && entry.pod_size > 0)
+  const latest = Math.max(1, ...drafts.map((entry) => entry.later.at(-1)?.round ?? 1))
+  const simulated = drafts
+    .filter((entry) => (entry.later.at(-1)?.round ?? 1) === latest)
+    .map(current)
+    .filter((entry) => entry.pod_win !== null && entry.pod_size > 0)
   if (simulated.length === 0) return null
   const expected = simulated.reduce((total, entry) => total + (entry.pod_win ?? 0), 0)
   const even = simulated.reduce((total, entry) => total + evenShare(entry), 0)
   const pods = simulated.length === 1 ? 'pod' : 'pods'
-  return `Across ${simulated.length} ${pods} you're expected to advance ${expected.toFixed(2)}; an even share would be ${even.toFixed(2)}.`
+  const round = simulated[0].round === null ? '' : `${simulated[0].round} `
+  return `Across ${simulated.length} ${round}${pods} you're expected to advance ${expected.toFixed(2)}; an even share would be ${even.toFixed(2)}.`
 }
 
 function notes(data: History): string {
@@ -118,8 +137,8 @@ function notes(data: History): string {
     data.simulation_runs === null
       ? 'Playoff odds unavailable, so pods were not simulated.'
       : `Advance is how often your roster finishes in its pod's advancing spots in Wild Card week (first for DraftKings; for Underdog, as many as you set when pasting the board), over ${data.simulation_runs.toLocaleString()} simulated playoffs from ESPN's odds${data.stats_through_week === null ? '' : ` and stats through week ${data.stats_through_week}`}. Picks not made yet are simulated: yours like the draft helper's, the others by ADP.`
-  const scored = data.drafts.some((entry) => entry.score !== null)
-    ? " Once the Wild Card round starts, Score is your best lineup's points so far, your place, your distance from the last advancing spot, and how many of your players still have game time left. Advance now keeps those points and simulates the rest. Points come from Sleeper's stats with each site's scoring, so they can differ briefly from the site's."
+  const scored = data.drafts.some((entry) => current(entry).score !== null)
+    ? " Once the Wild Card round starts, Score is your best lineup's points so far, your place, your distance from the last advancing spot, and how many of your players still have game time left. Advance now keeps those points and simulates the rest. Points come from Sleeper's stats with each site's scoring, so they can differ briefly from the site's. After a team advances, open its league to paste its next pod; the row then follows that round."
     : ''
   return `${source}${scored} An even share is the advancing spots over the pod's rosters, 1 in 6 for a DraftKings pod. A DraftKings draft shows a chance once you've loaded it in the draft helper; an Underdog draft once you've pasted its board there with its draft link. The chance at your last pick is saved the first time this page simulates a finished draft. Click a league to see its pod.`
 }
@@ -150,6 +169,36 @@ function pickLabel(overall: number, size: number): string {
   return `${round}.${String(inRound).padStart(2, '0')}`
 }
 
+function playing({ points, players_left, wild_card_players }: PodRoster): string {
+  if (points !== null) return `${points.toFixed(1)} points, ${players_left ?? 0} left to play`
+  if (wild_card_players !== null) return `${wild_card_players.toFixed(1)} Wild Card players`
+  return players_left === null ? 'waiting for the matchups' : `${players_left} playing`
+}
+
+function RoundPods({ entry, onSaved }: { entry: DraftHistoryEntry; onSaved: () => void }) {
+  const latest = entry.later.at(-1)?.round ?? 1
+  const canAdvance = entry.later.length > 0 || entry.score?.finished === true
+  return (
+    <>
+      {[...entry.later].reverse().map((round) => (
+        <section key={round.round} aria-label={`${round.name} pod`}>
+          <h4>{`${round.name} pod`}</h4>
+          <PodView pod={round.pod} platform={entry.platform} size={null} />
+        </section>
+      ))}
+      {entry.later.length > 0 && <h4>Wild Card pod</h4>}
+      <PodView pod={entry.pod} platform={entry.platform} size={entry.pod_size} />
+      {canAdvance && (
+        <RoundPodPaste
+          contestKey={entry.contest_key}
+          nextRound={Math.min(latest + 1, 4)}
+          onSaved={onSaved}
+        />
+      )}
+    </>
+  )
+}
+
 function PodView({
   pod,
   platform,
@@ -157,7 +206,7 @@ function PodView({
 }: {
   pod: PodRoster[]
   platform: DraftHistoryEntry['platform']
-  size: number
+  size: number | null
 }) {
   if (pod.length === 0) {
     const how =
@@ -166,22 +215,21 @@ function PodView({
         : 'load this draft in the draft helper'
     return <p className="playoff-muted">{`No pod yet: ${how}.`}</p>
   }
+  const seat = size === null ? 'Team' : 'Slot'
   return (
     <div className="history-pod">
       {pod.map((roster) => (
         <section
           key={roster.slot}
           className={roster.mine ? 'history-pod-roster history-pod-mine' : 'history-pod-roster'}
-          aria-label={`Slot ${roster.slot}`}
+          aria-label={`${seat} ${roster.slot}`}
         >
           <h4>
-            {`Slot ${roster.slot}: ${roster.mine ? 'You' : (roster.drafter ?? (platform === 'Underdog' ? 'Opponent' : 'Not picked yet'))}`}
+            {`${seat} ${roster.slot}: ${roster.mine ? 'You' : (roster.drafter ?? (platform === 'Underdog' || size === null ? 'Opponent' : 'Not picked yet'))}`}
           </h4>
           <p className="playoff-muted">
             {`Advance ${roster.pod_win === null ? '–' : percent(roster.pod_win)} · `}
-            {roster.points === null
-              ? `${roster.wild_card_players.toFixed(1)} Wild Card players`
-              : `${roster.points.toFixed(1)} points, ${roster.players_left ?? 0} left to play`}
+            {playing(roster)}
           </p>
           <ol>
             {roster.picks.map((pick) => (
@@ -189,7 +237,9 @@ function PodView({
                 key={pick.overall}
                 className={pick.simulated ? 'history-pod-simulated' : undefined}
               >
-                <span className="history-pod-pick">{pickLabel(pick.overall, size)}</span>
+                {size !== null && (
+                  <span className="history-pod-pick">{pickLabel(pick.overall, size)}</span>
+                )}
                 {` ${pick.name}`}
                 <span className="playoff-muted">
                   {` ${[pick.position, pick.nfl_team].filter(Boolean).join(' ')}`}
@@ -202,6 +252,25 @@ function PodView({
         </section>
       ))}
     </div>
+  )
+}
+
+function Advance({ pod_win, round }: Standing) {
+  return (
+    <>
+      {pod_win === null ? '–' : percent(pod_win)}
+      {round !== null && <span className="playoff-muted">{` ${round}`}</span>}
+    </>
+  )
+}
+
+function Score({ score }: { score: RoundScore | null }) {
+  if (score === null) return '–'
+  return (
+    <>
+      {score.points.toFixed(1)}
+      <span className="playoff-muted">{` (${standing(score)})`}</span>
+    </>
   )
 }
 
@@ -228,9 +297,13 @@ export default function DraftHistory() {
     }
   }, [reloads])
 
+  function refresh() {
+    setReloads((count) => count + 1)
+  }
+
   function reload() {
     setLoad({ status: 'loading' })
-    setReloads(reloads + 1)
+    refresh()
   }
 
   function toggle(contestKey: string) {
@@ -309,18 +382,15 @@ export default function DraftHistory() {
                       >
                         {atLastPick(entry)}
                       </td>
-                      <td className={winClass(entry)}>
-                        {entry.pod_win === null ? '–' : percent(entry.pod_win)}
+                      <td className={winClass(current(entry))}>
+                        <Advance {...current(entry)} />
                         {change(entry) && (
                           <span className="playoff-muted">{` (${change(entry)})`}</span>
                         )}
                       </td>
                       {columns.includes(SCORE_COLUMN) && (
                         <td>
-                          {entry.score === null ? '–' : entry.score.points.toFixed(1)}
-                          {entry.score && (
-                            <span className="playoff-muted">{` (${standing(entry.score)})`}</span>
-                          )}
+                          <Score score={current(entry).score} />
                         </td>
                       )}
                       <td>{wildCard(entry)}</td>
@@ -328,11 +398,7 @@ export default function DraftHistory() {
                     {open === entry.contest_key && (
                       <tr className="history-pod-row">
                         <td colSpan={columns.length}>
-                          <PodView
-                            pod={entry.pod}
-                            platform={entry.platform}
-                            size={entry.pod_size}
-                          />
+                          <RoundPods entry={entry} onSaved={refresh} />
                         </td>
                       </tr>
                     )}

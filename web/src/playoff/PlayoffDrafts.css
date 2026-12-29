@@ -749,6 +749,14 @@
   text-decoration: underline dotted;
 }
 
+.history-pod-row td {
+  text-align: left;
+}
+
+.history-pod-row .board-paste {
+  max-width: 40rem;
+}
+
 .history-pod {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
