@@ -19,6 +19,7 @@ const ENTRY: DraftHistoryEntry = {
   drafted_at: '2026-12-03',
   wild_card_players: 11.3,
   pod_wild_card_players: 8.1,
+  score: null,
   pod: [
     {
       slot: 1,
@@ -26,9 +27,25 @@ const ENTRY: DraftHistoryEntry = {
       mine: true,
       pod_win: 0.252,
       wild_card_players: 11.3,
+      points: null,
+      players_left: null,
       picks: [
-        { overall: 1, name: 'Josh Allen', position: 'QB', nfl_team: 'BUF', simulated: false },
-        { overall: 12, name: 'Khalil Shakir', position: 'WR', nfl_team: 'BUF', simulated: true },
+        {
+          overall: 1,
+          name: 'Josh Allen',
+          position: 'QB',
+          nfl_team: 'BUF',
+          simulated: false,
+          points: null,
+        },
+        {
+          overall: 12,
+          name: 'Khalil Shakir',
+          position: 'WR',
+          nfl_team: 'BUF',
+          simulated: true,
+          points: null,
+        },
       ],
     },
     {
@@ -37,8 +54,17 @@ const ENTRY: DraftHistoryEntry = {
       mine: false,
       pod_win: 0.15,
       wild_card_players: 8.1,
+      points: null,
+      players_left: null,
       picks: [
-        { overall: 2, name: 'Jalen Hurts', position: 'QB', nfl_team: 'PHI', simulated: false },
+        {
+          overall: 2,
+          name: 'Jalen Hurts',
+          position: 'QB',
+          nfl_team: 'PHI',
+          simulated: false,
+          points: null,
+        },
       ],
     },
   ],
@@ -208,5 +234,43 @@ describe('DraftHistory', () => {
     expect(
       screen.getByText('No pod yet: paste its board in the draft helper with its draft link.'),
     ).toBeInTheDocument()
+  })
+
+  it('shows your score, place and players left once the round starts', async () => {
+    const [mine, other] = ENTRY.pod
+    const live: DraftHistoryEntry = {
+      ...ENTRY,
+      score: {
+        round: 1,
+        name: 'Wild Card',
+        finished: false,
+        points: 61.42,
+        place: 2,
+        margin: -5.3,
+        players_left: 3,
+      },
+      pod: [
+        {
+          ...mine,
+          points: 61.42,
+          players_left: 3,
+          picks: mine.picks.map((pick) => ({ ...pick, simulated: false, points: 24.1 })),
+        },
+        { ...other, points: 66.72, players_left: 0 },
+      ],
+    }
+    stubHistory(async () => Response.json({ ...HISTORY, drafts: [live, HISTORY.drafts[1]] }))
+
+    render(<DraftHistory />)
+
+    const table = await screen.findByRole('table', { name: 'Draft history' })
+    const [header, scored, unscored] = within(table).getAllByRole('row')
+    expect(header).toHaveTextContent('Advance nowScoreWild Card players')
+    expect(scored).toHaveTextContent('25.2% (+2.1)61.4 (2nd, 5.3 back, 3 left)11.3 / 8.1')
+    expect(unscored).toHaveTextContent('4.7%–6.7 / 8.6')
+    fireEvent.click(within(table).getByRole('button', { name: 'Play-Action' }))
+    const slot = screen.getByRole('region', { name: 'Slot 1' })
+    expect(slot).toHaveTextContent('Advance 25.2% · 61.4 points, 3 left to play')
+    expect(slot).toHaveTextContent('1.01 Josh Allen QB BUF 24.1')
   })
 })

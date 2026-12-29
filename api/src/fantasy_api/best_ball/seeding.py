@@ -64,6 +64,12 @@ class Game:
 
 
 @dataclass(frozen=True)
+class LiveGame:
+    game: Game
+    left: float  # share of regulation still to play: 1 before kickoff, 0 once it's final
+
+
+@dataclass(frozen=True)
 class Bracket:
     """The real playoff field, known once the regular season is over."""
 

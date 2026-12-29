@@ -45,6 +45,7 @@ from fantasy_api.best_ball.lineup_sim import (
     expected_games,
     roster_seed,
     simulate_picks,
+    simulate_round,
     wild_card_players,
     with_form,
     with_injury,
@@ -93,8 +94,10 @@ from fantasy_api.best_ball.playoff import (
     SuggestionsRequest,
     SuggestionsResponse,
     TeamPriceRow,
+    round_score,
     score_weights,
 )
+from fantasy_api.best_ball.playoff_scores import PlayerRound, PlayoffRound, player_rounds
 from fantasy_api.best_ball.pod import (
     POD_SIZE,
     Opponent,
@@ -143,6 +146,7 @@ UNDERDOG_HISTORY_LIMITS = {
 }  # and its Underdog ones
 STATS_MAX_AGE = timedelta(hours=12)
 ODDS_MAX_AGE = timedelta(hours=12)
+LIVE_MAX_AGE = timedelta(minutes=1)
 DRAFT_START_SHEET_AGE = timedelta(minutes=5)
 UNDRAFTED_OWNERSHIP = 0.05  # a DK own % below this shows as 0.0%
 
@@ -223,6 +227,11 @@ def adjusted_odds(request: Request) -> AdjustedForecasts:
 
 def season_stats(request: Request) -> RefreshableCache[SeasonStats]:
     cache: RefreshableCache[SeasonStats] = request.app.state.season_stats
+    return cache
+
+
+def playoff_rounds(request: Request) -> RefreshableCache[dict[int, PlayoffRound]]:
+    cache: RefreshableCache[dict[int, PlayoffRound]] = request.app.state.playoff_rounds
     return cache
 
 
@@ -814,6 +823,29 @@ class PodOutcome:
     shares: tuple[float, ...]  # the others' chances, in pod order
 
 
+def _player_points(
+    platform: Platform,
+    sheet: PlayoffSheet,
+    pool: Iterable[PlayerInfo],
+    season: SeasonStats | None,
+    returning: Collection[str],
+) -> Callable[[PlayerInfo], PlayerPoints]:
+    """Looks up a player's expected points per game, from his ADP in the pool and his season."""
+    guesses = adp_points(pool)
+    forms = (
+        season_form(platform, season.lines, sheet.player_key, season.through_week) if season else {}
+    )
+    statuses = injury_statuses(season.statuses, sheet.player_key) if season else {}
+
+    def points(info: PlayerInfo) -> PlayerPoints:
+        key = sheet.player_key(info.name)
+        form = form_for(forms, key, info.nfl_team)
+        blended = with_form(guesses.get(info, PlayerPoints(mean=0.0, sd=0.0)), form)
+        return with_injury(blended, status_for(statuses, key, info.nfl_team), key in returning)
+
+    return points
+
+
 def _simulate(
     platform: Platform,
     sheet: PlayoffSheet,
@@ -830,18 +862,7 @@ def _simulate(
     on_the_clock: bool = True,
     advancing: int = 1,
 ) -> tuple[dict[str, PlayerSim], PodOutcome | None]:
-    guesses = adp_points(pool)
-    forms = (
-        season_form(platform, season.lines, sheet.player_key, season.through_week) if season else {}
-    )
-    statuses = injury_statuses(season.statuses, sheet.player_key) if season else {}
-
-    def points(info: PlayerInfo) -> PlayerPoints:
-        key = sheet.player_key(info.name)
-        form = form_for(forms, key, info.nfl_team)
-        blended = with_form(guesses.get(info, PlayerPoints(mean=0.0, sd=0.0)), form)
-        return with_injury(blended, status_for(statuses, key, info.nfl_team), key in returning)
-
+    points = _player_points(platform, sheet, pool, season, returning)
     pod_rosters = [info for opponent in opponents for info in opponent.roster]
     per_game = {info: points(info) for info in [*roster, *candidates, *available, *pod_rosters]}
     games = expected_games(playoffs)
@@ -1163,6 +1184,7 @@ async def playoff_history(
     adjusted: Annotated[AdjustedForecasts, Depends(adjusted_odds)],
     samples: Annotated[PlayoffSamplesCache, Depends(playoff_samples)],
     stats: Annotated[RefreshableCache[SeasonStats], Depends(season_stats)],
+    rounds: Annotated[RefreshableCache[dict[int, PlayoffRound]], Depends(playoff_rounds)],
 ) -> DraftHistoryResponse:
     """Your drafts on the playoff sheet, newest first, each with its chance to advance from
     its pod in Wild Card week: to win it, or for an Underdog pod to finish in its advancing
@@ -1172,23 +1194,29 @@ async def playoff_history(
     been loaded here, an Underdog draft once its board has been pasted with its draft link.
     The picks not made yet are simulated, yours like the draft helper's later picks within
     its default position limits, the others by ADP. The odds are ESPN's, unadjusted.
+
+    Once the Wild Card round starts, a finished draft's pod is scored instead: points so far
+    from Sleeper's stats, with only what's left of each game simulated.
     """
     sheet = (await _read_playoff_sheet(cache.get)).value
     forecast = await _super_bowl_odds(odds, adjusted, {})
     playoffs = await samples.get(forecast) if forecast is not None else None
     season = await _season_stats(stats)
+    ratings = forecast.value.ratings if forecast is not None else {}
+    live = await _live_rounds(rounds)
     teams = sheet.rosters.teams
     snapshots = store.pod_win_snapshots()
     boards = store.underdog_boards()
     entries = await asyncio.to_thread(
         lambda: [
-            _history_entry(team, sheet, store, season, playoffs, snapshots, boards)
+            _history_entry(team, sheet, store, season, playoffs, snapshots, boards, live, ratings)
             for team in teams
         ]
     )
     now = datetime.now(UTC)
     for entry in entries:
-        if entry.picks >= entry.rounds and entry.pod_win is not None and entry.drafted is None:
+        drafted = entry.picks >= entry.rounds and entry.score is None
+        if drafted and entry.pod_win is not None and entry.drafted is None:
             store.save_pod_win_snapshot(
                 entry.contest_key, PodWinSnapshot(taken_at=now, pod_win=entry.pod_win)
             )
@@ -1207,6 +1235,8 @@ def _history_entry(
     playoffs: PlayoffSamples | None,
     snapshots: Mapping[str, PodWinSnapshot],
     boards: Mapping[str, UnderdogBoard],
+    live: Mapping[int, PlayoffRound],
+    ratings: Mapping[str, float],
 ) -> DraftHistoryEntry:
     board = boards.get(team.league_id) if team.platform == Platform.UNDERDOG else None
     if team.platform == Platform.UNDERDOG:
@@ -1235,6 +1265,20 @@ def _history_entry(
         wild_card_players=None,
         pod_wild_card_players=None,
     )
+    size = board.teams if board else POD_SIZE
+    wild_card = live.get(1)
+    if (
+        playoffs is not None
+        and wild_card is not None
+        and wild_card.started
+        and len(picks) == size * entry.rounds
+        and mine
+    ):
+        return entry.model_copy(
+            update=_scored_pod(
+                picks, sheet, season, playoffs, wild_card, ratings, team.platform, size, entry
+            )
+        )
     pod = _pod_now(
         picks,
         sheet,
@@ -1242,10 +1286,100 @@ def _history_entry(
         season,
         playoffs,
         platform=team.platform,
-        size=board.teams if board else POD_SIZE,
+        size=size,
         advancing=entry.advancing,
     )
     return entry if pod is None else entry.model_copy(update=pod)
+
+
+async def _live_rounds(
+    cache: RefreshableCache[dict[int, PlayoffRound]],
+) -> dict[int, PlayoffRound]:
+    """The playoff rounds set so far, reloaded once they're LIVE_MAX_AGE old; none if they
+    were never read."""
+    try:
+        cached = await cache.get()
+    except EspnError, SleeperError:
+        return {}
+    if datetime.now(UTC) - cached.fetched_at > LIVE_MAX_AGE:
+        with suppress(EspnError, SleeperError):
+            cached = await cache.refresh()
+    return cached.value
+
+
+def _scored_pod(
+    picks: list[LivePick],
+    sheet: PlayoffSheet,
+    season: SeasonStats | None,
+    playoffs: PlayoffSamples,
+    played: PlayoffRound,
+    ratings: Mapping[str, float],
+    platform: Platform,
+    size: int,
+    entry: DraftHistoryEntry,
+) -> dict[str, Any]:
+    """A finished draft's pod in a round that has started: every roster's points, and its
+    chance to finish in the advancing spots."""
+    players = sheet.players.get(platform, {})
+    by_slot: dict[int, list[LivePick]] = {slot: [] for slot in range(1, size + 1)}
+    for pick in picks:
+        by_slot[snake_slot(pick.overall, size)].append(pick)
+    infos = {pick.overall: players.get(sheet.player_key(pick.name)) for pick in picks}
+    rosters = {
+        slot: [info for pick in made if (info := infos[pick.overall]) is not None]
+        for slot, made in by_slot.items()
+    }
+    everyone = {info for roster in rosters.values() for info in roster}
+    points = _player_points(platform, sheet, players.values(), season, ())
+    earlier = injury_statuses(season.statuses, sheet.player_key) if season else {}
+    round_of = player_rounds(platform, played, sheet.player_key, earlier)
+    rounds = {info: round_of(info) for info in everyone}
+    results = simulate_round(
+        platform,
+        list(rosters.values()),
+        {info: points(info) for info in everyone},
+        rounds,
+        played.games,
+        ratings,
+        entry.advancing,
+    )
+    pod = []
+    for (slot, made), result in zip(by_slot.items(), results, strict=True):
+        pod.append(
+            PodRoster(
+                slot=slot,
+                drafter=made[0].drafter or None,
+                mine=made[0].mine,
+                pod_win=result.win,
+                wild_card_players=wild_card_players(playoffs, rosters[slot]),
+                picks=[_scored_pick(pick, infos[pick.overall], rounds) for pick in made],
+                points=result.points,
+                players_left=result.players_left,
+            )
+        )
+    [mine] = [roster for roster in pod if roster.mine]
+    others = [roster for roster in pod if not roster.mine]
+    return {
+        "pod_size": size,
+        "pod_win": mine.pod_win,
+        "wild_card_players": mine.wild_card_players,
+        "pod_wild_card_players": sum(r.wild_card_players for r in others) / len(others),
+        "pod": pod,
+        "score": round_score(played, mine, others, entry.advancing),
+    }
+
+
+def _scored_pick(
+    pick: LivePick, info: PlayerInfo | None, rounds: Mapping[PlayerInfo, PlayerRound]
+) -> PodPick:
+    return PodPick(
+        overall=pick.overall,
+        name=pick.name,
+        position=info.position if info else "",
+        nfl_team=info.nfl_team if info else pick.nfl_team,
+        simulated=False,
+        points=round(rounds[info].points, 2) if info and rounds[info].left < 1 else None,
+    )
 
 
 def _pod_now(

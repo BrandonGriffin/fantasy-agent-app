@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Literal
@@ -12,6 +12,7 @@ from fantasy_api.best_ball.combo_health import ComboHealth
 from fantasy_api.best_ball.combos import ComboCount, Pair, RosterCombos
 from fantasy_api.best_ball.exposure import SuperBowlExposure
 from fantasy_api.best_ball.models import Platform, SheetFill
+from fantasy_api.best_ball.playoff_scores import ROUND_NAMES, PlayoffRound
 from fantasy_api.best_ball.pod import POD_SIZE
 from fantasy_api.best_ball.suggestions import (
     BYE_OVER_CAP_DISCOUNT,
@@ -456,6 +457,7 @@ class PodPick(BaseModel):
     position: str  # "" for a player not on the sheet
     nfl_team: str
     simulated: bool  # not made yet: the simulation's guess
+    points: float | None = None  # this round; None until his game starts
 
 
 class PodRoster(BaseModel):
@@ -467,6 +469,23 @@ class PodRoster(BaseModel):
     pod_win: float | None  # chance this roster wins the pod in Wild Card week
     wild_card_players: float  # expected to play in Wild Card week, simulated picks included
     picks: list[PodPick]  # made, then simulated, each in pick order
+    points: float | None = None  # its best lineup's this round; None until it starts
+    players_left: int | None = None  # with some of their game still to play
+
+
+class RoundScore(BaseModel):
+    """Where your roster stands in its pod in a round that has started."""
+
+    model_config = ConfigDict(frozen=True)
+
+    round: int  # 1 for the Wild Card round to 4 for the Super Bowl
+    name: str
+    finished: bool  # every game is final
+    points: float
+    place: int
+    margin: float | None  # points above the first roster out, or below the last one in;
+    # None when the whole pod advances
+    players_left: int
 
 
 class DraftHistoryEntry(BaseModel):
@@ -489,6 +508,7 @@ class DraftHistoryEntry(BaseModel):
     wild_card_players: float | None  # your players expected to play in Wild Card week
     pod_wild_card_players: float | None  # the same, averaged over the other rosters
     pod: list[PodRoster]  # every roster in the pod by slot; empty without the pod simulated
+    score: RoundScore | None = None  # once the round starts; pod_win then counts its points
 
 
 class DraftHistoryResponse(BaseModel):
@@ -497,6 +517,23 @@ class DraftHistoryResponse(BaseModel):
     drafts: list[DraftHistoryEntry]  # newest first
     simulation_runs: int | None  # playoffs simulated; None when the odds couldn't be read
     stats_through_week: int | None
+
+
+def round_score(
+    played: PlayoffRound, mine: PodRoster, others: Sequence[PodRoster], advancing: int
+) -> RoundScore:
+    points = mine.points or 0.0
+    ranked = sorted((roster.points or 0.0 for roster in others), reverse=True)
+    cut = ranked[advancing - 1] if advancing <= len(ranked) else None
+    return RoundScore(
+        round=played.number,
+        name=ROUND_NAMES[played.number],
+        finished=played.finished,
+        points=points,
+        place=1 + sum(other > points for other in ranked),
+        margin=None if cut is None else round(points - cut, 2),
+        players_left=mine.players_left or 0,
+    )
 
 
 async def load_playoff_sheet(

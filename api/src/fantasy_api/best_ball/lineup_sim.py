@@ -43,6 +43,9 @@ share of runs in which his finished roster's Wild Card week lineup is among the 
 advancing top scorers in the same run, ties split. With one advancing, as in DraftKings'
 pods, that's the chance to win the pod. Players on bye teams score nothing that week.
 
+Once a playoff round is under way, simulate_round scores a pod instead: every player keeps his
+points so far, and only the share of his game still to play is drawn.
+
 Every candidate is scored against the same runs and the same point draws (common random
 numbers), so the gap between two candidates comes from the players rather than luck in
 their own draws. The draws are seeded from the roster, so the same roster ranks the same.
@@ -64,7 +67,14 @@ from fantasy_api.best_ball.combos import AFC, NFC, RECEIVER, lineup
 from fantasy_api.best_ball.models import Platform
 from fantasy_api.best_ball.odds import Forecast, adjusted_bracket, apply_adjustments
 from fantasy_api.best_ball.player_stats import OUT_FOR_PLAYOFFS, PlayerForm, RecentForm
-from fantasy_api.best_ball.seeding import HOME_FIELD, PlayoffRun, playoff_runs
+from fantasy_api.best_ball.playoff_scores import PlayerRound
+from fantasy_api.best_ball.seeding import (
+    HOME_FIELD,
+    LiveGame,
+    PlayoffGame,
+    PlayoffRun,
+    playoff_runs,
+)
 from fantasy_api.cache import Cached
 from fantasy_api.sources.google_sheet import PlayerInfo
 
@@ -143,6 +153,7 @@ class PlayerSim:
 
 
 type Fill = Sequence[tuple[FuturePick, PlayerInfo]]
+type _Weeks = npt.NDArray[np.float64]
 type Pod = Sequence[Sequence[PlayerInfo]]  # the other rosters in the pod
 
 
@@ -387,6 +398,70 @@ def simulate_picks(
             )
         )
     return results
+
+
+@dataclass(frozen=True)
+class RosterRound:
+    points: float  # its best lineup's points so far
+    win: float  # chance to finish the round in the pod's advancing spots
+    players_left: int  # with some of their game still to play
+
+
+def simulate_round(
+    platform: Platform,
+    rosters: Sequence[Sequence[PlayerInfo]],
+    per_game: Mapping[PlayerInfo, PlayerPoints],
+    rounds: Mapping[PlayerInfo, PlayerRound],
+    games: Sequence[LiveGame],
+    ratings: Mapping[str, float],
+    advancing: int,
+    runs: int = RUNS,
+) -> list[RosterRound]:
+    """Where each roster in a pod stands in a round whose games are set, in pod order."""
+    players = list(dict.fromkeys(info for roster in rosters for info in roster))
+    index = {info: i for i, info in enumerate(players)}
+    matchups = [PlayoffGame(g.game.home, g.game.away, g.game.neutral) for g in games]
+    teams = frozenset(team for game in matchups for team in (game.home, game.away))
+    every_team = {team: 0.0 for team in AFC | NFC} | dict(ratings)
+    samples = playoff_samples([PlayoffRun((teams,), (tuple(matchups),))], every_team)
+    column = {team: i for i, team in enumerate(samples.teams)}
+    columns = [column.get(info.nfl_team, 0) for info in players]
+
+    rng = np.random.default_rng(roster_seed(players))
+    expected = [per_game.get(info, _NO_POINTS) for info in players]
+    left = np.array([rounds[info].left for info in players])
+    mean = np.array([points.mean for points in expected])
+    variance = np.maximum(np.array([points.sd**2 for points in expected]), _MIN_VARIANCE)
+    scoring = (mean > 0) & (left > 0)
+    shape = np.where(scoring, left * mean**2 / variance, 0.0)
+    scale = np.where(scoring, variance / np.where(mean > 0, mean, 1.0), 0.0)
+    week = replace(
+        samples,
+        opponent=np.repeat(samples.opponent[:, :1], runs, axis=0),
+        matchup=np.repeat(samples.matchup[:, :1], runs, axis=0),
+    )
+    team_factor = rng.lognormal(-(TEAM_SD**2) / 2, TEAM_SD, size=week.matchup.shape)
+    factor = (week.matchup * team_factor * _game_factor(week, rng))[:, 0, columns]
+    scored = np.array([rounds[info].points for info in players])
+    final = scored + rng.gamma(shape, scale, size=(runs, len(players))) * factor
+
+    slots = sorted(lineup(platform), key=len)
+
+    def lineups(points: npt.NDArray[np.float64], roster: Sequence[PlayerInfo]) -> _Weeks:
+        chosen = [index[info] for info in roster]
+        positions = [info.position for info in roster]
+        totals = _best_ball(points[:, None, chosen], positions, slots)[0][:, 0]
+        return np.round(totals, 2)
+
+    shares = _win_shares([lineups(final, roster) for roster in rosters], advancing)
+    return [
+        RosterRound(
+            points=float(lineups(scored[None, :], roster)[0]),
+            win=share,
+            players_left=sum(rounds[info].left > 0 for info in roster),
+        )
+        for roster, share in zip(rosters, shares, strict=True)
+    ]
 
 
 def _win_shares(weeks: Sequence[npt.NDArray[np.float64]], advancing: int = 1) -> tuple[float, ...]:

@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 
 from fantasy_api.best_ball.combos import AFC, NFC
-from fantasy_api.best_ball.seeding import Bracket, Game
+from fantasy_api.best_ball.seeding import Bracket, Game, LiveGame
 
 _SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
 _STANDINGS_URL = "https://site.api.espn.com/apis/v2/sports/football/nfl/standings"
@@ -24,6 +24,9 @@ _REGULAR_SEASON = "2"
 _POSTSEASON = "3"
 _PLAYOFF_WEEKS = {1: 1, 2: 2, 3: 3, 4: 5}  # round -> ESPN's week
 _SEEDS = 7
+_QUARTERS = 4
+_QUARTER_SECONDS = 900
+_OVERTIME_LEFT = 0.05  # sudden death can end on any play
 _TIMEOUT_SECONDS = 20
 REGULAR_SEASON_WEEKS = 18
 _TEAM_NAMES = {"WSH": "WAS"}
@@ -67,22 +70,32 @@ async def fetch_bracket(client: httpx.AsyncClient, season: int) -> Bracket:
     try:
         async with asyncio.TaskGroup() as tasks:
             standings = tasks.create_task(_get(client, _STANDINGS_URL, {"season": str(season)}))
+            playoffs = tasks.create_task(fetch_playoff_games(client, season))
+    except* EspnError as failed:
+        raise failed.exceptions[0] from None
+    afc, nfc = parse_seeds(standings.result())
+    games = [live.game for live in playoffs.result()]
+    pairs = {frozenset((seeds[i], seeds[_SEEDS - i])) for seeds in (afc, nfc) for i in range(1, 4)}
+    if any(game.week == 1 and frozenset((game.home, game.away)) not in pairs for game in games):
+        raise EspnError("the Wild Card games don't match the seeds in the standings")
+    return Bracket(afc=afc, nfc=nfc, games=tuple(games))
+
+
+async def fetch_playoff_games(client: httpx.AsyncClient, season: int) -> list[LiveGame]:
+    """Every playoff game with both teams known, in round order."""
+    try:
+        async with asyncio.TaskGroup() as tasks:
             rounds = [
                 tasks.create_task(fetch_week(client, season, week, season_type=_POSTSEASON))
                 for week in _PLAYOFF_WEEKS.values()
             ]
     except* EspnError as failed:
         raise failed.exceptions[0] from None
-    afc, nfc = parse_seeds(standings.result())
-    games = [
+    return [
         game
         for number, text in zip(_PLAYOFF_WEEKS, rounds, strict=True)
         for game in parse_playoff_round(number, text.result())
     ]
-    pairs = {frozenset((seeds[i], seeds[_SEEDS - i])) for seeds in (afc, nfc) for i in range(1, 4)}
-    if any(game.week == 1 and frozenset((game.home, game.away)) not in pairs for game in games):
-        raise EspnError("the Wild Card games don't match the seeds in the standings")
-    return Bracket(afc=afc, nfc=nfc, games=tuple(games))
 
 
 async def fetch_week(
@@ -112,11 +125,11 @@ def parse_week(text: str) -> list[Game]:
         raise EspnError(f"response is not an ESPN scoreboard ({type(err).__name__})") from err
 
 
-def parse_playoff_round(number: int, text: str) -> list[Game]:
+def parse_playoff_round(number: int, text: str) -> list[LiveGame]:
     """The round's games with both teams known; each game's week is the round number."""
     try:
         return [
-            _parse_game(number, event)
+            LiveGame(_parse_game(number, event), _left(event["status"]))
             for event in json.loads(text)["events"]
             if all(
                 _abbreviation(side) in AFC | NFC for side in event["competitions"][0]["competitors"]
@@ -124,6 +137,18 @@ def parse_playoff_round(number: int, text: str) -> list[Game]:
         ]
     except (ValueError, TypeError, KeyError) as err:
         raise EspnError(f"response is not an ESPN scoreboard ({type(err).__name__})") from err
+
+
+def _left(status: dict[str, Any]) -> float:
+    if status["type"]["completed"]:
+        return 0.0
+    if status["type"]["state"] != "in":
+        return 1.0
+    period = int(status["period"])
+    if period > _QUARTERS:
+        return _OVERTIME_LEFT
+    seconds = (_QUARTERS - period) * _QUARTER_SECONDS + float(status["clock"])
+    return seconds / (_QUARTERS * _QUARTER_SECONDS)
 
 
 def parse_seeds(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:

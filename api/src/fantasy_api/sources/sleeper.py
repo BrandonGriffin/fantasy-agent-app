@@ -113,8 +113,18 @@ async def fetch_season(client: httpx.AsyncClient, *, max_concurrent: int = 6) ->
     )
 
 
-async def fetch_week(client: httpx.AsyncClient, season: int, week: int) -> str:
-    params = {"season_type": "regular", "position[]": list(_POSITIONS)}
+async def fetch_playoff_round(
+    client: httpx.AsyncClient, season: int, number: int
+) -> tuple[list[StatLine], list[PlayerStatus]]:
+    """Stats so far and injury statuses for a playoff round; Sleeper's Super Bowl is week 4."""
+    text = await fetch_week(client, season, number, season_type="post")
+    return parse_week(text), parse_statuses(text)
+
+
+async def fetch_week(
+    client: httpx.AsyncClient, season: int, week: int, *, season_type: str = "regular"
+) -> str:
+    params = {"season_type": season_type, "position[]": list(_POSITIONS)}
     return await _get(client, _STATS_URL.format(season=season, week=week), params)
 
 
