@@ -8,6 +8,8 @@ points is possible.
 
 An adjustment moves a team's Vegas lines by the same points as its rating: the market
 already prices in public news, so an adjustment is your disagreement with it.
+
+When every regular-season game is final, the real seeds and playoff games are fetched too.
 """
 
 import asyncio
@@ -21,12 +23,13 @@ import httpx
 from pydantic import BaseModel, ConfigDict
 
 from fantasy_api.best_ball.combos import AFC
-from fantasy_api.best_ball.seeding import Game, SeasonOdds, fit_ratings, simulate
+from fantasy_api.best_ball.seeding import Bracket, Game, SeasonOdds, fit_ratings, simulate
 from fantasy_api.cache import Cached, RefreshableCache
 from fantasy_api.sources import espn
 
 RUNS = 10_000
 MAX_ADJUSTMENT = 14.0
+PLAYOFF_GAMES = 13
 _SEED = 28  # fixed, so the same schedule and lines always give the same odds
 
 
@@ -37,6 +40,7 @@ class Forecast:
     ratings: dict[str, float]  # fit from scores, before any adjustment
     odds: SeasonOdds
     adjustments: dict[str, float] = field(default_factory=dict)
+    bracket: Bracket | None = None  # the real playoff field, once the regular season is over
 
 
 class TeamOddsRow(BaseModel):
@@ -89,22 +93,42 @@ def apply_adjustments(
     return moved_games, moved_ratings
 
 
+def adjusted_bracket(
+    bracket: Bracket | None, ratings: Mapping[str, float], adjustments: Mapping[str, float]
+) -> Bracket | None:
+    """The bracket with its lines moved like the schedule's."""
+    if bracket is None:
+        return None
+    games, _ = apply_adjustments(bracket.games, ratings, adjustments)
+    return replace(bracket, games=tuple(games))
+
+
 def forecast(
     season: int,
     games: list[Game],
     adjustments: Mapping[str, float] | None = None,
     *,
+    bracket: Bracket | None = None,
     runs: int = RUNS,
 ) -> Forecast:
     adjustments = dict(adjustments or {})
     ratings = fit_ratings(games)
     moved_games, moved_ratings = apply_adjustments(games, ratings, adjustments)
-    odds = simulate(moved_games, runs, random.Random(_SEED), moved_ratings)
-    return Forecast(season, games, ratings, odds, adjustments)
+    odds = simulate(
+        moved_games,
+        runs,
+        random.Random(_SEED),
+        moved_ratings,
+        adjusted_bracket(bracket, ratings, adjustments),
+    )
+    return Forecast(season, games, ratings, odds, adjustments, bracket)
 
 
 def odds_response(cached: Cached[Forecast]) -> PlayoffOddsResponse:
     result = cached.value
+    games_left = sum(not game.played for game in result.games)
+    if result.bracket is not None:
+        games_left += PLAYOFF_GAMES - sum(game.played for game in result.bracket.games)
     rows = [
         TeamOddsRow(
             team=team,
@@ -129,7 +153,7 @@ def odds_response(cached: Cached[Forecast]) -> PlayoffOddsResponse:
         fetched_at=cached.fetched_at,
         season=result.season,
         runs=result.odds.runs,
-        games_left=sum(not game.played for game in result.games),
+        games_left=games_left,
         adjustments=result.adjustments,
         teams=rows,
         super_bowls=matchups,
@@ -157,7 +181,12 @@ class AdjustedForecasts:
         if key not in self._forecasts:
             schedule = base.value
             adjusted = await asyncio.to_thread(
-                forecast, schedule.season, schedule.games, adjustments, runs=schedule.odds.runs
+                forecast,
+                schedule.season,
+                schedule.games,
+                adjustments,
+                bracket=schedule.bracket,
+                runs=schedule.odds.runs,
             )
             if len(self._forecasts) >= self._size:
                 del self._forecasts[next(iter(self._forecasts))]
@@ -175,6 +204,8 @@ def playoff_odds_cache(
         season = espn.season_for(today())
         async with new_client() as client:
             games = await espn.fetch_season(client, season)
-        return await asyncio.to_thread(forecast, season, games, runs=runs)
+            over = bool(games) and all(game.played for game in games)
+            bracket = await espn.fetch_bracket(client, season) if over else None
+        return await asyncio.to_thread(forecast, season, games, bracket=bracket, runs=runs)
 
     return RefreshableCache(load)

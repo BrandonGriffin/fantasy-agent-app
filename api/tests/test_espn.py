@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from fantasy_api.best_ball.seeding import Game
+from fantasy_api.best_ball.seeding import Bracket, Game
 from fantasy_api.sources import espn
 from fantasy_api.sources.espn import EspnError
 
@@ -101,3 +101,87 @@ async def test_fetch_season_fails_when_a_week_cannot_be_read() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(EspnError, match="503"):
             await espn.fetch_season(client, 2026)
+
+
+AFC_SEEDS = ("BUF", "DEN", "JAX", "CIN", "KC", "PIT", "NE")
+NFC_SEEDS = ("SF", "CHI", "CAR", "NYG", "DET", "MIN", "SEA")
+
+
+def standings() -> str:
+    def entries(seeds: tuple[str, ...], missed: str) -> list[dict[str, object]]:
+        return [
+            {
+                "team": {"abbreviation": team},
+                "stats": [{"name": "wins", "value": 9.0}, {"name": "playoffSeed", "value": seed}],
+            }
+            for seed, team in reversed(list(enumerate((*seeds, missed), start=1)))
+        ]
+
+    return json.dumps(
+        {
+            "children": [
+                {"abbreviation": "AFC", "standings": {"entries": entries(AFC_SEEDS, "CLE")}},
+                {"abbreviation": "NFC", "standings": {"entries": entries(NFC_SEEDS, "WSH")}},
+            ]
+        }
+    )
+
+
+def playoff_event(home: str, away: str, score: tuple[int, int] | None = None) -> dict[str, object]:
+    home_score, away_score = score or (0, 0)
+    return {
+        "status": {"type": {"completed": score is not None}},
+        "competitions": [
+            {
+                "competitors": [
+                    {"homeAway": "home", "score": home_score, "team": {"abbreviation": home}},
+                    {"homeAway": "away", "score": away_score, "team": {"abbreviation": away}},
+                ]
+            }
+        ],
+    }
+
+
+def test_parse_seeds_puts_each_conference_in_seed_order() -> None:
+    assert espn.parse_seeds(standings()) == (AFC_SEEDS, NFC_SEEDS)
+
+
+def test_parse_seeds_rejects_a_response_without_them() -> None:
+    with pytest.raises(EspnError, match="standings"):
+        espn.parse_seeds(json.dumps({"children": []}))
+
+
+async def fetch_bracket(wild_card: list[dict[str, object]]) -> tuple[Bracket, list[str]]:
+    weeks: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/standings"):
+            return httpx.Response(200, text=standings())
+        assert request.url.params["seasontype"] == "3"
+        week = request.url.params["week"]
+        weeks.append(week)
+        events = {"1": wild_card, "2": [playoff_event("BUF", "TBD")]}.get(week, [])
+        return httpx.Response(200, json={"events": events})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        return await espn.fetch_bracket(client, 2026), weeks
+
+
+@pytest.mark.anyio
+async def test_fetch_bracket_reads_the_games_set_so_far_and_skips_the_pro_bowl() -> None:
+    bracket, weeks = await fetch_bracket(
+        [playoff_event("DEN", "NE", (20, 23)), playoff_event("CIN", "KC")]
+    )
+
+    assert (bracket.afc, bracket.nfc) == (AFC_SEEDS, NFC_SEEDS)
+    assert bracket.games == (
+        Game(week=1, home="DEN", away="NE", home_score=20, away_score=23),
+        Game(week=1, home="CIN", away="KC"),
+    )
+    assert sorted(weeks) == ["1", "2", "3", "5"]
+
+
+@pytest.mark.anyio
+async def test_fetch_bracket_rejects_wild_card_games_the_seeds_do_not_make() -> None:
+    with pytest.raises(EspnError, match="don't match the seeds"):
+        await fetch_bracket([playoff_event("DEN", "KC")])

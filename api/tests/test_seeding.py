@@ -7,6 +7,7 @@ from fantasy_api.best_ball.seeding import (
     DIVISIONS,
     HOME_FIELD,
     MARGIN_CAP,
+    Bracket,
     Game,
     Result,
     fit_ratings,
@@ -243,3 +244,49 @@ def test_playoff_runs_keep_each_game_with_the_better_seed_at_home() -> None:
         assert super_bowl.neutral
         assert not any(game.neutral for games in run.games[:3] for game in games)
         assert all(game.away not in {"BUF", "PHI"} for game in run.games[1])
+
+
+AFC_SEEDS = ("BUF", "DEN", "JAX", "CIN", "KC", "PIT", "NE")
+NFC_SEEDS = ("SF", "CHI", "CAR", "NYG", "DET", "MIN", "SEA")
+
+
+def playoff_game(round_: int, home: str, away: str, home_wins: bool) -> Game:
+    scores = (24, 17) if home_wins else (17, 24)
+    return Game(week=round_, home=home, away=away, home_score=scores[0], away_score=scores[1])
+
+
+def test_a_bracket_replaces_the_simulated_seeds() -> None:
+    bracket = Bracket(afc=AFC_SEEDS, nfc=NFC_SEEDS)
+
+    odds = simulate(SEASON, runs=200, rng=random.Random(7), bracket=bracket)
+
+    assert {team for team, o in odds.teams.items() if o.playoffs == 1} == {*AFC_SEEDS, *NFC_SEEDS}
+    assert all(o.playoffs in (0, 1) for o in odds.teams.values())
+    assert odds.teams["BUF"].bye == odds.teams["SF"].bye == 1
+
+
+def test_finished_playoff_games_keep_their_winners() -> None:
+    upsets = (
+        playoff_game(1, "DEN", "NE", home_wins=False),
+        playoff_game(1, "JAX", "PIT", home_wins=True),
+        playoff_game(1, "CIN", "KC", home_wins=False),
+    )
+    bracket = Bracket(afc=AFC_SEEDS, nfc=NFC_SEEDS, games=upsets)
+
+    runs = playoff_runs(SEASON, runs=100, rng=random.Random(7), bracket=bracket)
+
+    for run in runs:
+        assert run.rounds[1] & set(AFC_SEEDS) == {"BUF", "JAX", "KC", "NE"}
+        divisional = {(game.home, game.away) for game in run.games[1]}
+        assert {("BUF", "NE"), ("JAX", "KC")} <= divisional
+
+
+def test_a_listed_playoff_game_uses_its_spread_whoever_is_listed_at_home() -> None:
+    sure_thing = Game(week=4, home="SF", away="BUF", spread=100.0, neutral=True)
+    ratings = {team: 0.0 for team in AFC | NFC} | {"BUF": 60.0, "SF": 60.0}
+    bracket = Bracket(afc=AFC_SEEDS, nfc=NFC_SEEDS, games=(sure_thing,))
+
+    odds = simulate(SEASON, runs=200, rng=random.Random(7), ratings=ratings, bracket=bracket)
+
+    assert odds.teams["BUF"].super_bowl == odds.teams["SF"].super_bowl == 1
+    assert odds.teams["SF"].champion == 1

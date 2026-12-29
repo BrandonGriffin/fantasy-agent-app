@@ -62,7 +62,7 @@ import numpy.typing as npt
 
 from fantasy_api.best_ball.combos import AFC, NFC, RECEIVER, lineup
 from fantasy_api.best_ball.models import Platform
-from fantasy_api.best_ball.odds import Forecast, apply_adjustments
+from fantasy_api.best_ball.odds import Forecast, adjusted_bracket, apply_adjustments
 from fantasy_api.best_ball.player_stats import OUT_FOR_PLAYOFFS, PlayerForm, RecentForm
 from fantasy_api.best_ball.seeding import HOME_FIELD, PlayoffRun, playoff_runs
 from fantasy_api.cache import Cached
@@ -194,8 +194,11 @@ def matchup_factor(rating: float, margin: float) -> float:
 def sample_forecast(forecast: Forecast, runs: int = RUNS) -> PlayoffSamples:
     """Playoff runs from the forecast's schedule, ratings and adjustments."""
     games, ratings = apply_adjustments(forecast.games, forecast.ratings, forecast.adjustments)
+    bracket = adjusted_bracket(forecast.bracket, forecast.ratings, forecast.adjustments)
     every_team = {team: 0.0 for team in AFC | NFC} | ratings
-    return playoff_samples(playoff_runs(games, runs, random.Random(_SEED), every_team), every_team)
+    return playoff_samples(
+        playoff_runs(games, runs, random.Random(_SEED), every_team, bracket), every_team
+    )
 
 
 class PlayoffSamplesCache:

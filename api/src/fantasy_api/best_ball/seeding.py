@@ -15,6 +15,10 @@ the tiebreakers that usually decide them: head-to-head, division record (for tea
 division), conference record, then a coin flip. When a step narrows a tie of three or more
 without settling it, the steps start over for the teams still tied, as the NFL's do.
 Common games, strength of victory and the rest are left out.
+
+Once the regular season is over the real seeds are known, so a Bracket replaces the seeding.
+Its finished games keep their winners and its listed games use their spreads; the rest are
+still simulated. Ratings stay fit to the regular season: one playoff game says little.
 """
 
 import random
@@ -57,6 +61,15 @@ class Game:
     @property
     def played(self) -> bool:
         return self.home_score is not None and self.away_score is not None
+
+
+@dataclass(frozen=True)
+class Bracket:
+    """The real playoff field, known once the regular season is over."""
+
+    afc: tuple[str, ...]  # the seven seeds, 1 seed first
+    nfc: tuple[str, ...]
+    games: tuple[Game, ...] = ()  # those with both teams known; week is the round, 1 to 4
 
 
 @dataclass(frozen=True)
@@ -252,10 +265,12 @@ def simulate(
     runs: int,
     rng: random.Random,
     ratings: Mapping[str, float] | None = None,
+    bracket: Bracket | None = None,
 ) -> SeasonOdds:
     """Play out the remaining games and the playoffs `runs` times and count the outcomes."""
     ratings = fit_ratings(games) if ratings is None else ratings
     played, remaining = _season(games, ratings)
+    known = _known_games(bracket)
 
     playoffs: Counter[str] = Counter()
     division: Counter[str] = Counter()
@@ -265,16 +280,17 @@ def simulate(
     matchups: Counter[tuple[str, str]] = Counter()
 
     for _ in range(runs):
-        afc, nfc = _play_season(played, remaining, rng)
+        afc, nfc = _play_season(played, remaining, rng, bracket)
         for seeds in (afc, nfc):
             playoffs.update(seeds)
             division.update(seeds[:4])
             bye[seeds[0]] += 1
-        [afc_champion] = _conference_bracket(afc, ratings, rng).alive[-1]
-        [nfc_champion] = _conference_bracket(nfc, ratings, rng).alive[-1]
+        [afc_champion] = _conference_bracket(afc, ratings, rng, known).alive[-1]
+        [nfc_champion] = _conference_bracket(nfc, ratings, rng, known).alive[-1]
         finalists.update((afc_champion, nfc_champion))
         matchups[afc_champion, nfc_champion] += 1
-        afc_wins = rng.random() < win_probability(ratings[afc_champion] - ratings[nfc_champion])
+        final = PlayoffGame(afc_champion, nfc_champion, neutral=True)
+        afc_wins = rng.random() < _home_odds(final, ratings, known)
         champions[afc_champion if afc_wins else nfc_champion] += 1
 
     return SeasonOdds(
@@ -298,6 +314,7 @@ def playoff_runs(
     runs: int,
     rng: random.Random,
     ratings: Mapping[str, float] | None = None,
+    bracket: Bracket | None = None,
 ) -> list[PlayoffRun]:
     """Play out the remaining games and the playoffs `runs` times, keeping who played whom.
 
@@ -305,11 +322,12 @@ def playoff_runs(
     """
     ratings = fit_ratings(games) if ratings is None else ratings
     played, remaining = _season(games, ratings)
+    known = _known_games(bracket)
     results = []
     for _ in range(runs):
-        afc, nfc = _play_season(played, remaining, rng)
-        afc_bracket = _conference_bracket(afc, ratings, rng)
-        nfc_bracket = _conference_bracket(nfc, ratings, rng)
+        afc, nfc = _play_season(played, remaining, rng, bracket)
+        afc_bracket = _conference_bracket(afc, ratings, rng, known)
+        nfc_bracket = _conference_bracket(nfc, ratings, rng, known)
         [afc_champion] = afc_bracket.alive[-1]
         [nfc_champion] = nfc_bracket.alive[-1]
         results.append(
@@ -349,13 +367,40 @@ def _season(
 
 
 def _play_season(
-    played: _Records, remaining: Sequence[tuple[Game, float]], rng: random.Random
+    played: _Records,
+    remaining: Sequence[tuple[Game, float]],
+    rng: random.Random,
+    bracket: Bracket | None,
 ) -> tuple[list[str], list[str]]:
-    """The AFC and NFC seeds after one random finish to the season."""
+    """The AFC and NFC seeds: the bracket's, or those after one random finish to the season."""
+    if bracket is not None:
+        return list(bracket.afc), list(bracket.nfc)
     records = played.copy()
     for game, home_wins in remaining:
         records.add(Result(game.home, game.away, 1.0 if rng.random() < home_wins else 0.0))
     return _seed(AFC, records, rng), _seed(NFC, records, rng)
+
+
+type _KnownGames = Mapping[frozenset[str], Game]
+
+
+def _known_games(bracket: Bracket | None) -> _KnownGames:
+    """The bracket's games by who plays; two teams can only meet once in a postseason."""
+    games = bracket.games if bracket is not None else ()
+    return {frozenset((game.home, game.away)): game for game in games}
+
+
+def _home_odds(matchup: PlayoffGame, ratings: Mapping[str, float], known: _KnownGames) -> float:
+    """The home team's odds: 0 or 1 once it's played, then the spread, then the ratings."""
+    game = known.get(frozenset((matchup.home, matchup.away)))
+    if game is not None:
+        side = 1 if game.home == matchup.home else -1
+        if game.home_score is not None and game.away_score is not None:
+            return 1.0 if side * (game.home_score - game.away_score) > 0 else 0.0
+        if game.spread is not None:
+            return win_probability(side * game.spread)
+    home_field = 0.0 if matchup.neutral else HOME_FIELD
+    return win_probability(ratings[matchup.home] - ratings[matchup.away] + home_field)
 
 
 def _projected(game: Game, ratings: Mapping[str, float]) -> float:
@@ -370,7 +415,10 @@ class _Bracket:
 
 
 def _conference_bracket(
-    seeds: Sequence[str], ratings: Mapping[str, float], rng: random.Random
+    seeds: Sequence[str],
+    ratings: Mapping[str, float],
+    rng: random.Random,
+    known: _KnownGames,
 ) -> _Bracket:
     """Play the bracket: 2v7, 3v6, 4v5; the 1 seed meets the lowest seed left.
 
@@ -379,9 +427,9 @@ def _conference_bracket(
     games: list[list[PlayoffGame]] = [[], [], []]
 
     def winner(round_: int, home: str, away: str) -> str:
-        games[round_].append(PlayoffGame(home, away))
-        home_wins = win_probability(ratings[home] - ratings[away] + HOME_FIELD)
-        return home if rng.random() < home_wins else away
+        game = PlayoffGame(home, away)
+        games[round_].append(game)
+        return home if rng.random() < _home_odds(game, ratings, known) else away
 
     alive = [seeds[0]] + [winner(0, seeds[i], seeds[7 - i]) for i in (1, 2, 3)]
     alive.sort(key=seeds.index)
