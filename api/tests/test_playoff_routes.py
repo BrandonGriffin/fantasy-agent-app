@@ -1917,3 +1917,105 @@ def test_draft_history_reloads_odds_that_are_half_a_day_old() -> None:
         client.get("/best-ball/playoff/history")
 
     assert loads == 2
+
+
+POD_PLAYERS = [f"Fixture Player {letter}" for letter in "ABCDEFGHIJKLMNOPQRSTUVWX"]
+
+
+def round_two_client(rounds: dict[int, PlayoffRound], store: MemoryDraftStore) -> TestClient:
+    """A finished draft whose 12 players are A to L; M to X make another roster."""
+    sheet = FakeSheet([roster(["Fixture Player A"], "100000101")])
+    sheet.draftkings = {
+        normalize.player_name(name): PlayerInfo(
+            name=name,
+            position=("QB", "RB", "WR", "TE")[i % 4],
+            nfl_team="KC" if i < 12 else "PHI",
+            adp=float(i + 1),
+        )
+        for i, name in enumerate(POD_PLAYERS)
+    }
+    picks = [
+        LivePick(
+            overall=snake_pick(number, 1),
+            round=number,
+            name=name,
+            nfl_team="",
+            drafter="me",
+            mine=True,
+        )
+        for number, name in enumerate(POD_PLAYERS[:12], start=1)
+    ]
+    draft = LiveDraft(state="Completed", next_pick_deadline=None, picks=picks, my_upcoming_picks=[])
+    store.record_load(
+        DraftLoad(contest_key="100000101", fetched_at=FETCHED_AT, draft=draft, ownership={})
+    )
+    return client_with_sheet(sheet, store, odds=kc_phi_favored, rounds=rounds)
+
+
+def divisional_round(left: float) -> dict[int, PlayoffRound]:
+    matchups = [("KC", "PHI"), ("BUF", "MIA"), ("DET", "GB"), ("SF", "LAR")]
+    games = [LiveGame(Game(week=2, home=home, away=away), left) for home, away in matchups]
+    line = StatLine(
+        name="Fixture Player A", position="QB", team="KC", week=2, stats={"rush_yd": 100.0}
+    )
+    return {2: PlayoffRound(2, games, [line] if left < 1 else [])}
+
+
+def test_a_pasted_round_two_pod_is_simulated_then_scored() -> None:
+    store = MemoryDraftStore()
+    url = "/best-ball/playoff/history/100000101/rounds"
+    body = {"round": 2, "advancing": 1, "text": "\n".join(POD_PLAYERS)}
+
+    with round_two_client(divisional_round(1.0), store) as client:
+        saved = client.post(url, json=body)
+        [before] = client.get("/best-ball/playoff/history").json()["drafts"][0]["later"]
+    with round_two_client(divisional_round(0.0), store) as client:
+        [after] = client.get("/best-ball/playoff/history").json()["drafts"][0]["later"]
+
+    assert saved.json() == {"rosters": 2, "included_yours": True, "unmatched": []}
+    assert (before["name"], before["pod_size"], before["score"]) == ("Divisional", 2, None)
+    assert 0 < before["pod_win"] < 1
+    assert before["pod"][0]["mine"] is True
+    assert before["pod"][0]["players_left"] == 12
+    assert after["pod_win"] == 1
+    assert after["score"]["points"] == 13.0
+    assert after["score"]["finished"] is True
+
+
+def test_a_round_two_pod_waits_until_every_game_is_set() -> None:
+    store = MemoryDraftStore()
+    partly = {2: PlayoffRound(2, divisional_round(1.0)[2].games[:3])}
+
+    with round_two_client(partly, store) as client:
+        client.post(
+            "/best-ball/playoff/history/100000101/rounds",
+            json={"round": 2, "text": "\n".join(POD_PLAYERS[12:])},
+        )
+        [later] = client.get("/best-ball/playoff/history").json()["drafts"][0]["later"]
+
+    assert later["pod_size"] == 2
+    assert later["pod_win"] is None
+    assert later["score"] is None
+
+
+@pytest.mark.parametrize(
+    ("contest_key", "body", "status_code", "detail"),
+    [
+        ("999", {"text": "x"}, 404, "playoff sheet"),
+        ("100000101", {"text": "Fixture Player A"}, 422, "Found 1 players"),
+        ("100000101", {"text": "\n".join(POD_PLAYERS), "advancing": 2}, 422, "too few"),
+    ],
+)
+def test_a_round_two_pod_that_cannot_be_right_is_refused(
+    contest_key: str, body: dict[str, Any], status_code: int, detail: str
+) -> None:
+    store = MemoryDraftStore()
+
+    with round_two_client({}, store) as client:
+        response = client.post(
+            f"/best-ball/playoff/history/{contest_key}/rounds", json={"round": 2, **body}
+        )
+
+    assert response.status_code == status_code
+    assert detail in response.json()["detail"]
+    assert store.round_pods() == {}

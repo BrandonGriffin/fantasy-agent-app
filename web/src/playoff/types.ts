@@ -241,7 +241,7 @@ export interface PodRoster {
   drafter: string | null
   mine: boolean
   pod_win: number | null
-  wild_card_players: number
+  wild_card_players: number | null
   picks: PodPick[]
   points: number | null
   players_left: number | null
@@ -255,6 +255,22 @@ export interface RoundScore {
   place: number
   margin: number | null
   players_left: number
+}
+
+export interface LaterRound {
+  round: number
+  name: string
+  advancing: number
+  pod_size: number
+  pod_win: number | null
+  score: RoundScore | null
+  pod: PodRoster[]
+}
+
+export interface RoundPodResponse {
+  rosters: number
+  included_yours: boolean
+  unmatched: string[]
 }
 
 export interface DraftHistoryEntry {
@@ -275,6 +291,7 @@ export interface DraftHistoryEntry {
   pod_wild_card_players: number | null
   pod: PodRoster[]
   score: RoundScore | null
+  later: LaterRound[]
 }
 
 export interface DraftHistory {

@@ -41,6 +41,7 @@ from fantasy_api.best_ball.lineup_sim import (
     PlayerSim,
     PlayoffSamples,
     PlayoffSamplesCache,
+    RosterRound,
     adp_points,
     expected_games,
     roster_seed,
@@ -84,12 +85,15 @@ from fantasy_api.best_ball.playoff import (
     BoardResponse,
     DraftHistoryEntry,
     DraftHistoryResponse,
+    LaterRound,
     PlayerPriceRow,
     PlayoffCombosResponse,
     PlayoffSheet,
     PlayoffSheetStatus,
     PodPick,
     PodRoster,
+    RoundPodRequest,
+    RoundPodResponse,
     SitePricesResponse,
     SuggestionsRequest,
     SuggestionsResponse,
@@ -97,7 +101,12 @@ from fantasy_api.best_ball.playoff import (
     round_score,
     score_weights,
 )
-from fantasy_api.best_ball.playoff_scores import PlayerRound, PlayoffRound, player_rounds
+from fantasy_api.best_ball.playoff_scores import (
+    ROUND_NAMES,
+    PlayerRound,
+    PlayoffRound,
+    player_rounds,
+)
 from fantasy_api.best_ball.pod import (
     POD_SIZE,
     Opponent,
@@ -107,6 +116,7 @@ from fantasy_api.best_ball.pod import (
     snake_slot,
 )
 from fantasy_api.best_ball.roster_fill import RosterFiller
+from fantasy_api.best_ball.round_pods import RoundPod, read_rosters
 from fantasy_api.best_ball.second_bye import second_byes
 from fantasy_api.best_ball.site_prices import site_prices
 from fantasy_api.best_ball.suggestions import (
@@ -1207,9 +1217,19 @@ async def playoff_history(
     teams = sheet.rosters.teams
     snapshots = store.pod_win_snapshots()
     boards = store.underdog_boards()
+    later = store.round_pods()
     entries = await asyncio.to_thread(
         lambda: [
-            _history_entry(team, sheet, store, season, playoffs, snapshots, boards, live, ratings)
+            _history_entry(
+                team, sheet, store, season, playoffs, snapshots, boards, live, ratings
+            ).model_copy(
+                update={
+                    "later": [
+                        _later_round(pod, team.platform, sheet, season, live, ratings)
+                        for pod in later.get(team.league_id, [])
+                    ]
+                }
+            )
             for team in teams
         ]
     )
@@ -1225,6 +1245,65 @@ async def playoff_history(
         simulation_runs=playoffs.runs if playoffs is not None else None,
         stats_through_week=season.through_week if season and playoffs is not None else None,
     )
+
+
+@router.post("/playoff/history/{contest_key}/rounds")
+async def save_playoff_round_pod(
+    contest_key: str,
+    body: RoundPodRequest,
+    cache: Annotated[RefreshableCache[PlayoffSheet], Depends(playoff_sheet)],
+    store: Annotated[DraftStore, Depends(draft_store)],
+) -> RoundPodResponse:
+    """Save the pod one of your rosters joined after advancing, from its pasted rosters,
+    replacing any saved for that round. Your own roster is added if the paste leaves it out."""
+    sheet = (await _read_playoff_sheet(cache.get)).value
+    team = next((t for t in sheet.rosters.teams if t.league_id == contest_key), None)
+    if team is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "That draft isn't on the playoff sheet")
+    size = draft_rounds(team.platform)
+    mine = _my_finished_roster(team, store)
+    if len(mine) != size:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Load or paste this finished draft in the draft helper first",
+        )
+    try:
+        pasted = read_rosters(
+            body.text, sheet.players.get(team.platform, {}), sheet.player_key, size
+        )
+    except ValueError as err:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
+    yours = {sheet.player_key(name) for name in mine}
+    rosters = [[info.name for info in roster] for roster in pasted.rosters]
+    others = [roster for roster in rosters if {sheet.player_key(name) for name in roster} != yours]
+    if body.advancing > len(others):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Found {len(others)} other rosters, too few for {body.advancing} to advance",
+        )
+    store.save_round_pod(
+        RoundPod(
+            contest_key=contest_key,
+            round=body.round,
+            saved_at=datetime.now(UTC),
+            advancing=body.advancing,
+            rosters=[mine, *others],
+        )
+    )
+    return RoundPodResponse(
+        rosters=len(others) + 1,
+        included_yours=len(others) < len(rosters),
+        unmatched=pasted.unmatched,
+    )
+
+
+def _my_finished_roster(team: DraftedTeam, store: DraftStore) -> list[str]:
+    if team.platform == Platform.UNDERDOG:
+        board = store.underdog_boards().get(team.league_id)
+        picks = board.picks if board else []
+    else:
+        picks = store.contest_picks(team.league_id)
+    return [pick.name for pick in picks if pick.mine]
 
 
 def _history_entry(
@@ -1329,19 +1408,8 @@ def _scored_pod(
         slot: [info for pick in made if (info := infos[pick.overall]) is not None]
         for slot, made in by_slot.items()
     }
-    everyone = {info for roster in rosters.values() for info in roster}
-    points = _player_points(platform, sheet, players.values(), season, ())
-    earlier = injury_statuses(season.statuses, sheet.player_key) if season else {}
-    round_of = player_rounds(platform, played, sheet.player_key, earlier)
-    rounds = {info: round_of(info) for info in everyone}
-    results = simulate_round(
-        platform,
-        list(rosters.values()),
-        {info: points(info) for info in everyone},
-        rounds,
-        played.games,
-        ratings,
-        entry.advancing,
+    results, rounds = _round_results(
+        platform, sheet, season, played, ratings, list(rosters.values()), entry.advancing
     )
     pod = []
     for (slot, made), result in zip(by_slot.items(), results, strict=True):
@@ -1352,7 +1420,12 @@ def _scored_pod(
                 mine=made[0].mine,
                 pod_win=result.win,
                 wild_card_players=wild_card_players(playoffs, rosters[slot]),
-                picks=[_scored_pick(pick, infos[pick.overall], rounds) for pick in made],
+                picks=[
+                    _scored_pick(
+                        pick.overall, pick.name, pick.nfl_team, infos[pick.overall], rounds
+                    )
+                    for pick in made
+                ],
                 points=result.points,
                 players_left=result.players_left,
             )
@@ -1363,22 +1436,102 @@ def _scored_pod(
         "pod_size": size,
         "pod_win": mine.pod_win,
         "wild_card_players": mine.wild_card_players,
-        "pod_wild_card_players": sum(r.wild_card_players for r in others) / len(others),
+        "pod_wild_card_players": sum(r.wild_card_players or 0 for r in others) / len(others),
         "pod": pod,
         "score": round_score(played, mine, others, entry.advancing),
     }
 
 
+def _round_results(
+    platform: Platform,
+    sheet: PlayoffSheet,
+    season: SeasonStats | None,
+    played: PlayoffRound,
+    ratings: Mapping[str, float],
+    rosters: list[list[PlayerInfo]],
+    advancing: int,
+) -> tuple[list[RosterRound], dict[PlayerInfo, PlayerRound]]:
+    """Where each roster stands in the round, and each player's part in it."""
+    everyone = {info for roster in rosters for info in roster}
+    pool = sheet.players.get(platform, {}).values()
+    points = _player_points(platform, sheet, pool, season, ())
+    earlier = injury_statuses(season.statuses, sheet.player_key) if season else {}
+    round_of = player_rounds(platform, played, sheet.player_key, earlier)
+    rounds = {info: round_of(info) for info in everyone}
+    per_game = {info: points(info) for info in everyone}
+    results = simulate_round(platform, rosters, per_game, rounds, played.games, ratings, advancing)
+    return results, rounds
+
+
 def _scored_pick(
-    pick: LivePick, info: PlayerInfo | None, rounds: Mapping[PlayerInfo, PlayerRound]
+    overall: int,
+    name: str,
+    nfl_team: str,
+    info: PlayerInfo | None,
+    rounds: Mapping[PlayerInfo, PlayerRound],
 ) -> PodPick:
+    in_round = rounds.get(info) if info else None
     return PodPick(
-        overall=pick.overall,
-        name=pick.name,
+        overall=overall,
+        name=name,
         position=info.position if info else "",
-        nfl_team=info.nfl_team if info else pick.nfl_team,
+        nfl_team=info.nfl_team if info else nfl_team,
         simulated=False,
-        points=round(rounds[info].points, 2) if info and rounds[info].left < 1 else None,
+        points=round(in_round.points, 2) if in_round and in_round.left < 1 else None,
+    )
+
+
+def _later_round(
+    saved: RoundPod,
+    platform: Platform,
+    sheet: PlayoffSheet,
+    season: SeasonStats | None,
+    live: Mapping[int, PlayoffRound],
+    ratings: Mapping[str, float],
+) -> LaterRound:
+    """A pasted pod, simulated once every game in its round is set and scored once it starts."""
+    players = sheet.players.get(platform, {})
+    infos = [[players.get(sheet.player_key(name)) for name in roster] for roster in saved.rosters]
+    played = live.get(saved.round)
+    results: list[RosterRound] = []
+    rounds: dict[PlayerInfo, PlayerRound] = {}
+    if played is not None and played.set:
+        rosters = [[info for info in roster if info is not None] for roster in infos]
+        results, rounds = _round_results(
+            platform, sheet, season, played, ratings, rosters, saved.advancing
+        )
+    started = played is not None and played.started
+    pod = []
+    for i, names in enumerate(saved.rosters):
+        result = results[i] if results else None
+        pod.append(
+            PodRoster(
+                slot=i + 1,
+                drafter=None,
+                mine=i == 0,
+                pod_win=result.win if result else None,
+                wild_card_players=None,
+                picks=[
+                    _scored_pick(number, name, "", info, rounds)
+                    for number, (name, info) in enumerate(
+                        zip(names, infos[i], strict=True), start=1
+                    )
+                ],
+                points=result.points if result and started else None,
+                players_left=result.players_left if result else None,
+            )
+        )
+    mine, *others = pod
+    return LaterRound(
+        round=saved.round,
+        name=ROUND_NAMES[saved.round],
+        advancing=saved.advancing,
+        pod_size=len(pod),
+        pod_win=mine.pod_win,
+        score=round_score(played, mine, others, saved.advancing)
+        if played is not None and results and started
+        else None,
+        pod=pod,
     )
 
 

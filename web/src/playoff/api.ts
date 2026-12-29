@@ -1,6 +1,7 @@
 import type {
   BoardResponse,
   DraftHistory,
+  RoundPodResponse,
   SitePrices,
   DraftSpeed,
   DraftsResponse,
@@ -81,6 +82,21 @@ export async function fetchSitePrices(): Promise<SitePrices> {
 export async function fetchDraftHistory(): Promise<DraftHistory> {
   const response = await request('/best-ball/playoff/history')
   return (await response.json()) as DraftHistory
+}
+
+export async function saveRoundPod(
+  contestKey: string,
+  pod: { round: number; advancing: number; text: string },
+): Promise<RoundPodResponse> {
+  const response = await request(
+    `/best-ball/playoff/history/${encodeURIComponent(contestKey)}/rounds`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(pod),
+    },
+  )
+  return (await response.json()) as RoundPodResponse
 }
 
 export async function fetchSuggestions(body: SuggestionsRequest): Promise<SuggestionsResponse> {

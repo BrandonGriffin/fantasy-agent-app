@@ -44,10 +44,13 @@ class PlayoffRound:
         return any(game.left < 1 for game in self.games)
 
     @property
+    def set(self) -> bool:
+        """Every game's teams are known."""
+        return len(self.games) == ROUND_GAMES[self.number]
+
+    @property
     def finished(self) -> bool:
-        return len(self.games) == ROUND_GAMES[self.number] and not any(
-            game.left > 0 for game in self.games
-        )
+        return self.set and not any(game.left > 0 for game in self.games)
 
 
 @dataclass(frozen=True)

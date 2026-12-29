@@ -18,6 +18,7 @@ from fantasy_api.best_ball.draft_store import (
 )
 from fantasy_api.best_ball.models import LiveDraft, LivePick
 from fantasy_api.best_ball.ownership import OwnershipSnapshot
+from fantasy_api.best_ball.round_pods import RoundPod
 
 EARLY = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
 LATER = datetime(2026, 12, 1, 18, 5, tzinfo=UTC)
@@ -385,3 +386,19 @@ def test_adp_lists_come_back_by_site_oldest_first(new_store: StoreFactory, tmp_p
     assert store.adp_lists("DraftKings") == [early, late]
     assert store.adp_lists("DraftKings", since=LATER) == [late]
     assert store.adp_lists("Underdog") == [other]
+
+
+@pytest.mark.parametrize("new_store", STORES)
+def test_round_pods_come_back_by_draft_and_a_repaste_replaces_one(
+    new_store: StoreFactory, tmp_path: Path
+) -> None:
+    store = new_store(tmp_path)
+    mine, other = ["Patrick Mahomes", "Travis Kelce"], ["Josh Allen", "James Cook"]
+    divisional = RoundPod("100000101", 2, LATER, 1, [mine, other])
+    conference = RoundPod("100000101", 3, LATER, 2, [mine, other, other])
+
+    store.save_round_pod(conference)
+    store.save_round_pod(RoundPod("100000101", 2, EARLY, 2, [mine, other, other]))
+    store.save_round_pod(divisional)
+
+    assert store.round_pods() == {"100000101": [divisional, conference]}
