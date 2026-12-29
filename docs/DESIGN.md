@@ -49,3 +49,17 @@ are measured no later than the draft's last pick, since ADPs past it are stand-i
 
 `uv run backfill-adp` recovers partial lists from the suggestion log. It only adds lists older
 than the first one saved, so it's safe to run again.
+
+## The real playoff bracket replaces the simulated one
+Until the regular season ends, seeds are simulated with the tiebreakers that usually decide
+them. Once every regular-season game is final, the seeds come from ESPN's standings instead,
+finished playoff games keep their winners, and listed games use their spreads. Replaying the
+2025 season showed why: the simulated tiebreakers gave Denver the bye in 54% of runs and never
+produced the real Wild Card games.
+
+Ratings stay fit to the regular season. One playoff game says little about a team, and its
+result already counts through the bracket. ESPN's playoff week 4 is the Pro Bowl, so it's
+never requested, and Wild Card games that contradict the seeds are an error rather than a guess.
+
+Draft history and suggestions reload the odds once they're 12 hours old, so an API left running
+picks up results without a manual refresh.

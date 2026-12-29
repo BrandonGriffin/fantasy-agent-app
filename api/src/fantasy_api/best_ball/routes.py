@@ -142,6 +142,7 @@ UNDERDOG_HISTORY_LIMITS = {
     "W/T": PositionLimit(min=4, max=6),
 }  # and its Underdog ones
 STATS_MAX_AGE = timedelta(hours=12)
+ODDS_MAX_AGE = timedelta(hours=12)
 DRAFT_START_SHEET_AGE = timedelta(minutes=5)
 UNDRAFTED_OWNERSHIP = 0.05  # a DK own % below this shows as 0.0%
 
@@ -988,10 +989,15 @@ async def _super_bowl_odds(
     adjusted: AdjustedForecasts,
     adjustments: Mapping[str, float],
 ) -> Cached[Forecast] | None:
+    """The forecast, reloaded once it's ODDS_MAX_AGE old; None if ESPN was never read."""
     try:
-        return await adjusted.get(await cache.get(), adjustments)
+        cached = await cache.get()
     except EspnError:
         return None
+    if datetime.now(UTC) - cached.fetched_at > ODDS_MAX_AGE:
+        with suppress(EspnError):
+            cached = await cache.refresh()
+    return await adjusted.get(cached, adjustments)
 
 
 def _drafted_by_the_field(

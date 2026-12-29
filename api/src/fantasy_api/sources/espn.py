@@ -1,7 +1,11 @@
-"""Fetch the NFL regular-season schedule, scores and betting lines from ESPN's public API.
+"""Fetch the NFL schedule, scores, betting lines and playoff seeds from ESPN's public API.
 
 The scoreboard needs no login. Each week's response lists every game with its status and,
 for games in the next week or so, the sportsbook line ESPN shows.
+
+ESPN numbers the playoff weeks 1, 2, 3 and 5: week 4 is the Pro Bowl. Matchups not set yet
+are listed with a placeholder team and are left out. The seeds come from the standings, which
+apply every tiebreaker.
 """
 
 import asyncio
@@ -12,10 +16,14 @@ from typing import Any
 import httpx
 
 from fantasy_api.best_ball.combos import AFC, NFC
-from fantasy_api.best_ball.seeding import Game
+from fantasy_api.best_ball.seeding import Bracket, Game
 
 _SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
+_STANDINGS_URL = "https://site.api.espn.com/apis/v2/sports/football/nfl/standings"
 _REGULAR_SEASON = "2"
+_POSTSEASON = "3"
+_PLAYOFF_WEEKS = {1: 1, 2: 2, 3: 3, 4: 5}  # round -> ESPN's week
+_SEEDS = 7
 _TIMEOUT_SECONDS = 20
 REGULAR_SEASON_WEEKS = 18
 _TEAM_NAMES = {"WSH": "WAS"}
@@ -54,14 +62,44 @@ async def fetch_season(
     return [game for week in weeks for game in week.result()]
 
 
-async def fetch_week(client: httpx.AsyncClient, season: int, week: int) -> str:
-    params = {"seasontype": _REGULAR_SEASON, "week": str(week), "dates": str(season)}
+async def fetch_bracket(client: httpx.AsyncClient, season: int) -> Bracket:
+    """The playoff seeds, and every playoff game with both teams known."""
     try:
-        response = await client.get(_SCOREBOARD_URL, params=params)
+        async with asyncio.TaskGroup() as tasks:
+            standings = tasks.create_task(_get(client, _STANDINGS_URL, {"season": str(season)}))
+            rounds = [
+                tasks.create_task(fetch_week(client, season, week, season_type=_POSTSEASON))
+                for week in _PLAYOFF_WEEKS.values()
+            ]
+    except* EspnError as failed:
+        raise failed.exceptions[0] from None
+    afc, nfc = parse_seeds(standings.result())
+    games = [
+        game
+        for number, text in zip(_PLAYOFF_WEEKS, rounds, strict=True)
+        for game in parse_playoff_round(number, text.result())
+    ]
+    pairs = {frozenset((seeds[i], seeds[_SEEDS - i])) for seeds in (afc, nfc) for i in range(1, 4)}
+    if any(game.week == 1 and frozenset((game.home, game.away)) not in pairs for game in games):
+        raise EspnError("the Wild Card games don't match the seeds in the standings")
+    return Bracket(afc=afc, nfc=nfc, games=tuple(games))
+
+
+async def fetch_week(
+    client: httpx.AsyncClient, season: int, week: int, *, season_type: str = _REGULAR_SEASON
+) -> str:
+    params = {"seasontype": season_type, "week": str(week), "dates": str(season)}
+    return await _get(client, _SCOREBOARD_URL, params)
+
+
+async def _get(client: httpx.AsyncClient, url: str, params: dict[str, str]) -> str:
+    try:
+        response = await client.get(url, params=params)
     except httpx.HTTPError as err:
         raise EspnError(f"could not reach ESPN: {type(err).__name__}") from err
     if not response.is_success:
-        raise EspnError(f"ESPN returned HTTP {response.status_code} for week {week}")
+        what = f"week {params['week']}" if "week" in params else "the standings"
+        raise EspnError(f"ESPN returned HTTP {response.status_code} for {what}")
     return response.text
 
 
@@ -72,6 +110,39 @@ def parse_week(text: str) -> list[Game]:
         return [_parse_game(week, event) for event in data["events"]]
     except (ValueError, TypeError, KeyError) as err:
         raise EspnError(f"response is not an ESPN scoreboard ({type(err).__name__})") from err
+
+
+def parse_playoff_round(number: int, text: str) -> list[Game]:
+    """The round's games with both teams known; each game's week is the round number."""
+    try:
+        return [
+            _parse_game(number, event)
+            for event in json.loads(text)["events"]
+            if all(
+                _abbreviation(side) in AFC | NFC for side in event["competitions"][0]["competitors"]
+            )
+        ]
+    except (ValueError, TypeError, KeyError) as err:
+        raise EspnError(f"response is not an ESPN scoreboard ({type(err).__name__})") from err
+
+
+def parse_seeds(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The AFC's and NFC's playoff teams, 1 seed first."""
+    try:
+        by_conference = {}
+        for conference in json.loads(text)["children"]:
+            seeds = {
+                int(stat["value"]): _team(entry)
+                for entry in conference["standings"]["entries"]
+                for stat in entry["stats"]
+                if stat["name"] == "playoffSeed"
+            }
+            by_conference[conference["abbreviation"]] = tuple(
+                seeds[seed] for seed in range(1, _SEEDS + 1)
+            )
+        return by_conference["AFC"], by_conference["NFC"]
+    except (ValueError, TypeError, KeyError) as err:
+        raise EspnError(f"response is not ESPN's standings ({type(err).__name__})") from err
 
 
 def _parse_game(week: int, event: dict[str, Any]) -> Game:
@@ -94,8 +165,12 @@ def _parse_game(week: int, event: dict[str, Any]) -> Game:
 
 
 def _team(side: dict[str, Any]) -> str:
-    abbreviation = str(side["team"]["abbreviation"])
-    team = _TEAM_NAMES.get(abbreviation, abbreviation)
+    team = _abbreviation(side)
     if team not in AFC | NFC:
-        raise EspnError(f"unknown NFL team {abbreviation!r}")
+        raise EspnError(f"unknown NFL team {team!r}")
     return team
+
+
+def _abbreviation(side: dict[str, Any]) -> str:
+    abbreviation = str(side["team"]["abbreviation"])
+    return _TEAM_NAMES.get(abbreviation, abbreviation)

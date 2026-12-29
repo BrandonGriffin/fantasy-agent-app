@@ -9,13 +9,14 @@ from fantasy_api.best_ball.combos import AFC, NFC
 from fantasy_api.best_ball.odds import (
     AdjustedForecasts,
     Forecast,
+    adjusted_bracket,
     apply_adjustments,
     forecast,
     odds_response,
     playoff_odds_cache,
 )
 from fantasy_api.best_ball.routes import playoff_odds
-from fantasy_api.best_ball.seeding import Game
+from fantasy_api.best_ball.seeding import Bracket, Game
 from fantasy_api.cache import Cached, RefreshableCache
 from fantasy_api.config import Settings
 from fantasy_api.main import create_app
@@ -221,3 +222,57 @@ async def test_adjusted_forecasts_keep_only_the_most_recent_few() -> None:
     await forecasts.get(base, {"KC": 3.0})
 
     assert (await forecasts.get(base, {"KC": 1.0})).value is not oldest.value
+
+
+BRACKET = Bracket(
+    afc=("BUF", "DEN", "JAX", "CIN", "KC", "PIT", "NE"),
+    nfc=("SF", "CHI", "CAR", "NYG", "DET", "MIN", "SEA"),
+    games=(
+        Game(week=1, home="DEN", away="NE", home_score=20, away_score=23),
+        Game(week=1, home="CIN", away="KC", spread=1.5),
+    ),
+)
+PLAYED = [game for game in GAMES if game.played]
+
+
+def test_games_left_counts_the_playoff_games_still_to_come() -> None:
+    response = odds_response(Cached(forecast(2026, PLAYED, bracket=BRACKET, runs=50), FETCHED_AT))
+
+    assert response.games_left == 12
+    assert next(row for row in response.teams if row.team == "DEN").super_bowl == 0
+
+
+@pytest.mark.anyio
+async def test_adjusted_forecasts_keep_the_bracket_and_move_its_lines() -> None:
+    base = Cached(forecast(2026, PLAYED, bracket=BRACKET, runs=50), FETCHED_AT)
+
+    adjusted = await AdjustedForecasts().get(base, {"CIN": -14.0})
+
+    assert adjusted.value.bracket == BRACKET
+    moved = adjusted_bracket(BRACKET, base.value.ratings, {"CIN": -14.0})
+    assert moved is not None
+    assert [game.spread for game in moved.games] == [None, -12.5]
+
+
+@pytest.mark.anyio
+async def test_cache_reads_the_bracket_once_every_regular_season_game_is_final(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    schedule = list(GAMES)
+
+    async def fetch_season(client: httpx.AsyncClient, season: int) -> list[Game]:
+        return schedule
+
+    async def fetch_bracket(client: httpx.AsyncClient, season: int) -> Bracket:
+        return BRACKET
+
+    monkeypatch.setattr(espn, "fetch_season", fetch_season)
+    monkeypatch.setattr(espn, "fetch_bracket", fetch_bracket)
+    cache = playoff_odds_cache(today=lambda: date(2027, 1, 12), runs=50)
+
+    during = await cache.get()
+    schedule[:] = PLAYED
+    after = await cache.refresh()
+
+    assert during.value.bracket is None
+    assert after.value.bracket == BRACKET

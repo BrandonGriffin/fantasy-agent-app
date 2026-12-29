@@ -1805,3 +1805,17 @@ def test_the_sheet_is_read_again_at_the_start_of_a_draft_only() -> None:
         sheet.error = SheetLayoutError("ADP header is missing columns: ['Player']")
         assert suggest([]) == 200
         assert sheet.loads == 3
+
+
+def test_draft_history_reloads_odds_that_are_half_a_day_old() -> None:
+    loads = 0
+
+    async def odds() -> Forecast:
+        nonlocal loads
+        loads += 1
+        return await kc_phi_favored()
+
+    with client_with_sheet(FakeSheet([]), odds=odds) as client:
+        client.get("/best-ball/playoff/history")
+
+    assert loads == 2
