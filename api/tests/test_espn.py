@@ -127,10 +127,17 @@ def standings() -> str:
     )
 
 
-def playoff_event(home: str, away: str, score: tuple[int, int] | None = None) -> dict[str, object]:
+def playoff_event(
+    home: str, away: str, score: tuple[int, int] | None = None, clock: tuple[int, float] = (0, 0)
+) -> dict[str, object]:
     home_score, away_score = score or (0, 0)
+    state = "post" if score else "in" if clock[0] else "pre"
     return {
-        "status": {"type": {"completed": score is not None}},
+        "status": {
+            "period": clock[0],
+            "clock": clock[1],
+            "type": {"completed": score is not None, "state": state},
+        },
         "competitions": [
             {
                 "competitors": [
@@ -185,3 +192,20 @@ async def test_fetch_bracket_reads_the_games_set_so_far_and_skips_the_pro_bowl()
 async def test_fetch_bracket_rejects_wild_card_games_the_seeds_do_not_make() -> None:
     with pytest.raises(EspnError, match="don't match the seeds"):
         await fetch_bracket([playoff_event("DEN", "KC")])
+
+
+@pytest.mark.parametrize(
+    ("event", "left"),
+    [
+        (playoff_event("DEN", "NE"), 1.0),
+        (playoff_event("DEN", "NE", clock=(1, 900.0)), 1.0),
+        (playoff_event("DEN", "NE", clock=(2, 0.0)), 0.5),
+        (playoff_event("DEN", "NE", clock=(4, 360.0)), 0.1),
+        (playoff_event("DEN", "NE", clock=(5, 600.0)), 0.05),
+        (playoff_event("DEN", "NE", (20, 23)), 0.0),
+    ],
+)
+def test_playoff_games_say_how_much_is_left(event: dict[str, object], left: float) -> None:
+    [game] = espn.parse_playoff_round(1, json.dumps({"events": [event]}))
+
+    assert game.left == pytest.approx(left)

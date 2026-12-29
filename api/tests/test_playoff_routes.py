@@ -29,18 +29,20 @@ from fantasy_api.best_ball.models import (
 )
 from fantasy_api.best_ball.odds import Forecast
 from fantasy_api.best_ball.playoff import PlayoffSheet
-from fantasy_api.best_ball.pod import snake_pick
+from fantasy_api.best_ball.playoff_scores import PlayoffRound
+from fantasy_api.best_ball.pod import snake_pick, snake_slot
 from fantasy_api.best_ball.routes import (
     draft_store,
     draftkings_http,
     optional_playoff_sheet,
     playoff_odds,
+    playoff_rounds,
     playoff_samples,
     playoff_sheet,
     season_stats,
     sheet_filler,
 )
-from fantasy_api.best_ball.seeding import SeasonOdds
+from fantasy_api.best_ball.seeding import Game, LiveGame, SeasonOdds
 from fantasy_api.best_ball.suggestions import COVERAGE_TARGET
 from fantasy_api.cache import RefreshableCache
 from fantasy_api.config import Settings
@@ -135,6 +137,7 @@ def client_with_sheet(
     store: MemoryDraftStore | None = None,
     odds: Callable[[], Awaitable[Forecast]] | None = None,
     stats: RefreshableCache[SeasonStats] | None = None,
+    rounds: dict[int, PlayoffRound] | None = None,
 ) -> TestClient:
     app = create_app(Settings(_env_file=None))
     cache = RefreshableCache(sheet, clock=lambda: FETCHED_AT)
@@ -143,6 +146,12 @@ def client_with_sheet(
     app.dependency_overrides[playoff_samples] = lambda: samples
     stats_cache = stats or RefreshableCache(no_stats_yet)
     app.dependency_overrides[season_stats] = lambda: stats_cache
+
+    async def load_rounds() -> dict[int, PlayoffRound]:
+        return rounds or {}
+
+    rounds_cache = RefreshableCache(load_rounds)
+    app.dependency_overrides[playoff_rounds] = lambda: rounds_cache
     if odds is not None:
         odds_cache = RefreshableCache(odds, clock=lambda: FETCHED_AT)
         app.dependency_overrides[playoff_odds] = lambda: odds_cache
@@ -1299,6 +1308,94 @@ def test_draft_history_shows_the_snapshot_beside_the_pod_win_now() -> None:
     assert store.pod_win_snapshots()["100000101"] == taken
 
 
+def full_pod() -> list[LivePick]:
+    """A finished six-team draft: Hurts and Barkley are mine, Mahomes and Kelce slot 2's."""
+    named = {1: "Jalen Hurts", 12: "Saquon Barkley", 2: "Patrick Mahomes", 11: "Travis Kelce"}
+    return [
+        LivePick(
+            overall=overall,
+            round=(overall - 1) // 6 + 1,
+            name=named.get(overall, f"Fixture Player {overall}"),
+            nfl_team="",
+            drafter="me" if snake_slot(overall, 6) == 1 else f"user0{snake_slot(overall, 6)}",
+            mine=snake_slot(overall, 6) == 1,
+        )
+        for overall in range(1, 73)
+    ]
+
+
+def wild_card_round(left: float) -> dict[int, PlayoffRound]:
+    def line(name: str, position: str, team: str, yards: int) -> StatLine:
+        stats = {"gp": 1.0, "rush_yd": float(yards)}
+        return StatLine(name=name, position=position, team=team, week=1, stats=stats)
+
+    game = LiveGame(Game(week=1, home="KC", away="PHI"), left)
+    lines = (
+        [
+            line("Jalen Hurts", "QB", "PHI", 50),
+            line("Saquon Barkley", "RB", "PHI", 90),
+            line("Patrick Mahomes", "QB", "KC", 20),
+            line("Travis Kelce", "TE", "KC", 60),
+        ]
+        if left < 1
+        else []
+    )
+    return {1: PlayoffRound(1, [game], lines)}
+
+
+def test_draft_history_scores_a_finished_draft_once_the_wild_card_round_starts() -> None:
+    store = history_store(full_pod(), "Completed")
+    store.save_pod_win_snapshot("100000101", PodWinSnapshot(taken_at=FETCHED_AT, pod_win=0.4))
+    sheet = FakeSheet([roster(["Jalen Hurts"], "100000101")])
+
+    with client_with_sheet(
+        sheet, store, odds=kc_phi_favored, rounds=wild_card_round(0.0)
+    ) as client:
+        entry = client.get("/best-ball/playoff/history").json()["drafts"][0]
+
+    assert entry["score"] == {
+        "round": 1,
+        "name": "Wild Card",
+        "finished": False,
+        "points": 14.0,
+        "place": 1,
+        "margin": 6.0,
+        "players_left": 0,
+    }
+    assert entry["pod_win"] == 1
+    assert entry["drafted"] == 0.4
+    mine, second = entry["pod"][0], entry["pod"][1]
+    assert (mine["points"], second["points"]) == (14.0, 8.0)
+    assert [pick["points"] for pick in mine["picks"][:3]] == [5.0, 9.0, None]
+
+
+def test_draft_history_does_not_snapshot_a_pod_under_way_as_the_chance_at_your_last_pick() -> None:
+    store = history_store(full_pod(), "Completed")
+    sheet = FakeSheet([roster(["Jalen Hurts"], "100000101")])
+
+    with client_with_sheet(
+        sheet, store, odds=kc_phi_favored, rounds=wild_card_round(0.4)
+    ) as client:
+        entry = client.get("/best-ball/playoff/history").json()["drafts"][0]
+
+    assert entry["score"]["players_left"] == 2
+    assert 0 < entry["pod_win"] < 1
+    assert store.pod_win_snapshots() == {}
+
+
+def test_draft_history_simulates_the_pod_until_the_wild_card_round_starts() -> None:
+    store = history_store(full_pod(), "Completed")
+    sheet = FakeSheet([roster(["Jalen Hurts"], "100000101")])
+
+    with client_with_sheet(
+        sheet, store, odds=kc_phi_favored, rounds=wild_card_round(1.0)
+    ) as client:
+        entry = client.get("/best-ball/playoff/history").json()["drafts"][0]
+
+    assert entry["score"] is None
+    assert "100000101" in store.pod_win_snapshots()
+
+
 def finished_draft_room(request: httpx.Request) -> httpx.Response:
     status = json.loads((FIXTURES / "draftkings_draft_status.json").read_text("utf-8"))
     status["draftLifecycleState"] = "Completed"
@@ -1371,6 +1468,7 @@ def test_draft_history_shows_every_roster_in_the_pod() -> None:
         "position": "QB",
         "nfl_team": "KC",
         "simulated": False,
+        "points": None,
     }
     assert all(pick["simulated"] for pick in mine["picks"][1:])
     assert second["drafter"] == "user02"

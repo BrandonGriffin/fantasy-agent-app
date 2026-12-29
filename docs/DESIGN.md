@@ -63,3 +63,19 @@ never requested, and Wild Card games that contradict the seeds are an error rath
 
 Draft history and suggestions reload the odds once they're 12 hours old, so an API left running
 picks up results without a manual refresh.
+
+## Playoff pods are scored from Sleeper's stats
+Once the Wild Card round starts, Draft history scores each finished draft's pod with its site's
+rules and lineup. ESPN supplies the games and clocks and Sleeper the stats, so nothing calls
+DraftKings or Underdog. The cost is that a stat correction can put the page briefly out of step
+with the site.
+
+Each player keeps his points so far. The rest of his game is drawn from his usual distribution,
+scaled by the share of the game left, so his mean shrinks with the clock and his spread with its
+square root. Ruled-out players have nothing left, and neither does anyone without a stat by
+halftime. Checked on 150 made-up pods from the 2025 Wild Card round: DraftKings rosters given
+56% won 59% of the time, and those given 5% won 7%. The pods share one weekend of games, so
+that's a sanity check rather than a proof.
+
+The chance at your last pick is never saved once a round is under way, because it would already
+include real points.

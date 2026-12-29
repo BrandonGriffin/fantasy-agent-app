@@ -233,6 +233,7 @@ export interface PodPick {
   position: string
   nfl_team: string
   simulated: boolean
+  points: number | null
 }
 
 export interface PodRoster {
@@ -242,6 +243,18 @@ export interface PodRoster {
   pod_win: number | null
   wild_card_players: number
   picks: PodPick[]
+  points: number | null
+  players_left: number | null
+}
+
+export interface RoundScore {
+  round: number
+  name: string
+  finished: boolean
+  points: number
+  place: number
+  margin: number | null
+  players_left: number
 }
 
 export interface DraftHistoryEntry {
@@ -261,6 +274,7 @@ export interface DraftHistoryEntry {
   wild_card_players: number | null
   pod_wild_card_players: number | null
   pod: PodRoster[]
+  score: RoundScore | null
 }
 
 export interface DraftHistory {
